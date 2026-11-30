@@ -7,7 +7,7 @@ export const AI_GENERATED_TAG = 'AI生成'
 export const AI_GENERATED_PHRASE = '人工智能生成'
 
 export const AI_MATCH_NOTICE =
-  '本页对话与匹配结果由人工智能生成，仅供参考，不构成专业建议。'
+  '本内容由人工智能生成，仅供参考，不构成专业建议。'
 
 export const AI_EVAL_NOTICE =
   '本页评估结论由人工智能生成，仅供参考，不构成专业建议。'

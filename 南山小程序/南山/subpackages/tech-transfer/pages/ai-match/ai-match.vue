@@ -455,7 +455,7 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 			if (this.recoveringTurn) return '正在确认上一条问答结果；后续消息会排队，不会重复发送'
 			if (this.typing) return '正在生成中，发送后会排队，结束后自动发出'
 			if (this.pendingQueue.length) return '还有排队消息，当前回复结束后会自动发送'
-			return '回答由人工智能生成，请注意甄别'
+			return '本内容由人工智能生成，仅供参考'
 		},
 		chatPreview() {
 			const preview = previewChatMessages(this.messages, this.historyExpanded)

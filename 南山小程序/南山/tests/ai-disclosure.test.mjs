@@ -14,7 +14,7 @@ import {
 test('AI disclosure copy uses the required WeChat wording', () => {
   assert.equal(AI_GENERATED_TAG, 'AI生成')
   assert.equal(AI_GENERATED_PHRASE, '人工智能生成')
-  assert.match(AI_MATCH_NOTICE, /人工智能生成/)
+  assert.match(AI_MATCH_NOTICE, /本内容由人工智能生成，仅供参考/)
   assert.match(AI_EVAL_NOTICE, /人工智能生成/)
   assert.match(AI_BADGE_CAPTION, /人工智能生成/)
   assert.match(AI_FOOTER_NOTICE, /人工智能生成/)
