@@ -214,6 +214,14 @@ export function extractResponseErrorMessage(res, fallback = '操作失败') {
   return (res.message && res.message.trim()) || fallback
 }
 
+function requireApiResponse(res) {
+  if (!res || typeof res !== 'object' || Array.isArray(res)
+    || !Object.prototype.hasOwnProperty.call(res, 'code')) {
+    throw new Error('服务器响应格式无效')
+  }
+  return res
+}
+
 /**
  * 手机号注册（创建账号并直接签发会话）
  * @returns {Promise<{accessToken, refreshToken, expiresIn, user, isNewUser}>}
@@ -345,7 +353,7 @@ export async function apiRequest(method, path, query, body, options = {}) {
   const requestOpts = { method, path, query, body, headers }
   if (options.timeout) requestOpts.timeout = options.timeout
 
-  const res = await HostBridge.request(requestOpts)
+  const res = requireApiResponse(await HostBridge.request(requestOpts))
 
   if (res.code === 0) return res.data
 
@@ -355,7 +363,7 @@ export async function apiRequest(method, path, query, body, options = {}) {
   ) {
     const newToken = await doRefreshToken()
     if (newToken) {
-      const retry = await HostBridge.request(requestOpts)
+      const retry = requireApiResponse(await HostBridge.request(requestOpts))
       if (retry.code === 0) return retry.data
     }
     clearSession()
@@ -376,7 +384,7 @@ export async function apiRequest(method, path, query, body, options = {}) {
  * 未登录用户也应能访问公开数据。
  */
 export async function publicRequest(method, path, query, body) {
-  const res = await HostBridge.request({ method, path, query, body })
+  const res = requireApiResponse(await HostBridge.request({ method, path, query, body }))
   if (res.code === 0) return res.data
   const err = new Error(extractResponseErrorMessage(res, 'Request failed'))
   err.code = res.code

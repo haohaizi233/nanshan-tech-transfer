@@ -4,6 +4,7 @@ import { getDemands } from '../subpackages/tech-transfer/api/demand.js'
 import { getAchievements } from '../subpackages/tech-transfer/api/achievement.js'
 import { searchAll } from '../subpackages/tech-transfer/api/search.js'
 import { searchInstitutions } from '../subpackages/tech-transfer/api/membership.js'
+import { publicRequest } from '../subpackages/tech-transfer/api/client.js'
 
 const adapter = {
   _getEnvironment() {
@@ -25,6 +26,7 @@ const adapter = {
     if (method === 'GET' && path === '/institutions') {
       return { code: 0, data: { list: [{ id: 3, name: 'guest org' }], total: 1, page: query.page ?? 1, pageSize: query.pageSize ?? 20 } }
     }
+    if (path === '/malformed-response') return null
     return { code: 0, data: {} }
   },
   _upload() {},
@@ -49,6 +51,11 @@ try {
 
   const institutions = await searchInstitutions('AI', 1, 20)
   assert.equal(institutions.list[0].name, 'guest org')
+
+  await assert.rejects(
+    publicRequest('GET', '/malformed-response'),
+    /服务器响应格式无效/,
+  )
 
   console.log('guest public access OK')
 } catch (error) {
