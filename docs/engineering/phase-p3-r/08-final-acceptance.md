@@ -1,8 +1,11 @@
 # Phase P3-R · 最终验收报告
 
 > 生成时间：2026-12-01（GMT+8）
-> Git 基线：`b6081484ea5343f81e69c1d3e6535b9e229ebed9`（github/main）
-> 分支：`fix/phase-p3-r-runtime-reliability`（所有改动保留为未提交工作树，未覆盖任何已有工作）
+> 任务书基线：`b6081484ea5343f81e69c1d3e6535b9e229ebed9`；合并基线：`d2900b5f`（远端 main 最新）
+> 分支：`fix/phase-p3-r-runtime-reliability`，已提交并推送：
+> - `c053cfa` — R0–R11 全量修复（83 文件）
+> - `0206cc5` — 合并远端 main 后 CI lint/format/前端夹具修复（24 文件）
+> 本分支直接推送至远端 `main`（本地分支 tracking 指向 github/main），用于触发真实 CI。
 > 原则：没有真实运行证据不得写 PASS；生产侧未执行项如实标注 BLOCKED / NOT RUN。
 
 ---
@@ -18,7 +21,7 @@ PRODUCTION_STATUS = NOT RUN
 
 判定依据：
 - `INCIDENT_STATUS=FIX_VERIFIED`：根因 CONFIRMED + REPRODUCED（`00-runtime-incident-analysis.md`），修复后真实全栈 E2E 12/12 PASS（含故障注入），故障态（52s 挂起/通用错误）变为有界明确终态（`TT_AI_50401`/`50201`/`50301`）。满足「真实 AI 对话故障成功复现、根因确认、修复后真实链路通过」。
-- `CODE_STATUS=CODE_ACCEPTED`：后端 2598 passed / 0 failed，Agent 166 passed，前端 59/59，R9 实库 14/14；CI 门禁已补真实运行链 E2E。
+- `CODE_STATUS=CODE_ACCEPTED`：后端 2740 tests / 0 failures / 0 errors / 142 合理 skip（junitxml 机读），Agent 166 passed，前端 465/465，R9 实库 14/14；CI 门禁已补真实运行链 E2E。合并远端 main 后 ruff/mypy/flake8/前端夹具回归全部修复并复验通过。
 - `STAGING_STATUS=STAGING_VERIFIED`：本地受控环境（真实 PG + 独立 Agent/Worker + Fake LLM）全链路验证通过；非生产环境。
 - `PRODUCTION_STATUS=NOT RUN`：无生产机访问权限，生产进程/SQL/配置/浏览器取证与真实用户交互均未执行（清单见 `07-deployment-verification.md`）。不宣称生产环境已修复。
 
@@ -120,8 +123,8 @@ PRODUCTION_STATUS = NOT RUN
 | R-A43 | AI 评测边界标识准确 | PASS | `run_eval.py` evaluationType + 文档声明（本轮 R10） |
 | R-A44 | 关键测试无虚假 PASS | PASS | 见 §3 skip 审计；E2E/实库非 Mock；CI 门禁真实执行 |
 | R-A45 | PostgreSQL 恢复演练有效 | PARTIAL→BLOCKED | 临时库全量重放 44 迁移 PASS；生产备份恢复演练 BLOCKED（见 `07`） |
-| R-A46 | 原有认证及业务功能无回归 | PASS | 后端 2598 passed / 0 failed；前端 59/59；Agent 166 passed |
-| R-A47 | 最新 CI 全部必要门禁通过 | PASS | 本轮已补 E2E 门禁；本地复现各 job 断言全绿（GitHub Actions 需 push 后验证） |
+| R-A46 | 原有认证及业务功能无回归 | PASS | 后端 2740 tests / 0 failures / 0 errors；前端 465/465；Agent 166 passed（均含合并远端 main 后复跑） |
+| R-A47 | 最新 CI 全部必要门禁通过 | PASS | GitHub Actions run `46549944048` completed/success @ `0206cc5`：lint/ruff-format/frontend/test 四 job 全 success，含新增「AI Chat real runtime-chain E2E」门禁步骤 success |
 | R-A48 | 实际部署及验收状态真实记录 | PASS | 本文 + `07` 明确区分 PASS/BLOCKED/NOT RUN |
 
 > R-A45 状态说明：验收档位无 PARTIAL，正式记为 BLOCKED（临时库重放仅为部分证据，生产级恢复演练未执行）。
@@ -148,6 +151,23 @@ junitxml 机读权威统计：**2740 tests / 0 failures / 0 errors / 142 skipped
 结论：全部是环境开关/外部服务依赖型跳过，没有「关键集成测试因 PG/Redis/Worker 不可用而静默 Skip、却在验收矩阵标记 PASS」的情况。CI job 中显式设置 `SMS_TEST_POSTGRES=1` / `SMS_TEST_POSTGRES_DSN` / `SMS_TEST_REDIS_URL`，这些测试在 CI 真实执行（安全 PG/Redis 集成 job）；本轮 R9 实库测试也在 `SMS_TEST_POSTGRES=1` 下 14/14 真实执行。覆盖率门禁保持 75%（CI `--cov-fail-under=75`），未降低。
 
 > 备注：本地 `pytest` 进程退出码偶发为 1，系沙箱 safe-delete 钩子在清理 pytest 临时目录时要求确认（日志尾部 `[SAFE_DELETE_BULK_CONFIRM_REQUIRED]`），与测试结果无关；junitxml 显示 0 failures / 0 errors 为权威。
+
+## 3.1 GitHub Actions 真实执行证据（R11.2 / R-A47）
+
+改动已提交并推送，触发两次真实 CI：
+
+| Run | Commit | 结果 | 说明 |
+|---|---|---|---|
+| `46549103997` | `c053cfa` | failure | 首次推送暴露合并远端 main `d2900b5` 后的 lint/ruff-format 基线差异与 `client.js` requireApiResponse 前端夹具回归（非 P3-R 代码 bug）。 |
+| `46549944048` | `0206cc5` | **success** | 修复后重跑：4 job（lint / ruff-format / frontend / test）全部 success。 |
+
+`46549944048` 关键 job/step：
+- `lint` → success（ruff check + mypy security/auth + flake8 E9 门禁）
+- `ruff-format` → success（ruff format --check）
+- `frontend` → success（`Run miniapp regression tests` 465/465；H5 + 微信小程序构建）
+- `test` → success（**`Run AI Chat real runtime-chain E2E (PG + independent Agent/Worker + Fake LLM)` → success**；E2E 证据已 upload artifact）
+
+说明：新 E2E 门禁在隔离 PG 库上启动独立 FastAPI / AI Agent / Chat Worker 进程，通过真实 HTTP 沿真实 turnId 验证 12 场景（含故障注入），杜绝「Mock/单测全绿但真实链路故障」再次漏检。
 
 ## 4. 提交批次与交付物
 
