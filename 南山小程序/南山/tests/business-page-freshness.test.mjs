@@ -27,6 +27,7 @@ function loadPage(name, overrides = {}) {
     FormattedText: {},
     ContactCard: {},
     AiGeneratedMark: {},
+    ReportDialog: {},
     WechatPrivacyGate: {},
     CAPABILITY_OPTIONS: [],
     getCapitalGroups: () => [],

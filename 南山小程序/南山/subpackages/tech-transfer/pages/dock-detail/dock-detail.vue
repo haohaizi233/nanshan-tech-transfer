@@ -308,6 +308,22 @@
 	>
 		<text :class="favorited ? 'star-on' : ''">{{ favorited ? '★' : '☆' }}</text>
 	</view>
+
+	<!-- 举报入口：提交后进入后台人工复核队列 -->
+	<view
+		v-if="detail"
+		class="floating-report-btn"
+		@click="reportVisible = true"
+	>
+		<text>举报</text>
+	</view>
+	<report-dialog
+		:visible="reportVisible"
+		:target-type="reportTargetType"
+		:target-id="detail ? detail.id : ''"
+		@close="reportVisible = false"
+		@submitted="onReportSubmitted"
+	/>
 </template>
 
 <script>
@@ -320,6 +336,7 @@
 	import { safeBackWithToast } from '../../utils/nav.mjs'
 	import FormattedText from '../../components/formatted-text.vue'
 	import ContactCard from '../../components/contact-card.vue'
+	import ReportDialog from '../../components/report-dialog.vue'
 	import { previewImageUrls, previewSingleImage } from '../../utils/image-preview.mjs'
 	import { ensureLoginForDock, canProposeDock, getDockBlockMessage } from '../../api/user.js'
 	import { createPageStateMixin, invalidatePageStateKeys } from '../../api/page-state-cache.mjs'
@@ -351,7 +368,7 @@
 	}
 
 	export default {
-		components: { FormattedText, ContactCard },
+		components: { FormattedText, ContactCard, ReportDialog },
 		mixins: [createPageStateMixin({
 			route: 'pages/dock-detail/dock-detail',
 			groups: [{ name: 'detail', dataClass: 'detail', fields: ['detail'] }],
@@ -379,10 +396,14 @@
 			adminChanges: [],
 			adminUnreadCount: 0,
 			adminChangesExpanded: false,
-			adminReadSubmitting: false
+			adminReadSubmitting: false,
+			reportVisible: false
 		}
 	},
 		computed: {
+			reportTargetType() {
+				return this.type === 'result' ? 'achievement' : 'demand'
+			},
 			statusLabel() {
 				if (!this.intention) return ''
 				return getCooperationDisplayLabel(
@@ -547,6 +568,9 @@
 			this.stopIntentRefresh()
 		},
 		methods: {
+			onReportSubmitted() {
+				uni.showToast({ title: '举报已提交，平台将尽快复核', icon: 'none' })
+			},
 		async loadDemandDetail(id) {
 			if (!id) {
 				this.loadError = '未找到对应信息'
@@ -1132,6 +1156,22 @@
 
 	.floating-star-btn .star-on {
 		color: #ffb800;
+	}
+
+	.floating-report-btn {
+		position: fixed;
+		right: 32rpx;
+		bottom: 232rpx;
+		padding: 10rpx 20rpx;
+		border-radius: 999rpx;
+		background: #ffffff;
+		box-shadow: 0 4rpx 20rpx rgba(0, 0, 0, 0.15);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		z-index: 999;
+		font-size: 24rpx;
+		color: #637287;
 	}
 
 	.field {

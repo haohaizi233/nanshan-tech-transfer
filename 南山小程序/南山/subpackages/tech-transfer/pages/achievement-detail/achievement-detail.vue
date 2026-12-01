@@ -162,7 +162,17 @@
     <!-- 底部操作区：我要对接（与需求侧 dock-detail 同一对接流程） -->
     <view v-if="detail" class="dock-bar">
       <button class="dock-btn" @click="onProposeDock">我要对接</button>
+      <button class="report-entry" @click="reportVisible = true">举报</button>
     </view>
+
+    <!-- 举报入口：提交后进入后台人工复核队列 -->
+    <report-dialog
+      :visible="reportVisible"
+      target-type="achievement"
+      :target-id="achId"
+      @close="reportVisible = false"
+      @submitted="onReportSubmitted"
+    />
 
     <!-- 错误 -->
     <view v-if="error" class="state-box">
@@ -186,6 +196,7 @@ import FormattedText from '../../components/formatted-text.vue'
 import ContactCard from '../../components/contact-card.vue'
 import AiGeneratedMark from '../../components/ai-generated-mark.vue'
 import { previewImageUrls } from '../../utils/image-preview.mjs'
+import ReportDialog from '../../components/report-dialog.vue'
 
 const PRICING_MODE_LABELS = {
   'negotiable': '面议',
@@ -195,7 +206,7 @@ const PRICING_MODE_LABELS = {
 }
 
 export default {
-  components: { FormattedText, ContactCard, AiGeneratedMark },
+  components: { FormattedText, ContactCard, AiGeneratedMark, ReportDialog },
   mixins: [createPageStateMixin({
     route: 'pages/achievement-detail/achievement-detail',
     groups: [{ name: 'detail', dataClass: 'detail', fields: ['achId', 'detail'] }],
@@ -211,6 +222,7 @@ export default {
       latestEval: null,
       evalLoading: false,
       evalSubmitting: false,
+      reportVisible: false,
     }
   },
   computed: {
@@ -269,6 +281,9 @@ export default {
     return this.loadDetail()
   },
   methods: {
+    onReportSubmitted() {
+      uni.showToast({ title: '举报已提交，平台将尽快复核', icon: 'none' })
+    },
     async loadDetail() {
       if (!this.achId) {
         this.loading = false
@@ -416,10 +431,25 @@ export default {
   left: var(--window-left, 0px);
   right: var(--window-right, 0px);
   bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
   background: #ffffff;
   border-top: 1rpx solid #e8ecf2;
   padding: 16rpx 24rpx calc(16rpx + env(safe-area-inset-bottom));
   z-index: 100;
+}
+
+.report-entry {
+  flex: 0 0 160rpx;
+  height: 88rpx;
+  line-height: 88rpx;
+  margin: 0;
+  border: 1rpx solid #dce3ec;
+  border-radius: 12rpx;
+  background: #ffffff !important;
+  color: #637287 !important;
+  font-size: 30rpx;
 }
 
 .dock-btn {
