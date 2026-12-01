@@ -248,6 +248,11 @@
 					<text v-else class="status-text status-rejected">不可对接</text>
 					<text class="status-hint">{{ actionMode === 'blocked' ? blockHint : statusHint }}</text>
 				</view>
+
+				<!-- 举报入口：置于页面流内，H5/小程序均可见（固定浮动按钮在 H5 会被裁切） -->
+				<view v-if="detail" class="report-inline" @click="reportVisible = true">
+					<text>举报该内容</text>
+				</view>
 			</view>
 
 		<!-- 5 秒不可撤销确认弹层 -->
@@ -309,14 +314,7 @@
 		<text :class="favorited ? 'star-on' : ''">{{ favorited ? '★' : '☆' }}</text>
 	</view>
 
-	<!-- 举报入口：提交后进入后台人工复核队列 -->
-	<view
-		v-if="detail"
-		class="floating-report-btn"
-		@click="reportVisible = true"
-	>
-		<text>举报</text>
-	</view>
+	<!-- 举报弹窗：入口在底部操作区 -->
 	<report-dialog
 		:visible="reportVisible"
 		:target-type="reportTargetType"
@@ -1158,19 +1156,15 @@
 		color: #ffb800;
 	}
 
-	.floating-report-btn {
-		position: fixed;
-		right: 32rpx;
-		bottom: 232rpx;
-		padding: 10rpx 20rpx;
-		border-radius: 999rpx;
+	.report-inline {
+		margin-top: 18rpx;
+		height: 72rpx;
+		line-height: 72rpx;
+		text-align: center;
+		border: 1rpx solid #dce3ec;
+		border-radius: 12rpx;
 		background: #ffffff;
-		box-shadow: 0 4rpx 20rpx rgba(0, 0, 0, 0.15);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		z-index: 999;
-		font-size: 24rpx;
+		font-size: 28rpx;
 		color: #637287;
 	}
 

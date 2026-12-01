@@ -30,7 +30,9 @@ test('demand and result detail pages have a report entry', () => {
   const page = read('../subpackages/tech-transfer/pages/dock-detail/dock-detail.vue')
   assert.match(page, /ReportDialog/)
   assert.match(page, /reportTargetType/)
-  assert.match(page, /floating-report-btn/)
+  assert.match(page, /class="report-inline"/)
+  // 举报入口必须在页面流内（固定浮动按钮在 H5 会被裁切到屏幕外）
+  assert.doesNotMatch(page, /floating-report-btn/)
   assert.match(page, /target-type="reportTargetType"/)
 })
 
