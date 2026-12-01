@@ -12,7 +12,7 @@ from typing import Any
 logger = logging.getLogger("nanshan.security.schema_gate")
 
 REQUIRED_SECURITY_SCHEMA_VERSION = "040"
-REQUIRED_APPLICATION_SCHEMA_VERSION = "042"
+REQUIRED_APPLICATION_SCHEMA_VERSION = "043"
 
 REQUIRED_SECURITY_COLUMNS: dict[str, tuple[str, ...]] = {
     "app_user": ("session_version",),
@@ -82,8 +82,40 @@ REQUIRED_SECURITY_NULLABLE: dict[str, tuple[str, ...]] = {
 REQUIRED_APPLICATION_COLUMNS: dict[str, tuple[str, ...]] = {
     "capital_module_icon": ("module_key", "png"),
     "capital_institution_icon": ("institution_id", "png"),
-    "ai_chat_turn": ("turn_id", "status"),
+    "ai_chat_turn": (
+        "id",
+        "user_id",
+        "turn_id",
+        "status",
+        "user_message",
+        "reply",
+        "cards",
+        "error_message",
+        "error_code",
+        "error_status",
+        "completed_at",
+    ),
     "ai_task": ("id", "task_type", "status"),
+    # 043_business_events
+    "product_event": ("id", "event_name", "actor_user_id", "target_type", "target_id", "metadata", "created_at"),
+    # 029_ai_chat_execution
+    "ai_chat_worker": ("worker_id", "heartbeat_at", "agent_reachable", "capacity"),
+    "ai_chat_execution_slot": ("slot_id", "execution_id", "lease_until"),
+}
+
+# 应用层关键约束：(约束名, 约束类型 p=主键/u=唯一/c=检查, 检查定义须包含的词元)
+REQUIRED_APPLICATION_CONSTRAINTS: dict[str, tuple[tuple[str, str, tuple[str, ...]], ...]] = {
+    "ai_chat_turn": (
+        ("uq_ai_chat_turn_user_turn", "u", ()),
+        ("ck_ai_chat_turn_status", "c", ("running", "succeeded", "failed")),
+    ),
+    "ai_chat_worker": (("ai_chat_worker_pkey", "p", ("worker_id",)),),
+    "ai_chat_execution_slot": (("ai_chat_execution_slot_pkey", "p", ("slot_id",)),),
+}
+
+# 应用层关键索引（须存在且有效）：索引名
+REQUIRED_APPLICATION_INDEXES: dict[str, tuple[str, ...]] = {
+    "product_event": ("idx_product_event_name_created_at", "idx_product_event_created_at"),
 }
 
 
@@ -203,7 +235,7 @@ def check_required_security_schema(cur: Any = None) -> dict[str, Any]:
 
 
 def check_required_application_schema(cur: Any = None) -> dict[str, Any]:
-    """核验当前 PostgreSQL schema 是否具备应用层关键迁移 (042) 所需表与列。"""
+    """核验当前 PostgreSQL schema 是否具备应用层关键迁移 (043) 所需表、列、约束与索引。"""
     from db import get_cursor
 
     def _inspect(db_cur: Any) -> dict[str, Any]:
@@ -234,16 +266,144 @@ def check_required_application_schema(cur: Any = None) -> dict[str, Any]:
                 if col not in existing:
                     missing_columns.append(f"{table}.{col}")
 
+        # 约束：不只查名称——校验约束类型、检查定义词元、唯一/主键索引有效性
+        missing_constraints: list[str] = []
+        invalid_constraints: list[str] = []
+        cons_tables = sorted(REQUIRED_APPLICATION_CONSTRAINTS)
+        if cons_tables:
+            db_cur.execute(
+                """
+                SELECT c.relname AS table_name, con.conname AS constraint_name, con.contype,
+                       pg_get_constraintdef(con.oid) AS condef,
+                       COALESCE(i.indisvalid, false) AS index_valid,
+                       COALESCE(i.indisunique, false) AS index_unique
+                FROM pg_constraint con
+                JOIN pg_class c ON c.oid = con.conrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                LEFT JOIN pg_index i ON i.indexrelid = con.conindid
+                WHERE n.nspname = current_schema()
+                  AND c.relname = ANY(%s)
+                """,
+                (cons_tables,),
+            )
+            found: dict[tuple[str, str], tuple] = {}
+            for row in db_cur.fetchall() or []:
+                if isinstance(row, dict):
+                    key = (str(row.get("table_name") or ""), str(row.get("constraint_name") or ""))
+                    found[key] = (
+                        str(row.get("contype") or ""),
+                        str(row.get("condef") or ""),
+                        bool(row.get("index_valid")),
+                        bool(row.get("index_unique")),
+                    )
+                else:
+                    found[(str(row[0]), str(row[1]))] = (str(row[2]), str(row[3]), bool(row[4]), bool(row[5]))
+            for table, specs in REQUIRED_APPLICATION_CONSTRAINTS.items():
+                for conname, contype, tokens in specs:
+                    hit = found.get((table, conname))
+                    if hit is None:
+                        missing_constraints.append(f"{table}.{conname}")
+                        continue
+                    actual_type, condef, idx_valid, idx_unique = hit
+                    if actual_type != contype:
+                        invalid_constraints.append(f"{table}.{conname}(type={actual_type}!={contype})")
+                        continue
+                    if contype in ("u", "p") and not (idx_valid and idx_unique):
+                        invalid_constraints.append(f"{table}.{conname}(unique_index_invalid)")
+                    if tokens and any(tok.lower() not in condef.lower() for tok in tokens):
+                        invalid_constraints.append(f"{table}.{conname}(definition_mismatch)")
+
+        # 索引：存在且有效（indisvalid）
+        missing_indexes: list[str] = []
+        invalid_indexes: list[str] = []
+        idx_tables = sorted(REQUIRED_APPLICATION_INDEXES)
+        if idx_tables:
+            db_cur.execute(
+                """
+                SELECT c.relname AS table_name, ic.relname AS index_name, i.indisvalid
+                FROM pg_index i
+                JOIN pg_class ic ON ic.oid = i.indexrelid
+                JOIN pg_class c ON c.oid = i.indrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = current_schema()
+                  AND c.relname = ANY(%s)
+                """,
+                (idx_tables,),
+            )
+            idx_found: dict[tuple[str, str], bool] = {}
+            for row in db_cur.fetchall() or []:
+                if isinstance(row, dict):
+                    idx_found[(str(row.get("table_name") or ""), str(row.get("index_name") or ""))] = bool(
+                        row.get("indisvalid")
+                    )
+                else:
+                    idx_found[(str(row[0]), str(row[1]))] = bool(row[2])
+            for table, names in REQUIRED_APPLICATION_INDEXES.items():
+                for iname in names:
+                    valid = idx_found.get((table, iname))
+                    if valid is None:
+                        missing_indexes.append(f"{table}.{iname}")
+                    elif not valid:
+                        invalid_indexes.append(f"{table}.{iname}")
+
+        ok = (
+            not missing_columns
+            and not missing_constraints
+            and not invalid_constraints
+            and not missing_indexes
+            and not invalid_indexes
+        )
         return {
-            "ok": not missing_columns,
+            "ok": ok,
             "required_version": REQUIRED_APPLICATION_SCHEMA_VERSION,
             "missing_columns": missing_columns,
+            "missing_constraints": missing_constraints,
+            "invalid_constraints": invalid_constraints,
+            "missing_indexes": missing_indexes,
+            "invalid_indexes": invalid_indexes,
         }
 
     if cur is not None:
         return _inspect(cur)
     with get_cursor() as db_cur:
         return _inspect(db_cur)
+
+
+def read_actual_schema_version(cur: Any = None) -> str | None:
+    """读取真实迁移台账（public.schema_migrations）的最新成功版本。
+
+    无台账 / 无记录 / 查询失败一律返回 None——绝不伪造实际版本号（R7.2）。
+    """
+    from db import get_cursor
+
+    def _read(db_cur: Any) -> str | None:
+        try:
+            # 两步查询：单条 SQL 中标量子查询引用不存在的表会在规划期报
+            # UndefinedTable 并中止事务，污染调用方后续语句。
+            db_cur.execute("SELECT to_regclass('public.schema_migrations') IS NOT NULL")
+            row = db_cur.fetchone()
+            if isinstance(row, dict):
+                exists = bool(list(row.values())[0]) if row else False
+            else:
+                exists = bool(row[0]) if row else False
+            if not exists:
+                return None
+            db_cur.execute("SELECT MAX(version) FROM public.schema_migrations WHERE ok")
+            row = db_cur.fetchone()
+        except Exception:
+            return None
+        if not row:
+            return None
+        val = row.get("max") if isinstance(row, dict) else row[0]
+        return str(val) if val else None
+
+    if cur is not None:
+        return _read(cur)
+    try:
+        with get_cursor() as db_cur:
+            return _read(db_cur)
+    except Exception:
+        return None
 
 
 def assert_required_application_schema(cur: Any = None) -> dict[str, Any]:

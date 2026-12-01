@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import uuid
@@ -326,3 +327,195 @@ def test_two_worker_concurrent_claim_only_executes_once(pg_schema):
         for k in rclient.scan_iter(match=prefix + "*"):
             rclient.delete(k)
         rclient.close()
+
+
+# ══════════════ Phase R6：Worker 执行权合并最终发送 CAS + 持久化任务恢复消费者 ══════════════
+
+
+def _seed_delivery_task(
+    schema: str,
+    name: str,
+    *,
+    state: str = "processing",
+    owner: str | None = "worker:A",
+    stage: str = "provider_called",
+    scope: str | None = None,
+    key: str | None = None,
+    provider_called: bool = False,
+    claimed: str = "NOW() - INTERVAL '1 minute'",
+) -> str:
+    """按名称播种 security_delivery_request，返回真实 UUID 主键。"""
+    task_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, name))
+    payload = {"account": "13800000000", "channel": "sms", "ip": "127.0.0.1", "device_id": "dev", "request_id": name}
+    with _schema_cursor(PG_DSN, schema, commit=True) as cur:
+        cur.execute(
+            "INSERT INTO security_delivery_request(id, payload, request_id, channel, purpose, state, "
+            "execution_owner, execution_stage, claimed_at, idem_claimed_at, idempotency_scope, idempotency_key, provider_called) "
+            "VALUES (%s, %s::jsonb, %s, 'sms', 'password_recovery', %s, %s, %s, "
+            + claimed
+            + ", "
+            + claimed
+            + ", %s, %s, %s)",
+            (task_id, json.dumps(payload), name, state, owner, stage, scope, key, provider_called),
+        )
+    return task_id
+
+
+def test_final_send_cas_fuses_worker_execution_right(pg_schema):
+    """R6.1/CR-03：最终发送确认 CAS 必须原子合并 Worker 执行权（任务状态/归属/租约/幂等阶段）。
+
+    对照复现：不带执行权合并时，任务已被收敛为 unknown 的迟到 Worker 仍能完成 accepted CAS（缺陷窗口本体）。
+    """
+    from modules.security.state_machine import build_send_execution_guard
+
+    # ── 对照组（缺陷复现）：无守卫 → 迟到 Worker 的 accepted CAS 照样成功 ──
+    cid0 = str(uuid.uuid4())
+    _seed_challenge(pg_schema, 10, cid0, status="pending_send", send_state="sending")
+    _seed_delivery_task(pg_schema, cid0, state="unknown", owner="worker:late", provider_called=True)
+    with _schema_cursor(PG_DSN, pg_schema, commit=True) as cur:
+        r0 = transition_delivery_state(cur, cid0, ("reserved", "sending"), "accepted", provider_ids=["m0"])
+        assert r0.updated is True, "对照组应复现缺陷：无执行权合并时迟到 Worker 仍能确认发送"
+
+    # ── 情形 1：任务已被 cleanup 收敛为 unknown（结果不明）→ 必须拒绝 ──
+    cid1 = str(uuid.uuid4())
+    _seed_challenge(pg_schema, 11, cid1, status="pending_send", send_state="sending")
+    task1 = _seed_delivery_task(pg_schema, cid1, state="unknown", owner="worker:late", provider_called=True)
+    guard = build_send_execution_guard(task1, worker_owner="worker:late")
+    with _schema_cursor(PG_DSN, pg_schema, commit=True) as cur:
+        r1 = transition_delivery_state(
+            cur, cid1, ("reserved", "sending"), "accepted", provider_ids=["m1"], execution_guard=guard
+        )
+    assert r1.updated is False and r1.outcome == "execution_right_lost"
+
+    # ── 情形 2：执行权已被新 Worker 接管（owner 不符）→ 必须拒绝 ──
+    cid2 = str(uuid.uuid4())
+    _seed_challenge(pg_schema, 12, cid2, status="pending_send", send_state="sending")
+    task2 = _seed_delivery_task(pg_schema, cid2, state="processing", owner="worker:B")
+    guard = build_send_execution_guard(task2, worker_owner="worker:late")
+    with _schema_cursor(PG_DSN, pg_schema, commit=True) as cur:
+        r2 = transition_delivery_state(
+            cur, cid2, ("reserved", "sending"), "accepted", provider_ids=["m2"], execution_guard=guard
+        )
+    assert r2.updated is False and r2.outcome == "execution_right_lost"
+
+    # ── 情形 3：任务租约过期（执行权超时）→ 必须拒绝 ──
+    cid3 = str(uuid.uuid4())
+    _seed_challenge(pg_schema, 13, cid3, status="pending_send", send_state="sending")
+    task3 = _seed_delivery_task(pg_schema, cid3, state="processing", owner="worker:late", claimed="NOW() - INTERVAL '2 hours'")
+    guard = build_send_execution_guard(task3, worker_owner="worker:late")
+    with _schema_cursor(PG_DSN, pg_schema, commit=True) as cur:
+        r3 = transition_delivery_state(
+            cur, cid3, ("reserved", "sending"), "accepted", provider_ids=["m3"], execution_guard=guard
+        )
+    assert r3.updated is False and r3.outcome == "execution_right_lost"
+
+    # ── 情形 4：有 HTTP 幂等 Claim 但阶段不合法（pre_provider 未取得发送权）→ 必须拒绝 ──
+    cid4 = str(uuid.uuid4())
+    _seed_challenge(pg_schema, 14, cid4, status="pending_send", send_state="sending")
+    task4 = _seed_delivery_task(pg_schema, "t-4", state="processing", owner="req:owner", stage="pre_provider", scope="scp", key="kkk")
+    claim = SimpleNamespace(active=True, task_id=task4, execution_owner="req:owner", scope="scp", key="kkk")
+    guard = build_send_execution_guard(None, worker_owner=None, idempotency_claim=claim)
+    with _schema_cursor(PG_DSN, pg_schema, commit=True) as cur:
+        r4 = transition_delivery_state(
+            cur, cid4, ("reserved", "sending"), "accepted", provider_ids=["m4"], execution_guard=guard
+        )
+    assert r4.updated is False and r4.outcome == "execution_right_lost"
+
+    # ── 情形 5：健康路径（processing + owner 匹配 + 租约有效 + provider_called 阶段）→ 正常转换 ──
+    cid5 = str(uuid.uuid4())
+    _seed_challenge(pg_schema, 15, cid5, status="pending_send", send_state="sending")
+    task5 = _seed_delivery_task(pg_schema, cid5, state="processing", owner="worker:ok", stage="provider_called")
+    guard = build_send_execution_guard(task5, worker_owner="worker:ok")
+    with _schema_cursor(PG_DSN, pg_schema, commit=True) as cur:
+        r5 = transition_delivery_state(
+            cur, cid5, ("reserved", "sending"), "accepted", provider_ids=["m5"], execution_guard=guard
+        )
+    assert r5.updated is True and r5.current_send_state == "accepted"
+
+
+def test_sms_final_send_state_rejects_lost_execution_right(pg_schema):
+    """R6.1：gateway 最终发送确认（accepted/unknown/rejected）一律携带执行权守卫。"""
+    from modules.security.sms_gateway import SendContext, _set_send_state
+    from modules.security.state_machine import build_send_execution_guard
+
+    cid = str(uuid.uuid4())
+    _seed_challenge(pg_schema, 20, cid, status="pending_send", send_state="sending")
+    task_lost = _seed_delivery_task(pg_schema, "sms-guard-lost", state="processing", owner="worker:other")
+    guard = build_send_execution_guard(task_lost, worker_owner="worker:late")
+    ctx = SendContext("127.0.0.1", "dev", cid)
+    res = _set_send_state(cid, "accepted", ["mid-1"], ctx, expected_owner=None, execution_guard=guard)
+    assert res.updated is False and res.outcome == "execution_right_lost"
+
+    # 健康路径不受影响
+    cid_ok = str(uuid.uuid4())
+    task_ok = _seed_delivery_task(pg_schema, "sms-guard-ok", state="processing", owner="worker:ok")
+    _seed_challenge(pg_schema, 21, cid_ok, status="pending_send", send_state="sending")
+    guard_ok = build_send_execution_guard(task_ok, worker_owner="worker:ok")
+    res_ok = _set_send_state(cid_ok, "accepted", ["mid-2"], ctx, expected_owner=None, execution_guard=guard_ok)
+    assert res_ok.updated is True
+
+
+def test_delivery_consumer_picks_up_persisted_queued_task_after_process_restart(pg_schema, monkeypatch):
+    """R6.2：任务入库 → API 进程退出 → 服务恢复 → queued 任务被合法消费者领取执行（有界）。"""
+    from modules.security import sms_gateway
+    from modules.security.delivery_models import DeliveryTaskResult
+    from modules.security.maintenance import run_security_delivery_consumer_tick
+
+    calls: list[str] = []
+
+    def _stub_run_recovery_task(account, channel, challenge_id, context, **kwargs):
+        calls.append(challenge_id)
+        return DeliveryTaskResult(challenge_id, "COMPLETED", channel=channel, purpose="password_recovery")
+
+    monkeypatch.setattr(sms_gateway, "run_recovery_task", _stub_run_recovery_task)
+
+    # 模拟：API 进程内 enqueue 后立即退出（BackgroundTasks 从未运行），任务滞留 queued
+    for i in range(3):
+        _seed_delivery_task(pg_schema, f"q-{i}", state="queued", owner=None, stage="pre_provider")
+
+    out = run_security_delivery_consumer_tick(limit=2)
+    assert out["claimed"] == 2, "有界消费：limit=2 时一次 tick 最多领取 2 个任务"
+    assert len(calls) == 2
+    with _schema_cursor(PG_DSN, pg_schema, commit=False) as cur:
+        cur.execute("SELECT request_id, state FROM security_delivery_request WHERE request_id LIKE 'q-%%' ORDER BY request_id")
+        rows = cur.fetchall()
+    assert sum(1 for r in rows if r["state"] == "queued") == 1, "剩余任务保留 queued 等待下一 tick"
+    assert sum(1 for r in rows if r["state"] not in ("queued", "processing")) == 2, "已领取任务必须落终态"
+
+    # 服务恢复后的下一 tick 领取剩余任务
+    run_security_delivery_consumer_tick(limit=50)
+    assert len(calls) == 3
+
+
+def test_recovery_consumer_never_auto_resends_unknown_or_inflight_tasks(pg_schema, monkeypatch):
+    """R6.2：unknown / Provider 调用中结果不明 / 已接受 / 已消费挑战 / 已过期挑战 一律禁止自动重发。"""
+    from modules.security import sms_gateway
+    from modules.security.maintenance import run_security_delivery_consumer_tick
+
+    calls: list[str] = []
+    monkeypatch.setattr(sms_gateway, "run_recovery_task", lambda *a, **k: calls.append(a) or None)
+
+    # 已收敛 unknown（Provider 调用结果不明）、processing（已进入 Provider 调用）、
+    # completed（已接受投递）、failed、expired —— 全部禁止自动重发
+    for i, st in enumerate(["unknown", "processing", "completed", "failed", "expired", "blocked"]):
+        _seed_delivery_task(pg_schema, f"nr-{i}", state=st, owner="worker:x", stage="provider_unknown", provider_called=True)
+    # queued 但已进入 Provider 调用（结果不明）——同样禁止自动重发
+    _seed_delivery_task(pg_schema, "nr-q", state="queued", owner=None, stage="provider_called", provider_called=True)
+
+    out = run_security_delivery_consumer_tick(limit=50)
+    assert calls == [], "禁止对 unknown/inflight/终态任务自动重新发送"
+    assert out["claimed"] == 0
+
+
+def test_security_maintenance_tick_never_calls_provider(pg_schema, monkeypatch):
+    """R6.2 职责边界：Security Maintenance 风险协调与清理，零 Provider 调用。"""
+    from modules.security import email_gateway, sms_gateway
+    from modules.security.maintenance import run_security_maintenance_tick
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("Security Maintenance 不得触发 Provider 调用")
+
+    monkeypatch.setattr(sms_gateway, "get_sms_provider", _boom)
+    monkeypatch.setattr(email_gateway, "get_email_provider", _boom)
+    out = run_security_maintenance_tick()
+    assert out["ok"] is True

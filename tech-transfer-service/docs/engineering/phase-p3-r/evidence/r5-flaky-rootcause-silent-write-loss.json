@@ -1,0 +1,49 @@
+{
+  "loop": 4,
+  "push_seconds": 12.238247300003422,
+  "push_fail_indices": [],
+  "push_fail_count": 0,
+  "finish_ok": true,
+  "gap_count": 1,
+  "terminal": null,
+  "event_count": 1,
+  "events_head": [
+    {
+      "type": "snapshot",
+      "tlen": 25210,
+      "head": "片段0;片段1;片段2;",
+      "status": null
+    }
+  ],
+  "events_tail": [
+    {
+      "type": "snapshot",
+      "tlen": 25210,
+      "tail": "3758;片段3759;",
+      "status": null
+    }
+  ],
+  "event_types_seq": "S",
+  "divergence": {
+    "common_prefix_chars": 25210,
+    "a_tail_from_div": "",
+    "b_tail_from_div": "片段3760;片段3761;片段3762;片段3763;片段3764;片段3765;片段3766;片段3767;片段3768;片段3769;片段3770;片段3",
+    "a_len": 25210,
+    "b_len": 27562
+  },
+  "redis": {
+    "llen": 512,
+    "meta": {
+      "execution_id": "v1",
+      "epoch": "249e431dc856403a90156181ad2a0ea6",
+      "event_seq": "3760",
+      "snapshot_version": "3760",
+      "first_retained_seq": "3249",
+      "last_event_seq": "3760"
+    },
+    "snap_len": 40250,
+    "ttl": 538,
+    "first_seq": 3249,
+    "last_seq": 3760
+  }
+}

@@ -3,11 +3,12 @@
 # 南山科转通 — 服务启动脚本（M6: 进程守护 + L4: worker 守护）
 #
 # 功能：
-#   1. 启动 tech-transfer-service（FastAPI 主服务）
-#   2. 启动 nanshan-ai-agent（AI Agent 服务）
-#   3. 启动 AI Worker（成果评估异步任务）
-#   4. 健康检查 + 自动重启（简易 supervisor）
-#   5. 日志落盘 + 轮转
+#   1. 启动 tech-transfer-api（FastAPI 主服务）
+#   2. 启动 ai-agent（AI Agent 服务）
+#   3. 启动 ai-chat-worker（AI 对话异步任务，run_ai_chat_worker.py）
+#   4. 启动 ai-evaluation-worker（成果评估异步任务，run_ai_worker.py）
+#   5. 健康检查 + 自动重启（简易 supervisor）
+#   6. 日志落盘 + 轮转
 #
 # 用法：
 #   ./start_services.sh start     # 启动所有服务（后台守护）
@@ -143,7 +144,18 @@ get_ai_agent_cmd() {
     fi
 }
 
+get_chat_worker_cmd() {
+    # AI Chat Worker（run_ai_chat_worker.py）：AI 对话异步任务执行链
+    local venv_activate="${SERVICE_DIR}/.venv/bin/activate"
+    if [[ -f "${venv_activate}" ]]; then
+        echo "bash -c 'source ${venv_activate} && exec python tools/run_ai_chat_worker.py'"
+    else
+        echo "python3 tools/run_ai_chat_worker.py"
+    fi
+}
+
 get_worker_cmd() {
+    # AI Evaluation Worker（run_ai_worker.py）：成果评估异步任务，与 Chat Worker 严格分离
     local venv_activate="${SERVICE_DIR}/.venv/bin/activate"
     if [[ -f "${venv_activate}" ]]; then
         echo "bash -c 'source ${venv_activate} && exec python tools/run_ai_worker.py'"
@@ -152,26 +164,33 @@ get_worker_cmd() {
     fi
 }
 
+# 统一服务清单（与 watchdog.sh 一致）
+ALL_SERVICES="tech-transfer-api ai-agent ai-chat-worker ai-evaluation-worker"
+
 # ── 主逻辑 ────────────────────────────────────────────────
+start_all_services() {
+    # 统一启动 4 个服务（tech-transfer-api / ai-agent / ai-chat-worker / ai-evaluation-worker）
+    start_process "tech-transfer-api" "${SERVICE_DIR}" "$(get_main_cmd)" \
+        "${LOG_DIR}/tech-transfer-api.log"
+    sleep 2
+
+    start_process "ai-agent" "${AI_AGENT_DIR}" "$(get_ai_agent_cmd)" \
+        "${LOG_DIR}/ai-agent.log"
+    sleep 2
+
+    start_process "ai-chat-worker" "${SERVICE_DIR}" "$(get_chat_worker_cmd)" \
+        "${LOG_DIR}/ai-chat-worker.log"
+    sleep 1
+
+    start_process "ai-evaluation-worker" "${SERVICE_DIR}" "$(get_worker_cmd)" \
+        "${LOG_DIR}/ai-evaluation-worker.log"
+}
+
 cmd_start() {
     ensure_dirs
     log_info "=== 启动南山科转通服务 ==="
 
-    # 1. tech-transfer-service
-    start_process "tech-transfer" "${SERVICE_DIR}" "$(get_main_cmd)" \
-        "${LOG_DIR}/tech-transfer.log"
-
-    sleep 2
-
-    # 2. nanshan-ai-agent
-    start_process "ai-agent" "${AI_AGENT_DIR}" "$(get_ai_agent_cmd)" \
-        "${LOG_DIR}/ai-agent.log"
-
-    sleep 2
-
-    # 3. AI Worker
-    start_process "ai-worker" "${SERVICE_DIR}" "$(get_worker_cmd)" \
-        "${LOG_DIR}/ai-worker.log"
+    start_all_services
 
     echo ""
     log_info "=== 服务状态 ==="
@@ -192,8 +211,8 @@ cmd_start() {
     while true; do
         sleep "${HEALTH_CHECK_INTERVAL}"
         local unhealthy=0
-        # 检查每个进程是否还活着
-        for svc_name in tech-transfer ai-agent ai-worker; do
+        # 检查每个进程是否还活着（统一服务清单）
+        for svc_name in ${ALL_SERVICES}; do
             local pidfile="${PID_DIR}/${svc_name}.pid"
             if [[ -f "${pidfile}" ]] && kill -0 "$(cat "${pidfile}")" 2>/dev/null; then
                 :  # 进程活着
@@ -203,7 +222,7 @@ cmd_start() {
             fi
         done
         # 健康检查（HTTP 端点）
-        if ! check_health "${HEALTH_URL}" "tech-transfer-service" > /dev/null 2>&1; then
+        if ! check_health "${HEALTH_URL}" "tech-transfer-api" > /dev/null 2>&1; then
             unhealthy=1
         fi
         if [[ ${unhealthy} -eq 1 ]]; then
@@ -217,14 +236,7 @@ cmd_start() {
             sleep "${RESTART_DELAY}"
             # 重新启动（不进入新的 watchdog）
             ensure_dirs
-            start_process "tech-transfer" "${SERVICE_DIR}" "$(get_main_cmd)" \
-                "${LOG_DIR}/tech-transfer.log"
-            sleep 2
-            start_process "ai-agent" "${AI_AGENT_DIR}" "$(get_ai_agent_cmd)" \
-                "${LOG_DIR}/ai-agent.log"
-            sleep 2
-            start_process "ai-worker" "${SERVICE_DIR}" "$(get_worker_cmd)" \
-                "${LOG_DIR}/ai-worker.log"
+            start_all_services
             sleep 2
             log_info "重启完成，继续监控..."
         else
@@ -235,9 +247,10 @@ cmd_start() {
 
 cmd_stop() {
     log_info "=== 停止南山科转通服务 ==="
-    stop_process "ai-worker"
+    stop_process "ai-evaluation-worker"
+    stop_process "ai-chat-worker"
     stop_process "ai-agent"
-    stop_process "tech-transfer"
+    stop_process "tech-transfer-api"
     log_info "=== 所有服务已停止 ==="
 }
 
@@ -249,15 +262,16 @@ cmd_restart() {
 
 cmd_status() {
     echo "服务状态:"
-    status_process "tech-transfer"
+    status_process "tech-transfer-api"
     status_process "ai-agent"
-    status_process "ai-worker"
+    status_process "ai-chat-worker"
+    status_process "ai-evaluation-worker"
 }
 
 cmd_health() {
     local healthy=0
-    check_health "${HEALTH_URL}" "tech-transfer-service" || healthy=1
-    check_health "${AI_HEALTH_URL}" "nanshan-ai-agent" || healthy=1
+    check_health "${HEALTH_URL}" "tech-transfer-api" || healthy=1
+    check_health "${AI_HEALTH_URL}" "ai-agent" || healthy=1
     return ${healthy}
 }
 

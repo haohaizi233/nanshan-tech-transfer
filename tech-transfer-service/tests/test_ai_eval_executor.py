@@ -80,7 +80,7 @@ class TestExecute:
         from modules.ai import eval_executor
 
         eval_executor._execute(7)
-        mock_fail.assert_called_once_with(7, "AI 评估服务未配置")
+        mock_fail.assert_called_once_with(7, "AI 评估服务未配置", "v1")
 
     @patch("modules.ai.eval_executor.worker._run_evaluation")
     @patch("modules.ai.eval_executor.provider.configured", return_value=True)
@@ -146,10 +146,10 @@ class TestExecute:
             fired.append(a)
 
         mock_fail.side_effect = record
-        # 模拟 _on_timeout 行为：done 未 set → _fail
+        # 模拟 _on_timeout 行为：done 未 set → _fail（R5.3：终态广播必须携带执行身份）
         if not done.is_set():
-            eval_executor.worker._fail(7, eval_executor.TIMEOUT_REASON)
-        assert fired == [(7, eval_executor.TIMEOUT_REASON)]
+            eval_executor.worker._fail(7, eval_executor.TIMEOUT_REASON, "v1")
+        assert fired == [(7, eval_executor.TIMEOUT_REASON, "v1")]
 
 
 # ══════════════════════════════════════════════════════════════

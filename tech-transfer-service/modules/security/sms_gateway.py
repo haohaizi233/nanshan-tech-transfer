@@ -307,6 +307,10 @@ def _send(
         )
     code = f"{secrets.randbelow(1_000_000):06d}"
     ttl = settings.SMS_CODE_TTL_SECONDS
+    # R6.1：最终发送权事务的执行权守卫（Worker Owner + 任务状态/租约 + 幂等键/阶段）
+    from modules.security.state_machine import build_send_execution_guard
+
+    send_guard = build_send_execution_guard(challenge_id, worker_owner=worker_owner, idempotency_claim=idempotency_claim)
     try:
         with get_cursor(commit=True) as cur:
             _verify_worker_execution_right(challenge_id, worker_owner, cur=cur)
@@ -493,7 +497,7 @@ def _send(
         state = "unknown" if unknown else "rejected"
         # Ambiguous delivery is not retried by creating a fresh OTP.
         try:
-            _set_send_state(challenge_id, state, [], context, expected_owner=send_owner)
+            _set_send_state(challenge_id, state, [], context, expected_owner=send_owner, execution_guard=send_guard)
         except Exception:
             transition_risk_checked(
                 engine,
@@ -575,6 +579,7 @@ def _send(
             list(receipt.provider_ids),
             context,
             expected_owner=send_owner,
+            execution_guard=send_guard,
         )
         if not res.updated and res.outcome != "already_target":
             raise DeliveryStageError(
@@ -654,6 +659,7 @@ def _set_send_state(
     context: SendContext,
     *,
     expected_owner: str | None = None,
+    execution_guard: dict | None = None,
 ) -> DeliveryTransitionResult:
     with get_cursor(commit=True) as cur:
         res = transition_delivery_state(
@@ -664,6 +670,7 @@ def _set_send_state(
             provider_ids=provider_ids,
             challenge_status_on_failure="failed",
             expected_owner=expected_owner,
+            execution_guard=execution_guard,
         )
         if res.updated:
             audit_record(
@@ -818,7 +825,8 @@ def run_queued_recovery_task(challenge_id: str) -> bool:
             cur.execute(
                 """UPDATE security_delivery_request
                 SET state='processing',claimed_at=NOW(),execution_owner=%s,idem_claimed_at=NOW()
-                WHERE id=%s AND state='queued' AND created_at>NOW()-INTERVAL '5 minutes'
+                WHERE id=%s AND state='queued' AND provider_called=false
+                  AND created_at>NOW()-INTERVAL '5 minutes'
                 RETURNING payload, idempotency_key, idempotency_scope""",
                 (worker_owner, challenge_id),
             )

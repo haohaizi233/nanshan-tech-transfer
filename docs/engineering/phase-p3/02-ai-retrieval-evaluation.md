@@ -1,5 +1,17 @@
 # Phase P3-4：AI 检索算法评测与优化报告
 
+> ## ⚠️ 评测边界声明（Phase P3-R / R10.1 补充）
+>
+> 本报告的所有指标来自 `evaluation/runners/run_eval.py`，该运行器以确定性 Mock 替换了
+> **LLM Router、LLM Reranker、PostgreSQL 检索（改为离线语料库内存检索）** 与 `facts_for`。
+> 因此本报告属于 **`DETERMINISTIC_REGRESSION_EVALUATION`（确定性回归评测）**，用于算法逻辑回归，**不是**完整生产 AI 效果评测：
+>
+> - Recall/Precision/MRR/NDCG/Constraint 等指标仅反映离线管线与算法逻辑，具备回归价值；
+> - 表中 `P95 Latency ≈ 3ms` 与 `LLM Calls/Query=0.833` 是本地 Mock 函数耗时/计数，**不是真实 PG 检索或真实模型延迟**，不得作为生产 AI 响应速度引用；
+> - 完整生产效果需要另立两类评测：①真实 PostgreSQL 检索评测（真实 SQL/索引/延迟）；②受控真实模型端到端评测（真实 LLM 延迟/Token/Cost/Timeout）。当前报告不包含这两类结论，也不宣称达到生产级匹配准确率（语料仅 8 成果 + 3 需求 + 24 查询，样本不足）。
+>
+> 评测运行器输出 JSON 已携带 `evaluationType` / `mockedComponents` / `latencyDisclaimer` / `notProductionEvaluation` 字段，机读可校验。
+
 ## 1. 算法基线与评测体系
 - 现有基线（Baseline A）：`Heuristic Routing + LLM Intent Classification + Structured Query Plan + Hard Filters + Query Expansion + PostgreSQL Weighted ILIKE Retrieval + LLM Reranking + Preference Promotion + Grounded Explanation`。
 - 评测体系（[nanshan-ai-agent/evaluation/](file:///d:/Users/Administrator/Desktop/南山小程序/nanshan-ai-agent/evaluation/)）：

@@ -562,6 +562,17 @@ def get_demand_detail(demand_id: int, user_id: int):
                 (demand_id,),
             )
             row["view_count"] = (cur.fetchone() or {}).get("view_count", 0)
+            # R9.1 真实业务事件：需求浏览（统计事件 Savepoint 隔离，失败不影响浏览）
+            from modules.analytics.service import record_product_event
+
+            record_product_event(
+                "demand_viewed",
+                actor_user_id=user_id,
+                target_type="demand",
+                target_id=demand_id,
+                metadata={"source": "api", "targetType": "demand"},
+                cur=cur,
+            )
 
         tags = _load_tags(cur, [demand_id])
         contact_visible = row["owner_user_id"] == user_id or has_accepted_intent(cur, "demand", demand_id, user_id)

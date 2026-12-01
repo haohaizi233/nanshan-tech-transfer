@@ -1,7 +1,9 @@
 import asyncio
 import hmac
 import json
+import logging
 import queue
+import re
 import threading
 import time
 from threading import Event
@@ -12,10 +14,39 @@ from starlette.responses import StreamingResponse
 from app.config import settings
 
 
+logger = logging.getLogger("nanshan.ai.agent")
+
 HEARTBEAT_SECONDS = 5.0
 MAX_EVENT_BYTES = 64 * 1024
 MAX_RESULT_BYTES = 1024 * 1024
 MAX_STREAM_BYTES = 2 * 1024 * 1024
+
+# 允许出现在 error 事件中的结构化原因（与消费端 chat_runner._AGENT_REASON_MAP 对齐）。
+_REASON_TOKEN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+def _failure_reason(exc):
+    """把执行异常映射为 error 事件的结构化 reason（R2.7/CF-2）。
+
+    - TimeoutError -> timeout
+    - HTTPException(detail 含 agentReason/reason 且为合法 token) -> 原因透传
+      （例：database_unavailable / overloaded / router_error）
+    - HTTPException(layer=llm / 含 llmReason) -> llm_error（llmReason 原文不外泄）
+    - 其他 -> execution_failed（不外泄异常细节）
+    """
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    if isinstance(exc, HTTPException):
+        detail = exc.detail
+        if isinstance(detail, dict):
+            if detail.get("layer") == "llm" or "llmReason" in detail:
+                return "llm_error"
+            for key in ("agentReason", "reason"):
+                value = detail.get(key)
+                if isinstance(value, str) and _REASON_TOKEN.match(value):
+                    return value
+        return "execution_failed"
+    return "execution_failed"
 
 
 def authorize_internal(supplied):
@@ -82,8 +113,11 @@ def prepare_stream(body, request, *, slots, executor, run, timeout_seconds):
                 publish_terminal(final)
         except Exception as exc:
             observer("failed")
-            logging.getLogger("nanshan.ai.agent").exception("chat execution failed reason=execution_failed")
-            reason = "timeout" if isinstance(exc, TimeoutError) else "execution_failed"
+            # R2.7/CF-2：保留结构化原因（agentReason），终结事件必须即时交付。
+            # 处理器自身严禁抛异常（历史上未导入 logging 触发 NameError，
+            # 终结事件被拖到 deadline 才以 timeout 交付）。
+            reason = _failure_reason(exc)
+            logger.exception("chat execution failed reason=%s", reason)
             publish_terminal({"type": "error", "reason": reason})
 
     try:

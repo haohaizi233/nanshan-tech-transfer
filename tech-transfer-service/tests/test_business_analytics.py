@@ -28,7 +28,11 @@ def test_product_event_rejects_unknown_and_scrubs_pii():
     )
     assert ok is True
     assert fake_cur.execute.called
-    sql_arg, params_arg = fake_cur.execute.call_args[0]
+    # R9.3: 写路径用 SAVEPOINT 隔离，INSERT 不再是唯一一次调用；
+    # 从全部调用中定位真正的 product_event INSERT 进行断言。
+    insert_calls = [c for c in fake_cur.execute.call_args_list if "INSERT INTO product_event" in str(c[0][0])]
+    assert insert_calls, "必须有 product_event INSERT"
+    sql_arg, params_arg = insert_calls[0][0]
     assert "product_event" in sql_arg
     dumped = str(params_arg[-1].adapted)
     assert "13800138000" not in dumped

@@ -136,7 +136,8 @@ def _finish_running() -> None:
         _running_count -= 1
 
 
-def _fail(task_id: int, reason: str) -> None:
+def _fail(task_id: int, reason: str, execution_id: str) -> None:
+    """失败终态（R5.3）：仅在数据库状态转换成功后广播，且必须携带合法执行身份。"""
     with get_cursor(commit=True) as cur:
         cur.execute(
             """
@@ -147,8 +148,13 @@ def _fail(task_id: int, reason: str) -> None:
             """,
             (_clip(reason), task_id),
         )
+        transitioned = cur.rowcount == 1
+    if not transitioned:
+        # 未发生状态转换（已终态/被新执行者接管）：不得广播终态信号
+        logger.info("ai evaluation fail broadcast skipped task=%s (no db transition)", task_id)
+        return
     # SSE 流式收尾：失败也告知订阅端（结果体由端点查库组装）
-    _stream_signal(eval_stream.finish, task_id, "failed")
+    _stream_signal(eval_stream.finish, task_id, "failed", execution_id)
 
 
 def _snapshot(raw: Any) -> dict:
@@ -271,20 +277,21 @@ def process_one() -> str:
     if not task:
         return "idle"
     task_id = task["id"]
+    exec_id = f"v{task.get('version', 0)}"
     try:
         if task["task_type"] == "evaluation":
             _run_evaluation(task)
         else:
-            _fail(task_id, f"unknown task_type={task['task_type']}")
+            _fail(task_id, f"unknown task_type={task['task_type']}", exec_id)
             return "failed"
         return "succeeded"
     except provider.AiProviderError as exc:
         logger.warning("ai worker provider error task=%s err=%s", task_id, exc)
-        _fail(task_id, _desensitize_reason(str(exc)))
+        _fail(task_id, _desensitize_reason(str(exc)), exec_id)
         return "failed"
     except Exception as exc:
         logger.exception("ai worker crashed task=%s", task_id)
-        _fail(task_id, _desensitize_reason(f"{type(exc).__name__}: {exc}"))
+        _fail(task_id, _desensitize_reason(f"{type(exc).__name__}: {exc}"), exec_id)
         return "failed"
     finally:
         _finish_running()

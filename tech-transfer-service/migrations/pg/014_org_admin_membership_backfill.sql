@@ -22,32 +22,45 @@
 
 BEGIN;
 
--- ── 1. 回填 membership ──────────────────────────────────────
-INSERT INTO organization_membership
-    (org_id, user_id, role, status, verified_by_user_id, verified_at)
-SELECT p.org_id, ur.user_id, 'admin', 'active', NULL, CURRENT_TIMESTAMP
-FROM user_role ur
-JOIN user_profile p ON p.user_id = ur.user_id
-JOIN institution i ON i.id = p.org_id
-WHERE ur.role_code = 'org_admin'
-  AND i.status = 'active'
-  AND i.registration_status = 'approved'
-  AND NOT EXISTS (
-      SELECT 1 FROM organization_membership m
-      WHERE m.user_id = ur.user_id
-        AND m.org_id = p.org_id
-        AND m.role = 'admin'
-        AND m.status = 'active'
-  );
+-- 语义保持守卫（R7 新库可重放 bugfix）：institution.registration_status 由 040 迁移提供，
+-- 时序在本迁移之后。既有生产库（legacy 导入已含该列）行为完全不变；
+-- 全新库此处无存量 org_admin 数据，跳过回填为无损空操作。
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'institution' AND column_name = 'registration_status'
+    ) THEN
+        RETURN;
+    END IF;
 
--- ── 2. 清理 user_role 冗余 org_admin（保留无 membership 兜底）──
-DELETE FROM user_role ur
-WHERE ur.role_code = 'org_admin'
-  AND EXISTS (
-      SELECT 1 FROM organization_membership m
-      WHERE m.user_id = ur.user_id
-        AND m.role = 'admin'
-        AND m.status = 'active'
-  );
+    -- ── 1. 回填 membership ──────────────────────────────────────
+    INSERT INTO organization_membership
+        (org_id, user_id, role, status, verified_by_user_id, verified_at)
+    SELECT p.org_id, ur.user_id, 'admin', 'active', NULL, CURRENT_TIMESTAMP
+    FROM user_role ur
+    JOIN user_profile p ON p.user_id = ur.user_id
+    JOIN institution i ON i.id = p.org_id
+    WHERE ur.role_code = 'org_admin'
+      AND i.status = 'active'
+      AND i.registration_status = 'approved'
+      AND NOT EXISTS (
+          SELECT 1 FROM organization_membership m
+          WHERE m.user_id = ur.user_id
+            AND m.org_id = p.org_id
+            AND m.role = 'admin'
+            AND m.status = 'active'
+      );
+
+    -- ── 2. 清理 user_role 冗余 org_admin（保留无 membership 兜底）──
+    DELETE FROM user_role ur
+    WHERE ur.role_code = 'org_admin'
+      AND EXISTS (
+          SELECT 1 FROM organization_membership m
+          WHERE m.user_id = ur.user_id
+            AND m.role = 'admin'
+            AND m.status = 'active'
+      );
+END $$;
 
 COMMIT;

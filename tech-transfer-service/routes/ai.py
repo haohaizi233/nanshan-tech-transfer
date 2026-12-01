@@ -30,7 +30,13 @@ from core.idempotency import idempotent_create
 from core.middleware import identity
 from core.pagination import parse_page_args
 from core.rate_limit import check_user_rate
-from core.request_schemas import AiCardViewCountsRequest, AiChatRequest, AiMatchRequest, EvaluationTaskRequest
+from core.request_schemas import (
+    AiCardClickRequest,
+    AiCardViewCountsRequest,
+    AiChatRequest,
+    AiMatchRequest,
+    EvaluationTaskRequest,
+)
 from core.response import get_request_id, success
 from modules.ai import eval_stream
 from modules.ai.chat_runs import clear_runs, has_durable_history, submit_run
@@ -81,6 +87,29 @@ router = APIRouter(
 @router.post("/ai/cards/view-counts")
 def card_view_counts(body: AiCardViewCountsRequest, user: dict = Depends(identity)):
     return success({"list": get_card_view_counts([card.model_dump() for card in body.cards])})
+
+
+@router.post("/ai/cards/click")
+def ai_card_clicked(body: AiCardClickRequest, user: dict = Depends(identity)):
+    """R9.1 AI 推荐结果点击采集（R9.4 归因分母的分子来源）。
+
+    仅接收/落库结构化归因字段；自由文本在 schema 层即被拒绝，元数据白名单二次收敛。
+    """
+    from modules.analytics.service import record_product_event
+
+    record_product_event(
+        "ai_result_clicked",
+        actor_user_id=user["userId"],
+        target_type=body.targetType,
+        target_id=body.targetId,
+        metadata={
+            "source": "api",
+            "turnId": body.turnId,
+            "position": body.position,
+            "targetType": body.targetType,
+        },
+    )
+    return success({"ok": True})
 
 
 # ── 成果评估（异步任务）──────────────────────────────────────
@@ -187,7 +216,6 @@ def _evaluation_event_stream(user_id: int, task_id: int):
     last_stage = None
     last_poll = 0.0
     last_beat = 0.0
-    terminal = False
     try:
         yield _sse_frame({"type": "snapshot", "text": sub.text})
         while time.monotonic() < deadline:
@@ -195,8 +223,18 @@ def _evaluation_event_stream(user_id: int, task_id: int):
             now = time.monotonic()
             if event is not None:
                 if event.get("type") == "terminal":
-                    terminal = True
-                    break
+                    # R5.3：总线终态必须核对数据库真实状态后才收尾，
+                    # 避免旧执行者/异常广播提前结束仍在运行的任务。
+                    try:
+                        view = get_evaluation_task(user_id, task_id)
+                    except BizError as exc:
+                        yield _sse_frame({"type": "error", "message": exc.message})
+                        return
+                    if view["status"] in _SSE_TERMINAL_STATUSES:
+                        yield _sse_frame({"type": "done", "status": view["status"], "result": view})
+                        return
+                    # 数据库仍在运行：忽略该终态信号，继续收流（终态以库为准）
+                    continue
                 yield _sse_frame(event)
             if now - last_poll >= _SSE_POLL_SECONDS:
                 last_poll = now
@@ -215,17 +253,8 @@ def _evaluation_event_stream(user_id: int, task_id: int):
             if now - last_beat >= _SSE_HEARTBEAT_SECONDS:
                 last_beat = now
                 yield ": ping\n\n"
-        if terminal:
-            # 总线终态信号：结果体查库组装（worker 先落库后广播，此处必能读到）
-            try:
-                view = get_evaluation_task(user_id, task_id)
-            except BizError as exc:
-                yield _sse_frame({"type": "error", "message": exc.message})
-                return
-            yield _sse_frame({"type": "done", "status": view["status"], "result": view})
-        else:
-            # 流到时仍未终态：前端转 GET 轮询兜底
-            yield _sse_frame({"type": "timeout"})
+        # 流到时仍未终态：前端转 GET 轮询兜底
+        yield _sse_frame({"type": "timeout"})
     finally:
         sub.close()
 
@@ -718,6 +747,18 @@ def ai_match(body: AiMatchRequest, user: dict = Depends(identity)):
         )
     except Exception:
         logger.exception("[ai/match] 聊天记录入库失败 user_id=%s", user["userId"])
+
+    # R9.1 真实业务事件：AI 匹配请求（R9.4 点击率分母）。turnId 用 generation 归因，
+    # 与前端卡片点击上报的 turnId 对齐，支持请求级去重归因。
+    from modules.analytics.service import record_product_event
+
+    record_product_event(
+        "ai_match_requested",
+        actor_user_id=user["userId"],
+        target_type="demand",
+        target_id=demand["id"],
+        metadata={"source": "api", "turnId": f"match-{generation}", "resultCount": len(cards)},
+    )
 
     return success(
         {

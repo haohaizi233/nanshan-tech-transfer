@@ -64,6 +64,92 @@ class InternalStreamTests(unittest.TestCase):
             self.assertIn("retrieving", stages)
 
 
+class StructuredErrorReasonTests(unittest.IsolatedAsyncioTestCase):
+    """R2.7/CF-2：Agent 内部流 error 事件必须保留结构化原因（agentReason/reason）。
+
+    历史缺陷（见 docs/engineering/phase-p3-r/00-runtime-incident-analysis.md CF-2）：
+    internal_stream.execute() 的 except 处理器把 HTTPException 的 detail 原因
+    （agentReason=database_unavailable 等）全部丢弃为 execution_failed，
+    且处理器自身引用未导入的 logging 触发 NameError，导致终结事件延迟到
+    deadline 才以 timeout 交付——消费端只能给用户通用「结果未知」兜底文案。
+    """
+
+    async def _events_for(self, run, timeout_seconds=1.0):
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import Mock
+        slots = BoundedSemaphore(1)
+        body = InternalChatRequest(message="test", executionId="reason-1")
+        executor = ThreadPoolExecutor(max_workers=1)
+        try:
+            with patch.object(settings, "AI_INTERNAL_SERVICE_KEY", "secret"):
+                response = prepare_stream(
+                    body, Mock(headers={"X-AI-Service-Key": "secret"}),
+                    slots=slots, executor=executor, run=run, timeout_seconds=timeout_seconds,
+                )
+                events = [json.loads(line) async for line in response.body_iterator]
+        finally:
+            executor.shutdown(wait=True)
+        return events
+
+    async def test_http_exception_agent_reason_is_preserved(self):
+        from fastapi import HTTPException
+
+        def run(*args):
+            raise HTTPException(status_code=503, detail={"message": "数据库暂时繁忙，请稍后重试。", "agentReason": "database_unavailable"})
+
+        events = await self._events_for(run)
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertEqual(events[-1]["reason"], "database_unavailable")
+
+    async def test_http_exception_reason_key_is_preserved(self):
+        from fastapi import HTTPException
+
+        def run(*args):
+            raise HTTPException(status_code=503, detail={"message": "AI 请求繁忙，请稍后重试。", "reason": "overloaded"})
+
+        events = await self._events_for(run)
+        self.assertEqual(events[-1]["reason"], "overloaded")
+
+    async def test_llm_layer_exception_maps_to_llm_error(self):
+        from fastapi import HTTPException
+
+        def run(*args):
+            raise HTTPException(status_code=502, detail={"message": "AI服务暂时不可用，请稍后重试。", "layer": "llm", "llmReason": "upstream-500 raw text"})
+
+        events = await self._events_for(run)
+        self.assertEqual(events[-1]["reason"], "llm_error")
+        # llmReason 原始文本不得外泄
+        self.assertNotIn("upstream-500 raw text", json.dumps(events))
+
+    async def test_timeout_error_maps_to_timeout(self):
+        def run(*args):
+            raise TimeoutError()
+
+        events = await self._events_for(run)
+        self.assertEqual(events[-1]["reason"], "timeout")
+
+    async def test_generic_exception_keeps_execution_failed_without_leak(self):
+        def run(*args):
+            raise RuntimeError("private-password")
+
+        events = await self._events_for(run)
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertEqual(events[-1]["reason"], "execution_failed")
+        self.assertNotIn("private-password", json.dumps(events))
+
+    async def test_failure_terminal_is_published_promptly_not_after_deadline(self):
+        """回归 NameError：except 处理器崩溃会让终结事件拖到 deadline 才以 timeout 交付。"""
+        from fastapi import HTTPException
+
+        def run(*args):
+            raise HTTPException(status_code=503, detail={"agentReason": "database_unavailable"})
+
+        events = await self._events_for(run, timeout_seconds=5.0)
+        terminal = [event for event in events if event["type"] in ("result", "error")]
+        self.assertEqual(len(terminal), 1)
+        self.assertEqual(terminal[0]["reason"], "database_unavailable")
+
+
 class StreamLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_slow_consumer_cannot_observe_success_before_terminal_result(self):
         from unittest.mock import Mock

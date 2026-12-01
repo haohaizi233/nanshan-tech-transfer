@@ -305,6 +305,7 @@
 		matchDemand,
 		getChatHistory,
 		getCardViewCounts,
+		reportCardClick,
 		getEvaluationTask,
 		getChatTurn,
 		clearChatHistory
@@ -339,6 +340,11 @@
 		removeQueueItem,
 		saveQueueState
 	} from '../../api/ai-chat-queue.mjs'
+	import {
+		POLL_MAX_CONSECUTIVE_ERRORS,
+		classifyPollError,
+		nextPollDelay
+	} from '../../api/ai-chat-poll.mjs'
 	import {
 		acknowledgeTurn,
 		beginTurn,
@@ -887,6 +893,7 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 			const version = this._chatRequestVersion || 0
 			const deadline = Date.now() + INFLIGHT_WAIT_MS
 			let nextPollAt = Date.now()
+			let pollErrors = 0
 			while (this.isCurrentChatRequest(version, scope) && Date.now() < deadline) {
 				if (!this._visible) return 'paused'
 				const delay = nextPollAt - Date.now()
@@ -902,6 +909,7 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 				if (!this._visible) return 'paused'
 				try {
 					const turn = await getChatTurn(turnId)
+					pollErrors = 0
 					if (!this.isCurrentChatRequest(version, scope) || !this._visible) return 'left'
 					this.acceptChatProgress(turn, turnId)
 					if (['succeeded', 'failed'].includes(turn.status)) {
@@ -916,13 +924,42 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 					}
 				} catch (e) {
 					if (!this.isCurrentChatRequest(version, scope)) return 'left'
-					if (e.details?.reason === 'chat_history_cleared') {
+					// R3：轮询错误分类——终止类立即收尾，重试类有界退避（禁止无限轮询/请求风暴）
+					const classified = classifyPollError(e)
+					if (classified.kind === 'history_cleared') {
 						acknowledgeTurn(turnId, uni, scope)
 						this.pendingQueue = []
 						this.finishTurn()
 						await this.loadHistory()
 						return 'done'
 					}
+					if (classified.kind === 'auth') {
+						// 登录失效：停止空转轮询；重新登录后由恢复机制继续确认本轮
+						this.waitNotice = '登录已过期，请重新登录后查看本轮结果。'
+						return 'paused'
+					}
+					if (classified.kind === 'not_found' || classified.kind === 'conflict') {
+						// 轮次已不可用（被清理/账号变化）：终态收尾，不再空等
+						this.inflightText = message
+						this.inflightTurnId = turnId
+						this.ensureLocalUserMessage(message)
+						const saved = saveTurnResult(turnId, { content: '本轮已不可用，请重新发起提问。', type: 'text', payload: null }, 'failed', uni, this._scope)
+						if (saved) {
+							await this.presentSavedTurn(loadActiveTurn(uni, this._scope))
+						} else {
+							this.presentOrphanTurn({ status: 'failed', turnId, errorMessage: '本轮已不可用，请重新发起提问。' }, message)
+						}
+						return 'done'
+					}
+					// rate_limit / transient / network / protocol：有界退避后重试
+					pollErrors += 1
+					if (pollErrors >= POLL_MAX_CONSECUTIVE_ERRORS) {
+						// 连续失败达上限：让位恢复机制，禁止无限轮询
+						this.waitNotice = '网络异常，稍后将自动确认本轮状态；请检查网络后稍候。'
+						return 'pending'
+					}
+					nextPollAt = Date.now() + nextPollDelay(pollErrors, { retryAfterMs: (Number(e.retryAfter) || 0) * 1000 })
+					continue
 				}
 				nextPollAt = Date.now() + INFLIGHT_POLL_MS
 			}
@@ -1355,6 +1392,14 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 					uni.showToast({ title: '暂不支持查看该卡片详情', icon: 'none' })
 					return
 				}
+				// R9.1 真实业务事件：AI 推荐结果点击上报（统计事件，失败静默，不影响跳转）
+				const cardType = card && card.card_type === 'demand' ? 'demand' : 'achievement'
+				reportCardClick({
+					turnId: this.inflightTurnId || null,
+					position: null,
+					targetType: cardType,
+					targetId: card && card.id
+				})
 				// 卡片详情统一走分包内页面，并用 safeNavigateTo 规避 10 层页面栈上限
 				safeNavigateTo(SUBPACKAGE_ROOT + target.path, target.query)
 			},

@@ -13,32 +13,28 @@
 from psycopg2.extras import Json
 
 from db import get_cursor
-from modules.achievement.extract import strip_private_contact_text
+from modules.ai.privacy_sanitize import sanitize_cards as _sanitize_cards_recursive
+from modules.ai.privacy_sanitize import sanitize_structure
+from modules.ai.privacy_sanitize import sanitize_text as _sanitize_text_strict
+from modules.ai.replay_guard import recheck_cards
 
 _VALID_ROLES = ("user", "assistant")
 
 
 def _sanitize_text(value: str | None) -> str:
+    """R8 持久化边界：剥离明文联系方式/凭据并限长，保留合法业务内容。"""
     if not value:
         return ""
-    return strip_private_contact_text(value) or ""
+    return _sanitize_text_strict(value)
 
 
 def _sanitize_card(card: dict) -> dict:
-    cleaned = dict(card)
-    for key in ("title", "organization", "description", "region", "advisorSummary", "advisorInsight"):
-        if isinstance(cleaned.get(key), str):
-            cleaned[key] = _sanitize_text(cleaned[key])
-    for list_key in ("application_fields", "coop_mode", "matchReason", "advisorCautions"):
-        if isinstance(cleaned.get(list_key), list):
-            cleaned[list_key] = [_sanitize_text(v) if isinstance(v, str) else v for v in cleaned[list_key]]
-    return cleaned
+    """R8.2：整卡受控递归清洗（嵌套 dict/list/富文本/OCR/推荐依据均覆盖）。"""
+    return sanitize_structure(card) if isinstance(card, dict) else card
 
 
 def _sanitize_cards(cards):
-    if not isinstance(cards, list):
-        return cards
-    return [_sanitize_card(c) if isinstance(c, dict) else c for c in cards]
+    return _sanitize_cards_recursive(cards)
 
 
 def _session_generation(cur, user_id):
@@ -151,7 +147,11 @@ def get_turn(user_id: int, turn_id: str) -> dict | None:
             (user_id, turn_id),
         )
         row = cur.fetchone()
-    return _turn_view(row)
+        view = _turn_view(row)
+        # R8.4 回放边界：再次读取时复核卡片资源当前可见性与授权
+        if view and isinstance(view.get("cards"), list):
+            view["cards"] = recheck_cards(cur, user_id, view["cards"]) or view["cards"]
+    return view
 
 
 def _insert_turn_messages(
@@ -193,6 +193,8 @@ def _finish_sync_turn(
     cur, user_id, turn_id, user_message, reply, cards, generation, error_code=None, error_status=None
 ):
     status = "failed" if error_code else "succeeded"
+    reply = _sanitize_text(reply or "")
+    cards = _sanitize_cards(cards)
     cur.execute(
         """UPDATE ai_chat_turn SET status = %s, reply = %s, cards = %s,
                   error_message = %s, error_code = %s, error_status = %s,
@@ -222,6 +224,8 @@ def complete_turn(
     user_id: int, turn_id: str, user_message: str, reply: str, cards=None, expected_generation=None
 ) -> dict | None:
     """Atomically finish a running turn and persist its user/assistant message pair."""
+    reply = _sanitize_text(reply or "")
+    cards = _sanitize_cards(cards)
     cards_json = Json(cards) if cards is not None else None
     with get_cursor(commit=True) as cur:
         generation = _session_generation(cur, user_id)
@@ -263,6 +267,7 @@ def fail_turn(
     expected_generation=None,
 ) -> dict | None:
     """Atomically persist a failed turn and its visible user/assistant message pair."""
+    error_message = _sanitize_text(error_message or "")
     with get_cursor(commit=True) as cur:
         generation = _session_generation(cur, user_id)
         if generation is not None:
@@ -297,6 +302,8 @@ def fail_turn(
 
 def append_turn(user_id: int, user_message: str, assistant_message: str, cards=None, expected_generation=None) -> bool:
     """原子写入一轮对话（user + assistant），避免只落一半。"""
+    assistant_message = _sanitize_text(assistant_message or "")
+    cards = _sanitize_cards(cards)
     cards_json = Json(cards) if cards is not None else None
     with get_cursor(commit=True) as cur:
         generation = _session_generation(cur, user_id)
@@ -322,6 +329,9 @@ def append_message(user_id: int, role: str, content: str, cards=None) -> dict:
     """追加一条聊天消息，返回 {id, createdAt}。"""
     if role not in _VALID_ROLES:
         raise ValueError(f"invalid role: {role!r}")
+    if role == "assistant":
+        content = _sanitize_text(content or "")
+    cards = _sanitize_cards(cards)
     cards_json = Json(cards) if cards is not None else None
     with get_cursor(commit=True) as cur:
         cur.execute(
@@ -383,7 +393,8 @@ def _list_messages(cur, user_id, limit, generation=None):
             "content": _sanitize_text(row.get("content") or "")
             if row["role"] == "assistant"
             else (row.get("content") or ""),
-            "cards": _sanitize_cards(row.get("cards")) or None,
+            # R8.4 回放边界：复核卡片资源当前可见性与授权（下架降级/撤权剥离）
+            "cards": recheck_cards(cur, user_id, _sanitize_cards(row.get("cards"))) or None,
             "createdAt": row["created_at"].strftime("%Y-%m-%d %H:%M:%S"),
             "turnId": row.get("turn_id"),
             "generation": row.get("generation", 0),

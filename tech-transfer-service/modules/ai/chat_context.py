@@ -186,4 +186,9 @@ def load_context(cur, user_id, generation, reference=None):
                    ) ORDER BY id""",
         (user_id, generation, reference["messageId"] if reference else None),
     )
-    return build_context(cur.fetchall() or [], generation, reference)
+    rows = cur.fetchall() or []
+    # R8.4 多轮引用边界：引用了当前不可见成果的轮次不再携带原始内容进模型上下文
+    from modules.ai.replay_guard import row_cards_recheck_ok
+
+    rows = [row for row in rows if row_cards_recheck_ok(cur, user_id, row)]
+    return build_context(rows, generation, reference)

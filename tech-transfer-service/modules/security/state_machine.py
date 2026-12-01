@@ -112,6 +112,48 @@ def _is_expired(value: Any) -> bool:
     return ts <= time.time()
 
 
+def build_send_execution_guard(
+    task_id: str | None,
+    *,
+    worker_owner: str | None = None,
+    idempotency_claim: Any | None = None,
+    lease_seconds: int | None = None,
+) -> dict[str, Any] | None:
+    """构造最终发送 CAS 的执行权守卫（R6.1：Worker 执行权与最终发送权原子合并）。
+
+    无论是否存在 HTTP Idempotency-Key，最终发送权事务都必须同时满足：
+    Worker Owner 合法 AND Delivery Task 状态合法 AND 任务未过期 AND
+    Challenge 状态合法 AND 原子事务提交成功；
+    已有 HTTP Idempotency Claim 时，再增加幂等键和阶段检查。
+    不构造伪造幂等键；无任何执行权来源（无 Worker、无 Claim）时返回 None（沿用原语义）。
+    """
+    from config import settings
+    from modules.security.idempotency import ACTIVE_IDEMPOTENCY_STATES
+
+    claim = (
+        idempotency_claim
+        if idempotency_claim is not None and getattr(idempotency_claim, "active", False)
+        else None
+    )
+    if worker_owner is None and claim is None:
+        return None
+    if lease_seconds is None:
+        lease_seconds = max(60, int(getattr(settings, "IDEMPOTENCY_EXECUTION_OWNERSHIP_SECONDS", 600)))
+    guard: dict[str, Any] = {
+        "task_id": getattr(claim, "task_id", None) if claim is not None else task_id,
+        "execution_owner": worker_owner or (getattr(claim, "execution_owner", None) if claim is not None else None),
+        # Worker 领取的任务必须处于 processing；HTTP 幂等链路允许全部活跃态
+        "task_states": ("processing",) if worker_owner is not None else tuple(ACTIVE_IDEMPOTENCY_STATES),
+        "lease_seconds": lease_seconds,
+    }
+    if claim is not None:
+        guard["idempotency_scope"] = getattr(claim, "scope", None)
+        guard["idempotency_key"] = getattr(claim, "key", None)
+        # 阶段检查：仅已取得发送执行权（send_claimed）或已进入 Provider 调用（provider_called）后允许落最终发送态
+        guard["execution_stages"] = ("send_claimed", "provider_called")
+    return guard
+
+
 def transition_delivery_state(
     cur: Any,
     challenge_id: str,
@@ -130,6 +172,7 @@ def transition_delivery_state(
     require_pending_send: bool | None = None,
     require_not_expired: bool | None = None,
     record_risk_sync: bool = True,
+    execution_guard: dict[str, Any] | None = None,
 ) -> DeliveryTransitionResult:
     """基于数据库真实当前状态的联合 CAS 原子投递状态转换。
 
@@ -193,6 +236,35 @@ def transition_delivery_state(
     if expected_owner is not None:
         where_clauses.append("(send_owner = %s OR (send_state = 'reserved' AND send_owner IS NULL))")
         params.append(expected_owner)
+    if execution_guard:
+        # R6.1：把合法后台任务执行权（Owner/状态/租约/幂等键/阶段）并入最终发送权事务。
+        # 同一条 UPDATE 内 EXISTS 联合谓词——任一条件不满足则整笔不提交（原子）。
+        guard_lease = int(execution_guard.get("lease_seconds") or 0)
+        guard_sql = (
+            "EXISTS ("
+            "SELECT 1 FROM security_delivery_request d WHERE d.id = %s AND d.state = ANY(%s) "
+            "AND (%s::text IS NULL OR d.execution_owner = %s) "
+            "AND (d.idempotency_expires_at IS NULL OR d.idempotency_expires_at > NOW()) "
+            "AND (%s::int <= 0 OR COALESCE(d.claimed_at, d.idem_claimed_at, d.created_at) "
+            "> NOW() - make_interval(secs => %s::double precision)) "
+            "AND (%s::text IS NULL OR (d.idempotency_scope = %s AND d.idempotency_key = %s "
+            "AND d.execution_stage = ANY(%s)))"
+            ")"
+        )
+        guard_params = [
+            execution_guard.get("task_id"),
+            list(execution_guard.get("task_states") or ("processing",)),
+            execution_guard.get("execution_owner"),
+            execution_guard.get("execution_owner"),
+            guard_lease,
+            guard_lease,
+            execution_guard.get("idempotency_scope"),
+            execution_guard.get("idempotency_scope"),
+            execution_guard.get("idempotency_key"),
+            list(execution_guard.get("execution_stages") or ("send_claimed", "provider_called")),
+        ]
+        where_clauses.append(guard_sql)
+        params.extend(guard_params)
 
     cur.execute(
         f"""
@@ -236,6 +308,15 @@ def transition_delivery_state(
             updated=True,
             send_owner=owner_out,
         )
+
+    if execution_guard:
+        # 执行权守卫未命中（任务状态/归属/租约/幂等键或阶段不满足）→ 如实拒绝，绝不落最终发送态；
+        # 任务侧守卫成立而 Challenge 侧 CAS 未命中时，继续走下方 Challenge 侧原因分类。
+        cur.execute("SELECT " + guard_sql + " AS guard_ok", tuple(guard_params))
+        grow = cur.fetchone()
+        guard_ok = (grow.get("guard_ok") if isinstance(grow, dict) else (grow[0] if grow else False)) or False
+        if not guard_ok:
+            return DeliveryTransitionResult(outcome="execution_right_lost", updated=False)
 
     cur.execute(
         "SELECT status, send_state, expires_at, send_owner FROM auth_challenge WHERE id = %s",

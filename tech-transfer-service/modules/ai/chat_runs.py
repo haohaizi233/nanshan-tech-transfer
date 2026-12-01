@@ -19,6 +19,34 @@ class _OwnershipLost(Exception):
     pass
 
 
+# 失败原因 → (errorCode, httpStatus, 默认用户文案)。
+# 结构化错误码契约：同一原因必须映射稳定错误码，不允许全部降级为通用「结果未知」。
+_ERROR_OUTCOMES = {
+    "knowledge_unavailable": ("TT_AI_50302", 503, "知识检索服务暂时不可用，请稍后重试。"),
+    "llm_unavailable": ("TT_AI_50201", 502, "AI 服务暂时不可用，请稍后重试。"),
+    "agent_unavailable": ("TT_AI_50301", 503, "AI 助手暂时不可用，请稍后重试。"),
+    "overloaded": ("TT_AI_50301", 503, "AI 服务繁忙，请稍后重试。"),
+    "timeout": ("TT_AI_50401", 504, "本轮执行超时，请重新发起提问。"),
+    "expired": ("TT_AI_50402", 504, "本轮已中断或等待超时，请重新发起提问"),
+    "lease_lost": ("TT_AI_50403", 504, "本轮执行已中断，请重新发起提问"),
+    "protocol_error": ("TT_AI_50001", 502, "AI 通道响应异常，请稍后重试。"),
+    "reference_invalid": ("TT_COMMON_40901", 409, "引用消息已不可用，请重新选择卡片"),
+    "execution_error": ("TT_AI_50301", 503, "本轮执行已中断，结果未知，请重新发起提问"),
+}
+_ERROR_FALLBACK = "execution_error"
+
+
+def error_outcome(reason):
+    """reason → (errorCode, httpStatus, defaultMessage)。未知原因回退到通用执行错误。"""
+    return _ERROR_OUTCOMES.get(reason, _ERROR_OUTCOMES[_ERROR_FALLBACK])
+
+
+def failure_payload(reason, message=None):
+    """构造 finish_run 的失败参数：结构化原因 + 用户可读文案。"""
+    _code, _status, default_message = error_outcome(reason)
+    return {"error": message or default_message, "error_reason": reason}
+
+
 _OWNER_PREDICATE = """ AND user_id = %s AND generation = %s AND execution_id = %s AND status = 'running'
     AND lease_until > clock_timestamp() AND execution_deadline > clock_timestamp()
     AND EXISTS (SELECT 1 FROM ai_chat_execution_slot slot WHERE slot.execution_id = ai_chat_turn.execution_id
@@ -82,16 +110,25 @@ def _lock_session(cur, user_id):
     return cur.fetchone()["generation"]
 
 
+def heartbeat_fresh_seconds():
+    """心跳新鲜度阈值 = 3 个心跳周期（AI_CHAT_REAP_SECONDS），下限 15 秒。
+
+    心跳周期必须显著短于健康过期阈值，数据库短暂抖动不得把正常 Worker 误判为死亡。
+    """
+    return max(settings.AI_CHAT_REAP_SECONDS * 3, 15)
+
+
 def health_status():
     status = {"configured": configuration_ready(), "database": False, "worker": False, "agent": False}
+    fresh = heartbeat_fresh_seconds()
     try:
         with get_cursor() as cur:
             cur.execute(
-                """SELECT count(*) FILTER (WHERE heartbeat_at > clock_timestamp() - interval '15 seconds') AS workers,
-                           count(*) FILTER (WHERE heartbeat_at > clock_timestamp() - interval '15 seconds'
+                """SELECT count(*) FILTER (WHERE heartbeat_at > clock_timestamp() - %s * interval '1 second') AS workers,
+                           count(*) FILTER (WHERE heartbeat_at > clock_timestamp() - %s * interval '1 second'
                                             AND agent_reachable AND capacity = %s) AS ready
                            FROM ai_chat_worker""",
-                (settings.AI_CHAT_GLOBAL_SLOTS,),
+                (fresh, fresh, settings.AI_CHAT_GLOBAL_SLOTS),
             )
             row = cur.fetchone()
             status.update(database=True, worker=bool(row["workers"]), agent=bool(row["ready"]))
@@ -317,6 +354,12 @@ def update_stage(run, stage, sequence):
 
 
 def _messages(cur, run, reply, cards=None):
+    # R8.1：durable 主路径与 chat_store 同策略——assistant 文本/卡片递归清洗后落库，
+    # 用户自己的输入按产品隐私政策原样保存（与 legacy 一致）。
+    from modules.ai.privacy_sanitize import sanitize_cards, sanitize_text
+
+    reply = sanitize_text(reply)
+    cards = sanitize_cards(cards) if cards is not None else None
     identifiers = []
     for role, text, payload in (("user", run["user_message"], None), ("assistant", reply, cards)):
         cur.execute(
@@ -343,12 +386,16 @@ def _release_slot(cur, run):
 
 
 def _fail_locked(cur, run, message, reason, require_owner=False):
+    from modules.ai.privacy_sanitize import sanitize_text
+
+    message = sanitize_text(message)
     identifiers = _messages(cur, run, message)
+    code, status, _default_message = error_outcome(reason)
     statement = """UPDATE ai_chat_turn SET status = 'failed', stage = 'failed', stage_seq = stage_seq + 1,
-                   reply = %s, error_message = %s, error_code = 'TT_AI_50301', error_status = 503,
+                   reply = %s, error_message = %s, error_code = %s, error_status = %s,
                    user_message_id = %s, assistant_message_id = %s, lease_until = NULL,
                    completed_at = clock_timestamp(), updated_at = clock_timestamp() WHERE id = %s"""
-    parameters = (message, message, *identifiers, run["id"])
+    parameters = (message, message, code, status, *identifiers, run["id"])
     if require_owner:
         statement += _OWNER_PREDICATE
         parameters += _owner_parameters(run)
@@ -358,14 +405,14 @@ def _fail_locked(cur, run, message, reason, require_owner=False):
     _release_slot(cur, run)
 
 
-def finish_run(run, result=None, error=None):
+def finish_run(run, result=None, error=None, error_reason=None):
     try:
-        return _finish_run(run, result, error)
+        return _finish_run(run, result, error, error_reason)
     except _OwnershipLost:
         return False
 
 
-def _finish_run(run, result=None, error=None):
+def _finish_run(run, result=None, error=None, error_reason=None):
     with get_cursor(commit=True) as cur:
         owned = _owned_run(cur, run)
         if not owned:
@@ -381,10 +428,23 @@ def _finish_run(run, result=None, error=None):
         )
         if not cur.fetchone():
             error = "账号状态已变化，本轮回答未保存"
+            error_reason = "execution_error"
         if error or not result or not result.get("success"):
-            _fail_locked(cur, owned, error or "本轮回答未完成，请重新提问", "execution_failed", require_owner=True)
+            _fail_locked(
+                cur,
+                owned,
+                error or "本轮回答未完成，请重新提问",
+                error_reason or "execution_error",
+                require_owner=True,
+            )
             return True
-        reply, cards = result["message"], result.get("data") or []
+        # R8.1/R8.2：模型输出边界——reply/cards/queryPlan 递归清洗后同时写
+        # ai_chat_message（_messages 内部同策略）与 ai_chat_turn，杜绝旁路直写。
+        from modules.ai.privacy_sanitize import sanitize_cards, sanitize_structure, sanitize_text
+
+        reply = sanitize_text(result["message"])
+        cards = sanitize_cards(result.get("data") or [])
+        query_plan = sanitize_structure(result.get("queryPlan") or {})
         identifiers = _messages(cur, owned, reply, cards)
         cur.execute(
             """UPDATE ai_chat_turn SET status = 'succeeded', stage = 'succeeded', stage_seq = stage_seq + 1,
@@ -393,7 +453,7 @@ def _finish_run(run, result=None, error=None):
                        WHERE id = %s"""
             + _OWNER_PREDICATE
             + " RETURNING id",
-            (reply, Json(cards), Json(result.get("queryPlan") or {}), *identifiers, run["id"], *_owner_parameters(run)),
+            (reply, Json(cards), Json(query_plan), *identifiers, run["id"], *_owner_parameters(run)),
         )
         if not cur.fetchone():
             raise _OwnershipLost()

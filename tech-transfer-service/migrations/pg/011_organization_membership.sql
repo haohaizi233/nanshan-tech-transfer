@@ -17,7 +17,7 @@ BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conname = 'organization_membership_org_id_fkey'
-          AND conrelid = 'public.organization_membership'::regclass
+          AND conrelid = to_regclass('public.organization_membership')
           AND pg_get_constraintdef(oid) LIKE '%organization(%'
     ) THEN
         DROP TABLE IF EXISTS

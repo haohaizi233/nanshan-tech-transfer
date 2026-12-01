@@ -654,6 +654,18 @@ def create_intent(user_id: int, user_no: str, body: dict, request_id=None):
             cur=cur,
         )
 
+        # R9.1 真实业务事件：对接意向发起
+        from modules.analytics.service import record_product_event
+
+        record_product_event(
+            "cooperation_requested",
+            actor_user_id=user_id,
+            target_type=target_type,
+            target_id=target_id,
+            metadata={"source": "api", "targetType": target_type},
+            cur=cur,
+        )
+
     return get_intent_detail(intent_id, user_id)
 
 
@@ -932,6 +944,26 @@ def _transition(
             request_id=request_id,
             cur=cur,
         )
+
+        # R9.1 真实业务事件：对接状态流转（accept/confirm/complete → 产品事件）。
+        # 统计事件在同一游标上以 SAVEPOINT 隔离，失败不影响已提交的状态流转。
+        from modules.analytics.service import record_product_event
+
+        if op == "accept":
+            record_product_event(
+                "cooperation_accepted", actor_user_id=user_id, target_type="cooperation_intent",
+                target_id=intent_id, metadata={"source": "api"}, cur=cur,
+            )
+        elif op == "confirm":
+            record_product_event(
+                "cooperation_confirmed", actor_user_id=user_id, target_type="cooperation_intent",
+                target_id=intent_id, metadata={"source": "api"}, cur=cur,
+            )
+        elif op == "complete":
+            record_product_event(
+                "cooperation_completed", actor_user_id=user_id, target_type="cooperation_intent",
+                target_id=intent_id, metadata={"source": "api"}, cur=cur,
+            )
 
     return get_intent_detail(intent_id, user_id)
 

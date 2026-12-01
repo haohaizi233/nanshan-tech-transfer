@@ -1272,7 +1272,7 @@ class TestWorkerInternals:
 
         cur = _cur()
         _bind(mock_gc, cur)
-        worker._fail(1, "业务失败原因")  # exercises _fail body + _clip
+        worker._fail(1, "业务失败原因", "exec-1")  # exercises _fail body + _clip（R5.3 签名含 execution_id）
         assert cur.execute.called
 
     @patch("modules.ai.worker.get_cursor")
@@ -1353,6 +1353,7 @@ class TestHealthAndRequire:
             s.AI_INTERNAL_SERVICE_KEY = "k"
             s.AI_CHAT_STREAM_URL = "http://127.0.0.1:8001/internal/ai/chat/stream"
             s.AI_CHAT_GLOBAL_SLOTS = 4
+            s.AI_CHAT_REAP_SECONDS = 5  # heartbeat_fresh_seconds 需真实 int（R5 心跳新鲜度）
             out = health_status()
         assert out["database"] is True
         assert out["worker"] is True

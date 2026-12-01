@@ -369,6 +369,10 @@ def _send_email(
     provider_config_id = getattr(provider, "provider_config_id", f"{provider.provider_name}:default")
     eng = engine or _engine()
     ttl = settings.EMAIL_LINK_TTL_SECONDS if channel == "email_link" else settings.EMAIL_CODE_TTL_SECONDS
+    # R6.1：最终发送权事务的执行权守卫（Worker Owner + 任务状态/租约 + 幂等键/阶段）
+    from modules.security.state_machine import build_send_execution_guard
+
+    send_guard = build_send_execution_guard(challenge_id, worker_owner=worker_owner, idempotency_claim=idempotency_claim)
     decision = eng.reserve(email, str(user_id), context.ip, context.device_id, challenge_id, ttl_seconds=ttl)
     if not _allowed(decision):
         rule = getattr(decision, "rule_id", "email.risk.blocked")
@@ -624,6 +628,7 @@ def _send_email(
                 provider_status=getattr(exc, "provider_status", None),
                 failure_reason=reason,
                 expected_owner=send_owner,
+                execution_guard=send_guard,
             )
         except Exception:
             transition_risk_checked(
@@ -721,6 +726,7 @@ def _send_email(
             provider_name=receipt.provider,
             provider_config_id=receipt_cfg_id,
             expected_owner=send_owner,
+            execution_guard=send_guard,
         )
         if not res.updated and res.outcome != "already_target":
             raise DeliveryStageError(
@@ -808,6 +814,7 @@ def _set_email_send_state(
     provider_status: int | None = None,
     failure_reason: str | None = None,
     expected_owner: str | None = None,
+    execution_guard: dict | None = None,
 ) -> DeliveryTransitionResult:
     with get_cursor(commit=True) as cur:
         res = transition_delivery_state(
@@ -822,6 +829,7 @@ def _set_email_send_state(
             failure_reason=failure_reason,
             challenge_status_on_failure="failed",
             expected_owner=expected_owner,
+            execution_guard=execution_guard,
         )
         if res.updated:
             audit_record(

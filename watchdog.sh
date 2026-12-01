@@ -20,10 +20,15 @@ AI_AGENT_PORT="${AI_AGENT_PORT:-8001}"
 PG_HOST="${DB_HOST:-127.0.0.1}"
 PG_PORT="${DB_PORT:-5432}"
 
-# 服务列表：name|port|workdir|cmd|health_type（仅管理南山科转通自身服务，禁止混入无关项目）
+# 统一服务清单：name|port|workdir|cmd|health_type
+# health_type: pg（pg_isready）| http（/health 端点）| worker（无监听端口，以 PID 存活为准）
+# 仅管理南山科转通自身服务，禁止混入无关项目。
+# Chat Worker（run_ai_chat_worker）与 Evaluation Worker（run_ai_worker）必须独立进程管理。
 SERVICES="postgres|${PG_PORT}|/|pg_check|pg
-nanshan-backend|${MAIN_PORT}|${PROJECT_ROOT}/tech-transfer-service|$PYTHON -m uvicorn app:app --host 127.0.0.1 --port ${MAIN_PORT}|http
-nanshan-ai|${AI_AGENT_PORT}|${PROJECT_ROOT}/nanshan-ai-agent|$PYTHON -m uvicorn app.main:app --host 127.0.0.1 --port ${AI_AGENT_PORT}|http"
+tech-transfer-api|${MAIN_PORT}|${PROJECT_ROOT}/tech-transfer-service|$PYTHON -m uvicorn app:app --host 127.0.0.1 --port ${MAIN_PORT}|http
+ai-agent|${AI_AGENT_PORT}|${PROJECT_ROOT}/nanshan-ai-agent|$PYTHON -m uvicorn app.main:app --host 127.0.0.1 --port ${AI_AGENT_PORT}|http
+ai-chat-worker|-|${PROJECT_ROOT}/tech-transfer-service|$PYTHON tools/run_ai_chat_worker.py|worker
+ai-evaluation-worker|-|${PROJECT_ROOT}/tech-transfer-service|$PYTHON tools/run_ai_worker.py|worker"
 
 # 外部接口列表：可通过环境变量 EXTERNAL_SERVICES 注入
 EXTERNAL_SERVICES="${EXTERNAL_SERVICES:-}"
@@ -89,7 +94,18 @@ check_health() {
         fi
         return 0
     fi
-    
+
+    # Worker 检查（ai-chat-worker / ai-evaluation-worker）：无监听端口，以 PID 存活为准。
+    # 注意：即使 Worker 自检接口失败也不得据此重启——PID 存活即视为运行中，防止重启风暴。
+    if [[ "$health_type" == "worker" ]]; then
+        local wpid_file="${PID_DIR}/${name}.pid"
+        if [[ -f "$wpid_file" ]] && kill -0 "$(cat "$wpid_file")" 2>/dev/null; then
+            return 0
+        fi
+        echo "[$(date)] ⚠️  $name 进程已退出，重启中..."
+        return 1
+    fi
+
     # 启动宽限期：60秒内不检查（防止误判）
     local start_time_file="$LOG_DIR/${name}_start_time"
     if [[ -f "$start_time_file" ]]; then
@@ -203,7 +219,14 @@ show_status() {
     
     # 本地服务
     echo "$SERVICES" | tail -n +2 | while IFS='|' read -r name port workdir cmd health_type; do
-        if lsof -i :$port -t >/dev/null 2>&1; then
+        if [[ "$health_type" == "worker" ]]; then
+            local wpid_file="${PID_DIR}/${name}.pid"
+            if [[ -f "$wpid_file" ]] && kill -0 "$(cat "$wpid_file")" 2>/dev/null; then
+                echo "  $name (worker): ✅ PID=$(cat "$wpid_file")"
+            else
+                echo "  $name (worker): ❌"
+            fi
+        elif lsof -i :$port -t >/dev/null 2>&1; then
             echo "  $name ($port): ✅ PID=$(lsof -i :$port -t)"
         else
             echo "  $name ($port): ❌"
@@ -238,7 +261,7 @@ show_status() {
 
 case "${1:-start}" in
     start)
-        echo "[$(date)] 🔍 守护进程启动（PostgreSQL+3个服务+frp+2个外部接口）"
+        echo "[$(date)] 🔍 守护进程启动（PostgreSQL+4个服务+frp+2个外部接口）"
         echo $$ > "$LOG_DIR/watchdog.pid"
         
         # 启动所有本地服务
@@ -285,17 +308,65 @@ case "${1:-start}" in
         sleep 2
         $0 start
         ;;
+    service)
+        # 单服务控制：./watchdog.sh service <name> {start|stop|restart|status}
+        target_name="${2:-}"
+        target_action="${3:-status}"
+        if [[ -z "$target_name" ]]; then
+            echo "用法: $0 service <name> {start|stop|restart|status}"
+            echo "可用服务名: tech-transfer-api ai-agent ai-chat-worker ai-evaluation-worker postgres"
+            exit 1
+        fi
+        found=0
+        while IFS='|' read -r name port workdir cmd health_type; do
+            if [[ "$name" != "$target_name" ]]; then
+                continue
+            fi
+            found=1
+            case "$target_action" in
+                start)
+                    start_service "$name" "$port" "$workdir" "$cmd" "$health_type"
+                    ;;
+                stop)
+                    pid_file="${PID_DIR}/${name}.pid"
+                    if [[ -f "$pid_file" ]] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
+                        echo "[$(date)] 停止 $name (PID=$(cat "$pid_file"))..."
+                        kill "$(cat "$pid_file")" 2>/dev/null || true
+                    fi
+                    rm -f "$pid_file"
+                    ;;
+                restart)
+                    pid_file="${PID_DIR}/${name}.pid"
+                    if [[ -f "$pid_file" ]] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
+                        kill "$(cat "$pid_file")" 2>/dev/null || true
+                        sleep 2
+                    fi
+                    rm -f "$pid_file"
+                    start_service "$name" "$port" "$workdir" "$cmd" "$health_type"
+                    ;;
+                status|*)
+                    if [[ "$name" == "postgres" ]]; then
+                        $PG_ISREADY -h "$PG_HOST" -p "$PG_PORT" >/dev/null 2>&1 \
+                            && echo "  postgres: ✅" || echo "  postgres: ❌"
+                    else
+                        pid_file="${PID_DIR}/${name}.pid"
+                        if [[ -f "$pid_file" ]] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
+                            echo "  $name: ✅ PID=$(cat "$pid_file")"
+                        else
+                            echo "  $name: ❌"
+                        fi
+                    fi
+                    ;;
+            esac
+        done <<< "$SERVICES"
+        if [[ $found -eq 0 ]]; then
+            echo "未知服务: $target_name"
+            echo "可用服务名: tech-transfer-api ai-agent ai-chat-worker ai-evaluation-worker postgres"
+            exit 1
+        fi
+        ;;
     *)
-        echo "用法: $0 {start|stop|status|restart}"
+        echo "用法: $0 {start|stop|status|restart|service <name> <action>}"
         exit 1
         ;;
 esac
-# MySQL检查（通过brew services）
-check_mysql() {
-    if ! brew services list | grep mysql | grep -q "started"; then
-        echo "[$(date)] ⚠️  MySQL挂了，重启中..."
-        brew services start mysql 2>/dev/null || true
-        return 1
-    fi
-    return 0
-}

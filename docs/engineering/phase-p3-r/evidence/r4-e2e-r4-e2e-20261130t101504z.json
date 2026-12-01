@@ -1,0 +1,49 @@
+{
+  "evidenceId": "R4-E2E-20261130T101504Z",
+  "generatedAt": "2026-11-30T10:15:04.596564+00:00",
+  "chain": "POST /ai/chat(respond-async) -> ai_chat_turn -> Chat Worker -> /internal/ai/chat/stream -> finish_run -> GET /ai/chat/turns/{turnId}",
+  "database": "tech_transfer_e2e",
+  "ports": {
+    "api": 18787,
+    "agent": 18001,
+    "fakeLlm": 18900
+  },
+  "fakeLlmCalls": 0,
+  "summary": {
+    "total": 6,
+    "passed": 2,
+    "failed": 4
+  },
+  "scenarios": [
+    {
+      "id": "S1 分层健康检查",
+      "status": "PASS",
+      "detail": "service /health=200; agent /health=200; internal/ai/ready=200 schemaVersion=1; worker_alive=True agent_alive=True"
+    },
+    {
+      "id": "S2 异步问答「你好」（202->轮询->succeeded）",
+      "status": "FAIL",
+      "detail": "submit http=503 body={\"code\": \"TT_AI_50301\", \"message\": \"AI 聊天执行服务尚未就绪\", \"requestId\": \"042388dedf484317814657df37fd3f59\", \"details\": {\"accepted\": false}}"
+    },
+    {
+      "id": "S3 异步检索问答（cards>=1）",
+      "status": "FAIL",
+      "detail": "submit http=503 body={\"code\": \"TT_AI_50301\", \"message\": \"AI 聊天执行服务尚未就绪\", \"requestId\": \"b31113ebc9cf4fd8b2d36ea5c56a07d8\", \"details\": {\"accepted\": false}}"
+    },
+    {
+      "id": "S4 历史恢复（含 S2/S3 轮次）",
+      "status": "FAIL",
+      "detail": "http=200 messages=0 roles=[]"
+    },
+    {
+      "id": "S5 LLM 故障注入 -> 结构化错误（TT_AI_50201）",
+      "status": "FAIL",
+      "detail": "status=None errorCode=None errorMessage=None"
+    },
+    {
+      "id": "S6 Agent 下线 -> 结构化错误（TT_AI_50301）",
+      "status": "PASS",
+      "detail": "status=failed errorCode=TT_AI_50301 errorMessage=AI 助手暂时不可用，请稍后重试。"
+    }
+  ]
+}

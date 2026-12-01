@@ -202,14 +202,11 @@ def evaluate_achievement(
             logger.exception("ai evaluation on_stage callback failed stage=%s", stage)
 
     dim_desc = "；".join(f"{d['key']}（{d['label']}，权重{d['weight']}：{d['hint']}）" for d in evaluation.DIMENSIONS)
-    from modules.achievement.extract import strip_private_contact_text
+    # R8.2 第三方模型输入边界：受控递归清洗（嵌套 dict/list/富文本/OCR 文本全覆盖，
+    # 修复「只清洗顶层字符串」缺陷）；专利号/型号/金额/公开链接等合法业务内容保留。
+    from modules.ai.privacy_sanitize import sanitize_structure
 
-    sanitized_snapshot = {}
-    for k, v in (snapshot or {}).items():
-        if isinstance(v, str):
-            sanitized_snapshot[k] = strip_private_contact_text(v) or ""
-        else:
-            sanitized_snapshot[k] = v
+    sanitized_snapshot = sanitize_structure(snapshot or {})
     system = (
         "你是南山科转通的成果评价专家。只输出 JSON，不要 markdown。\n"
         f"请对成果做多维评价，必须包含六个维度：{dim_desc}。\n"

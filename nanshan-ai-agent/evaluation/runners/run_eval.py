@@ -1,4 +1,13 @@
-"""可复现 AI 检索评测运行器（离线语料库 + 真实路由/检索/重排管线）。"""
+"""可复现 AI 检索评测运行器（离线语料库 + 确定性 Mock 检索/LLM 回归管线）。
+
+评测边界（Phase P3-R / R10.1）：本运行器 patch 了 LLM Router、LLM Reranker、
+PostgreSQL 成果/需求检索（改为离线语料库内存检索）与 facts_for，因此产出属于
+DETERMINISTIC_REGRESSION_EVALUATION（确定性回归评测），**不是**完整生产 AI 效果评测：
+- Recall/Precision/MRR/NDCG/Constraint 等指标只反映离线管线与算法逻辑，可用于回归；
+- latency_ms / llm_calls 均为本地 Mock 函数耗时，**不是**真实 PG 检索或真实模型延迟；
+- 需要真实效果结论时须另跑「真实 PostgreSQL 检索评测」和「受控真实模型端到端评测」。
+报告中 evaluationType / mockedComponents / latencyDisclaimer 字段显式声明上述边界。
+"""
 
 from __future__ import annotations
 
@@ -224,7 +233,23 @@ def run_dataset(dataset_path: Path, corpus_path: Path) -> dict[str, Any]:
         )
 
     summary = aggregate_metrics(per_query)
-    return {"datasetVersion": dataset["datasetVersion"], "summary": summary, "queries": per_query}
+    return {
+        "datasetVersion": dataset["datasetVersion"],
+        "evaluationType": "DETERMINISTIC_REGRESSION_EVALUATION",
+        "mockedComponents": [
+            "app.router.chat_completion (LLM 意图/关键词抽取 → 确定性 fake)",
+            "app.reranker.chat_completion (LLM 重排 → 确定性 fake)",
+            "app.main.search_achievements / search_demands (PostgreSQL 检索 → 离线语料库内存检索)",
+            "app.main.facts_for (统计 → 固定值)",
+        ],
+        "latencyDisclaimer": (
+            "summary 中 p50/p95/p99 latency_ms 为本地 Mock 函数耗时，非真实 PG 检索或真实模型延迟；"
+            "不得作为生产 AI 响应速度引用。"
+        ),
+        "notProductionEvaluation": True,
+        "summary": summary,
+        "queries": per_query,
+    }
 
 
 def main() -> None:

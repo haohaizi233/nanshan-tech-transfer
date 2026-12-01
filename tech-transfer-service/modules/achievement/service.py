@@ -267,6 +267,17 @@ def get_achievement_detail(ach_id: int, user_id=None):
             if updated:
                 row = dict(row)
                 row["view_count"] = updated["view_count"]
+            # R9.1 真实业务事件：成果浏览（统计事件 Savepoint 隔离，失败不影响浏览）
+            from modules.analytics.service import record_product_event
+
+            record_product_event(
+                "achievement_viewed",
+                actor_user_id=user_id,
+                target_type="achievement",
+                target_id=ach_id,
+                metadata={"source": "api", "targetType": "achievement"},
+                cur=cur,
+            )
 
         # 联系方式：仅发布方本人或已被接受的对接（accepted/confirmed/completed）可见明文
         contact_visible = (user_id is not None and row.get("owner_user_id") == user_id) or has_accepted_intent(

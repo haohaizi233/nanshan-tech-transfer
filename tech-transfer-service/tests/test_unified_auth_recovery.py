@@ -244,6 +244,39 @@ def test_verify_challenge_wrong_code_increments_attempt():
         assert "验证凭据无效或已失效" in exc_info.value.message
 
 
+def test_verify_challenge_expired_rejected_even_with_correct_code():
+    """R6.3 验收矩阵：过期拒绝——即使验证码正确、OTP HMAC 核验通过，过期后也不得签发授权。"""
+    from modules.security.service import _hmac_code, _fingerprint
+
+    challenge_id = "test-challenge-uuid-exp"
+    code = "123456"
+    dest = "13800138000"
+    code_hash = _hmac_code(challenge_id, "password_recovery", dest, code)
+
+    with patch("modules.security.service.get_cursor") as mock_gc:
+        cur = MagicMock()
+        cur.fetchone.side_effect = [
+            {"user_id": 101},
+            {
+                "id": challenge_id,
+                "user_id": 101,
+                "purpose": "password_recovery",
+                "channel": "sms",
+                "destination_fingerprint": _fingerprint(dest),
+                "code_hash": code_hash,
+                "status": "pending",
+                "attempt_count": 0,
+                "max_attempts": 5,
+                "expires_at": time.time() - 60,  # 已过期
+            },
+        ]
+        mock_gc.return_value.__enter__.return_value = cur
+
+        with pytest.raises(BizError) as exc_info:
+            verify_recovery_challenge(challenge_id, code)
+        assert "验证凭据无效或已失效" in exc_info.value.message
+
+
 # ── 4. 密码重置单事务执行与会话即时失效 ──────────────────────────
 
 

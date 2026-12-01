@@ -38,6 +38,10 @@ coverage.xml
 .DS_Store
 Thumbs.db
 
+# WorkBuddy local workspace data (session memory / temp diagnostics)
+.workbuddy/
+**/.workbuddy/
+
 # Runtime
 cache/
 outputs/

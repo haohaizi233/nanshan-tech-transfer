@@ -1631,7 +1631,7 @@ class TestAiWorkerFixed:
         mock_gc.return_value.__exit__ = MagicMock(return_value=False)
         from modules.ai.worker import _fail
 
-        _fail(1, "test reason")
+        _fail(1, "test reason", "exec-1")
 
 
 # ══════════════════════════════════════════════════════════════

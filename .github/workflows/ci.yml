@@ -98,6 +98,29 @@ jobs:
         run: |
           python scripts/verify_acceptance_evidence.py --junit-xml security-junit.xml --scope pg_redis_integration
 
+      # R11.2 真实运行链门禁：真实 PostgreSQL + 独立 FastAPI / AI Agent / Chat Worker
+      # 进程 + 确定性 Fake LLM，沿真实 turnId 走通 POST /ai/chat(202) -> Worker claim
+      # -> Agent 内部 NDJSON 流 -> finish_run(CAS) -> GET /ai/chat/turns/{turnId} 终态。
+      # 不使用付费模型/外网；任一场景失败 harness 返回非零退出码，阻断 CI。
+      - name: Run AI Chat real runtime-chain E2E (PG + independent Agent/Worker + Fake LLM)
+        working-directory: tech-transfer-service
+        env:
+          E2E_DB_HOST: 127.0.0.1
+          E2E_DB_PORT: "5432"
+          E2E_DB_USER: mac
+          E2E_DB_PASSWORD: test
+        run: |
+          python tools/e2e_chat_chain.py
+
+      - name: Upload AI Chat E2E evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-chat-e2e-evidence
+          path: |
+            docs/engineering/phase-p3-r/evidence/r4-e2e-*.json
+            tech-transfer-service/logs/e2e-*.log
+
       - name: Run tests with coverage
         working-directory: tech-transfer-service
         run: |

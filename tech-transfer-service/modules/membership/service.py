@@ -521,6 +521,17 @@ def apply_membership(user: dict, body: dict) -> dict:
                 {"orgId": org_id, "userId": user_id},
                 cur=cur,
             )
+            # R9.1 真实业务事件：用户申请加入机构（统计事件 SAVEPOINT 隔离）
+            from modules.analytics.service import record_product_event
+
+            record_product_event(
+                "organization_joined",
+                actor_user_id=user_id,
+                target_type="institution",
+                target_id=org_id,
+                metadata={"source": "api"},
+                cur=cur,
+            )
             return _map_application(application)
     except psycopg2.IntegrityError as exc:
         _duplicate_conflict(exc, "已有待审核的成员申请")

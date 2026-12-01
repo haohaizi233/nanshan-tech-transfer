@@ -3,6 +3,7 @@
 import argparse
 import concurrent.futures
 import json
+import logging
 import signal
 import sys
 import threading
@@ -20,6 +21,19 @@ from config import settings
 from db import close_pool, get_cursor
 from modules.ai import chat_runs
 from modules.ai.chat_runner import execute_run, private_response
+
+logger = logging.getLogger("nanshan.ai.chat.worker")
+
+
+def _future_status(future):
+    """收割单个执行 Future：异常只汇报、不传播，避免杀死主循环。"""
+    try:
+        return future.result()
+    except concurrent.futures.CancelledError:
+        return "cancelled"
+    except Exception:
+        logger.exception("chat execution future crashed")
+        return "error"
 
 
 def probe_agent():
@@ -79,30 +93,51 @@ def main():
             while not stop.is_set():
                 for future in list(futures):
                     if future.done():
-                        print(f"chat execution status={future.result()}")
+                        print(f"chat execution status={_future_status(future)}")
                         futures.remove(future)
                 now = time.monotonic()
                 if now - last_housekeeping >= settings.AI_CHAT_REAP_SECONDS:
-                    chat_runs.reap_runs()
+                    # 房务异常相互隔离：单个数据库抖动不得终止 Worker 主循环（R1.6）
+                    try:
+                        chat_runs.reap_runs()
+                    except Exception:
+                        logger.exception("chat reap failed")
                     if not args.reaper_only:
-                        chat_runs.heartbeat_worker(worker_id, probe_agent())
+                        try:
+                            chat_runs.heartbeat_worker(worker_id, probe_agent())
+                        except Exception:
+                            logger.exception("chat worker heartbeat failed")
                     last_housekeeping = now
                 if not args.reaper_only and len(futures) < settings.AI_CHAT_GLOBAL_SLOTS:
-                    run = chat_runs.claim_one(worker_id)
+                    try:
+                        run = chat_runs.claim_one(worker_id)
+                    except Exception:
+                        logger.exception("chat claim failed")
+                        run = None
                     if run:
                         futures.add(pool.submit(execute_run, run))
                 if args.once:
                     statuses = []
                     for future in futures:
-                        statuses.append(future.result())
+                        statuses.append(_future_status(future))
                     print(f"chat worker once={','.join(statuses) if statuses else 'idle'}")
                     return 0 if all(status == "succeeded" for status in statuses) else 1
                 stop.wait(0.5)
         return 0
     finally:
         if not args.reaper_only:
-            with get_cursor(commit=True) as cur:
-                cur.execute("DELETE FROM ai_chat_worker WHERE worker_id = %s", (worker_id,))
+            # 优雅退出：给在途执行一个有界收尾窗口，超时后交由租约回收
+            deadline = time.monotonic() + max(1, min(settings.AI_CHAT_LEASE_SECONDS, 20))
+            for future in futures:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                concurrent.futures.wait([future], timeout=remaining)
+            try:
+                with get_cursor(commit=True) as cur:
+                    cur.execute("DELETE FROM ai_chat_worker WHERE worker_id = %s", (worker_id,))
+            except Exception:
+                logger.exception("chat worker cleanup failed")
         close_pool()
 
 

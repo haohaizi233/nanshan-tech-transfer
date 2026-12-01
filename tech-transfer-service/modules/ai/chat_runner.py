@@ -6,6 +6,7 @@ import logging
 import socket
 import threading
 import time
+import urllib.error
 import urllib.request
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
@@ -21,7 +22,38 @@ STAGES = ("context", "routing", "retrieving", "reranking", "formatting", "succee
 
 
 class StreamError(Exception):
-    pass
+    """内部流协议/执行错误。reason 为脱敏机器原因，供上层映射结构化错误码。"""
+
+    def __init__(self, message, reason="protocol_error"):
+        super().__init__(message)
+        self.reason = reason
+
+
+# Agent error 事件 reason → 内部失败原因（与 chat_runs.error_outcome 目录对齐）
+_AGENT_REASON_MAP = {
+    # Agent 原始原因 → 内部原因
+    "database_unavailable": "knowledge_unavailable",
+    "llm_error": "llm_unavailable",
+    "unauthorized": "protocol_error",
+    "stream_limit": "protocol_error",
+    "stream_overflow": "protocol_error",
+    "router_error": "execution_error",
+    "execution_failed": "execution_error",
+    # 内部原因原样透传
+    "knowledge_unavailable": "knowledge_unavailable",
+    "llm_unavailable": "llm_unavailable",
+    "agent_unavailable": "agent_unavailable",
+    "overloaded": "overloaded",
+    "timeout": "timeout",
+    "expired": "expired",
+    "lease_lost": "lease_lost",
+    "protocol_error": "protocol_error",
+    "execution_error": "execution_error",
+}
+
+
+def _agent_failure_reason(reason):
+    return _AGENT_REASON_MAP.get(reason, "execution_error")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -43,7 +75,7 @@ class _ConnectionBudget:
 
     def check(self):
         if self.expired.is_set() or time.monotonic() >= self.deadline:
-            raise StreamError("execution deadline")
+            raise StreamError("execution deadline", reason="timeout")
 
     def track_socket(self, connection_socket):
         with self.lock:
@@ -161,11 +193,13 @@ def consume_stream(stream, execution_id, deadline, on_stage, clock=time.monotoni
     previous_sequence = 0
     while True:
         if clock() >= deadline:
-            raise StreamError("execution deadline")
+            raise StreamError("execution deadline", reason="timeout")
         raw = stream.readline(EVENT_BYTES + 1)
         if clock() >= deadline:
-            raise StreamError("execution deadline")
+            raise StreamError("execution deadline", reason="timeout")
         if not raw:
+            if clock() >= deadline:
+                raise StreamError("execution deadline", reason="timeout")
             break
         total += len(raw)
         if len(raw) > EVENT_BYTES or total > STREAM_BYTES or not raw.endswith(b"\n"):
@@ -189,11 +223,12 @@ def consume_stream(stream, execution_id, deadline, on_stage, clock=time.monotoni
             if stage in ("succeeded", "failed"):
                 continue
             if on_stage(stage, sequence) is False:
-                raise StreamError("execution ownership lost")
+                raise StreamError("execution ownership lost", reason="lease_lost")
         elif kind == "result":
             terminal = validate_result(event.get("result"))
         elif kind == "error":
-            raise StreamError("agent error")
+            # 保留 Agent 结构化原因（agentReason/llmReason/timeout/…），上层映射错误码
+            raise StreamError("agent error", reason=event.get("reason") or "execution_failed")
         else:
             raise StreamError("invalid event type")
     if terminal is None:
@@ -257,9 +292,29 @@ def execute_run(run):
             return "ownership_lost"
         persisted = chat_runs.get_run(run["user_id"], run["turn_id"])
         return persisted["status"] if persisted else "ownership_lost"
+    except StreamError as exc:
+        reason = _agent_failure_reason(exc.reason)
+        logging.getLogger("nanshan.ai.chat").warning(
+            "chat execution failed turn=%s reason=%s detail=%s", run["turn_id"], reason, exc
+        )
+        chat_runs.finish_run(run, **chat_runs.failure_payload(reason))
+        return "failed"
+    except urllib.error.HTTPError as exc:
+        reason = "protocol_error" if exc.code in (401, 403) else "agent_unavailable"
+        logging.getLogger("nanshan.ai.chat").warning(
+            "chat execution failed turn=%s reason=%s http_status=%s", run["turn_id"], reason, exc.code
+        )
+        chat_runs.finish_run(run, **chat_runs.failure_payload(reason))
+        return "failed"
+    except (TimeoutError, OSError) as exc:
+        logging.getLogger("nanshan.ai.chat").warning(
+            "chat execution failed turn=%s reason=agent_unavailable detail=%r", run["turn_id"], exc
+        )
+        chat_runs.finish_run(run, **chat_runs.failure_payload("agent_unavailable"))
+        return "failed"
     except Exception:
         logging.getLogger("nanshan.ai.chat").exception("chat execution failed turn=%s", run["turn_id"])
-        chat_runs.finish_run(run, error="本轮执行已中断，结果未知，请重新发起提问")
+        chat_runs.finish_run(run, **chat_runs.failure_payload("execution_error"))
         return "failed"
     finally:
         stop.set()

@@ -7,6 +7,9 @@
 -- 幂等可重跑。
 -- ========================================================
 
+-- 全新库无 dev-user-001（user_id=1）时跳过授予，避免 FK 崩溃；
+-- 存在 id=1 用户的既有库行为不变（幂等可重跑）。
 INSERT INTO public.user_role (user_id, role_code)
-VALUES (1, 'admin')
+SELECT 1, 'admin'
+WHERE EXISTS (SELECT 1 FROM public.app_user WHERE id = 1)
 ON CONFLICT (user_id, role_code) DO NOTHING;

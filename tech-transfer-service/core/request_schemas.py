@@ -337,6 +337,15 @@ class AiCardViewCountsRequest(RequestBody):
     cards: list[AiCardTarget] = Field(..., max_length=50)
 
 
+class AiCardClickRequest(RequestBody):
+    """R9.1 AI 推荐结果点击事件上报：仅结构化归因字段，禁止自由文本。"""
+
+    turnId: str | None = Field(default=None, max_length=128)
+    position: int | None = Field(default=None, ge=1, le=1000)
+    targetType: Literal["achievement", "demand"]
+    targetId: int = Field(..., ge=1)
+
+
 class PatentSearchHistoryRequest(RequestBody):
     mode: str = Field(..., description="keyword 或 assignee")
     keyword: str = Field(..., min_length=1, max_length=128)

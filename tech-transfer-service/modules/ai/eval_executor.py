@@ -127,6 +127,7 @@ def _execute(task_id: int) -> None:
     if not task:
         # 已被独立 worker 认领 / 已终态 / 重复入队，静默跳过。
         return
+    exec_id = f"v{task.get('version', 0)}"
     done = threading.Event()
 
     def _on_timeout() -> None:
@@ -138,7 +139,7 @@ def _execute(task_id: int) -> None:
             EXECUTION_TIMEOUT_SECONDS,
         )
         try:
-            worker._fail(task_id, TIMEOUT_REASON)
+            worker._fail(task_id, TIMEOUT_REASON, exec_id)
         except Exception:
             logger.exception("ai evaluation timeout mark failed task=%s", task_id)
 
@@ -148,16 +149,16 @@ def _execute(task_id: int) -> None:
     timer.start()
     try:
         if not provider.configured():
-            worker._fail(task_id, "AI 评估服务未配置")
+            worker._fail(task_id, "AI 评估服务未配置", exec_id)
             return
         worker._run_evaluation(task, timeout=EXECUTION_TIMEOUT_SECONDS - 5)
         logger.info("ai evaluation task=%s succeeded", task_id)
     except provider.AiProviderError as exc:
         logger.warning("ai evaluation provider error task=%s err=%s", task_id, exc)
-        worker._fail(task_id, worker._desensitize_reason(str(exc)))
+        worker._fail(task_id, worker._desensitize_reason(str(exc)), exec_id)
     except Exception as exc:
         logger.exception("ai evaluation crashed task=%s", task_id)
-        worker._fail(task_id, worker._desensitize_reason(f"{type(exc).__name__}: {exc}"))
+        worker._fail(task_id, worker._desensitize_reason(f"{type(exc).__name__}: {exc}"), exec_id)
     finally:
         done.set()
         timer.cancel()

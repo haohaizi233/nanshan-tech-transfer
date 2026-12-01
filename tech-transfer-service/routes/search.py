@@ -33,4 +33,13 @@ def search_endpoint(request: Request, user: dict = Depends(identity)):
     maturity_level = (request.query_params.get("maturityLevel") or "").strip()
 
     data = search(q, search_type, category_code, maturity_level, page, page_size, user.get("userId"))
+    # R9.1 真实业务事件：搜索执行。仅记录结果数量与搜索类型，绝不记录 q 原文（R9.2 白名单）。
+    from modules.analytics.service import record_product_event
+
+    result_count = (len(data.get("achievements") or []) + len(data.get("demands") or [])) if isinstance(data, dict) else 0
+    record_product_event(
+        "search_executed",
+        actor_user_id=user.get("userId"),
+        metadata={"source": "api", "searchType": search_type, "resultCount": result_count},
+    )
     return success(data)

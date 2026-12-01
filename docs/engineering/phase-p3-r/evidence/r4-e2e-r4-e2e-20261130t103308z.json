@@ -1,0 +1,59 @@
+{
+  "evidenceId": "R4-E2E-20261130T103308Z",
+  "generatedAt": "2026-11-30T10:33:08.812322+00:00",
+  "chain": "POST /ai/chat(respond-async) -> ai_chat_turn -> Chat Worker -> /internal/ai/chat/stream -> finish_run -> GET /ai/chat/turns/{turnId}",
+  "database": "tech_transfer_e2e",
+  "ports": {
+    "api": 18787,
+    "agent": 18001,
+    "fakeLlm": 18900
+  },
+  "fakeLlmCalls": 0,
+  "summary": {
+    "total": 8,
+    "passed": 7,
+    "failed": 1
+  },
+  "scenarios": [
+    {
+      "id": "S1 分层健康检查",
+      "status": "PASS",
+      "detail": "service /health=200; agent /health=200; internal/ai/ready=200 schemaVersion=1; worker_alive=True agent_alive=True"
+    },
+    {
+      "id": "S2 异步问答「你好」（202->轮询->succeeded）",
+      "status": "PASS",
+      "detail": "submit=200 polls=2 final status=succeeded stage=succeeded stageSeq=4 cards=0 replyLen=208 errorCode=None errorMessage=None"
+    },
+    {
+      "id": "S3 异步检索问答（cards>=1）",
+      "status": "PASS",
+      "detail": "submit=200 polls=2 final status=succeeded stage=succeeded stageSeq=6 cards=1 replyLen=81 errorCode=None errorMessage=None"
+    },
+    {
+      "id": "S4 历史恢复（含 S2/S3 轮次）",
+      "status": "PASS",
+      "detail": "http=200 messages=4 roles=['user', 'assistant', 'user', 'assistant']"
+    },
+    {
+      "id": "S5a LLM 故障降级 -> 明确终态 succeeded（真实卡片）",
+      "status": "PASS",
+      "detail": "submit=200 polls=2 final status=succeeded stage=succeeded stageSeq=6 cards=1 replyLen=81 errorCode=None errorMessage=None"
+    },
+    {
+      "id": "S5b LLM 故障无兜底 -> 结构化错误（TT_AI_50201）",
+      "status": "FAIL",
+      "detail": "submit=202 status=succeeded errorCode=None errorMessage=None"
+    },
+    {
+      "id": "S5c LLM 挂起（CHAT-08）-> 有界明确终态",
+      "status": "PASS",
+      "detail": "submit=202 status=succeeded errorCode=None elapsed=1.0s"
+    },
+    {
+      "id": "S6 Agent 下线 -> 结构化错误（TT_AI_50301）",
+      "status": "PASS",
+      "detail": "status=failed errorCode=TT_AI_50301 errorMessage=AI 助手暂时不可用，请稍后重试。"
+    }
+  ]
+}

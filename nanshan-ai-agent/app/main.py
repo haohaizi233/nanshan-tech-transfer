@@ -46,7 +46,7 @@ from app.formatters import (
     number_text,
 )
 
-from app.privacy import sanitize_text_for_llm
+from app.privacy import sanitize_history_messages, sanitize_text_for_llm
 from app.reranker import rerank_results
 from app.advisor import enrich_cards, local_reply, result_message
 from app.runtime_budget import reset_deadline, set_deadline
@@ -431,6 +431,12 @@ def _evaluation_reply(request, route=None, target_id=None, target_name=None, car
 
 def _process_ai_chat(request: ChatRequest):
     emit_stage("context")
+    if request.context and request.context.messages:
+        # R8 历史会话边界：历史上下文进入对话处理前统一脱敏（第三方模型输入边界深度防御，
+        # 防止历史消息中的敏感信息进入后续模型请求）
+        cleaned_history = sanitize_history_messages([m.model_dump() for m in request.context.messages])
+        for message, item in zip(request.context.messages, cleaned_history):
+            message.content = item.get("content", "")
     command = re.fullmatch(r"/(?:评估|评估成果|evaluate|ai评估)(?:\s+(.*))?", request.message.strip(), re.IGNORECASE)
     if command:
         argument = (command.group(1) or "").strip()

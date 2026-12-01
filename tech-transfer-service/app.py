@@ -94,10 +94,18 @@ async def lifespan(_: FastAPI):
                 )
         except Exception:
             pass
-    from modules.security.maintenance import start_security_maintenance, stop_security_maintenance
+    from modules.security.maintenance import (
+        start_security_delivery_consumer,
+        start_security_maintenance,
+        stop_security_delivery_consumer,
+        stop_security_maintenance,
+    )
 
     start_security_maintenance()
+    # Security Delivery Consumer：服务恢复后合法领取 queued 投递任务（唯一外呼后台职责）
+    start_security_delivery_consumer()
     yield
+    stop_security_delivery_consumer()
     stop_security_maintenance()
     close_pool()
 
@@ -445,15 +453,31 @@ def health():
         )
 
 
-def _read_build_info() -> dict[str, str]:
+def _read_build_info() -> dict:
+    """R7.2：真实版本信息——不伪造实际 Schema 版本。
+
+    - requiredSchemaVersion：制品要求的 Schema 版本（代码常量）；
+    - actualSchemaVersion：真实迁移台账（public.schema_migrations）最新成功版本，
+      无台账/不可读一律 "unverified"，绝不编造版本号；
+    - schemaCompatible：真实结构门禁（列/约束定义/索引有效性）实测结果，
+      校验失败或数据库不可用时为 False，不虚报兼容。
+    """
     import os
 
-    from modules.security.schema_gate import REQUIRED_APPLICATION_SCHEMA_VERSION
+    from modules.security import schema_gate
+
+    actual = schema_gate.read_actual_schema_version()
+    try:
+        structural = schema_gate.check_required_application_schema()
+        compatible = bool(structural.get("ok"))
+    except Exception:
+        compatible = False
 
     return {
-        "applicationVersion": str(settings.APP_VERSION),
-        "gitCommit": os.getenv("GIT_COMMIT", "").strip() or "unknown",
-        "schemaVersion": REQUIRED_APPLICATION_SCHEMA_VERSION,
+        "buildCommit": os.getenv("GIT_COMMIT", "").strip() or "unknown",
+        "requiredSchemaVersion": schema_gate.REQUIRED_APPLICATION_SCHEMA_VERSION,
+        "actualSchemaVersion": actual if actual else "unverified",
+        "schemaCompatible": compatible,
         "buildTime": os.getenv("BUILD_TIME", "").strip() or "unknown",
     }
 
@@ -470,43 +494,91 @@ def health_live():
     return {"code": 0, "message": "ok", "data": {"status": "alive"}}
 
 
+def _header_value(request: Request, name: str) -> str:
+    """大小写不敏感地读取请求头（兼容普通 dict 测试桩与 Starlette Headers）。"""
+    lname = name.lower()
+    for key, val in request.headers.items():
+        if str(key).lower() == lname:
+            return str(val)
+    return ""
+
+
+def _header_present(request: Request, name: str) -> bool:
+    lname = name.lower()
+    return any(str(key).lower() == lname for key in request.headers)
+
+
+def _internal_diagnostics_authorized(request: Request) -> bool:
+    """R7.3：内部诊断端点鉴权收紧——APP_ENV=local 不再无条件公开。
+
+    - 配置 INTERNAL_HEALTH_KEY 后必须携带匹配的 X-Internal-Health-Key（常量时间比较），
+      本机直连也不例外；
+    - 未配置密钥时仅「本机直连」免密：来源为私网/回环地址且不带任何代理转发头
+      （X-Forwarded-For / X-Real-IP / Forwarded）。FRP 等公网暴露场景请求必然带
+      转发头或来源非私网，必须 401，杜绝把内部依赖/Worker 状态暴露到公网。
+    """
+    import hmac
+    import ipaddress
+    import os
+
+    internal_key = (os.getenv("INTERNAL_HEALTH_KEY") or "").strip()
+    supplied = _header_value(request, "X-Internal-Health-Key").strip()
+    if internal_key:
+        return bool(supplied) and hmac.compare_digest(supplied, internal_key)
+    # 无密钥配置：仅本机直连（无私网转发头 + 私网/回环来源）可免密。
+    # 显式白名单（回环/RFC1918/链路本地/IPv6 ULA），不依赖 ipaddress.is_private
+    # ——Python 3.13 起该属性把文档保留段（如 203.0.113.0/24）也判为 private。
+    if any(_header_present(request, h) for h in ("X-Forwarded-For", "X-Real-IP", "Forwarded")):
+        return False
+    host = str(getattr(getattr(request, "client", None), "host", "") or "")
+    if host == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    direct_networks = (
+        ipaddress.ip_network("127.0.0.0/8"),
+        ipaddress.ip_network("10.0.0.0/8"),
+        ipaddress.ip_network("172.16.0.0/12"),
+        ipaddress.ip_network("192.168.0.0/16"),
+        ipaddress.ip_network("169.254.0.0/16"),
+        ipaddress.ip_network("::1/128"),
+        ipaddress.ip_network("fc00::/7"),
+        ipaddress.ip_network("fe80::/10"),
+    )
+    return any(ip in net for net in direct_networks)
+
+
+def _require_internal_diagnostics(request: Request) -> None:
+    if not _internal_diagnostics_authorized(request):
+        from core.errors import TT_COMMON_40101, BizError
+
+        code, _, status = TT_COMMON_40101
+        raise BizError(code, "需要内部健康检查凭据", status)
+
+
 @app.get("/health/ready", tags=["health"], summary="就绪探针（Readiness：DB + Schema + Redis）")
 @app.get("/api/health/ready", tags=["health"], summary="就绪探针（Readiness：DB + Schema + Redis）")
 def health_ready():
-    checks: dict[str, str] = {"database": "unknown", "schema": "unknown", "redis": "skipped"}
-    ok = True
-    try:
-        with get_cursor() as cur:
-            cur.execute("SELECT 1")
-            checks["database"] = "ok"
-            from modules.security.schema_gate import (
-                check_required_application_schema,
-                check_required_security_schema,
-            )
+    """R7.3 分层就绪：核心（DB/Schema）故障才 503，非核心依赖故障只降级对应层级。
 
-            sec_gate = check_required_security_schema(cur)
-            app_gate = check_required_application_schema(cur)
-            checks["schema"] = "ok" if (sec_gate["ok"] and app_gate["ok"]) else "mismatch"
-            if checks["schema"] != "ok":
-                ok = False
-    except Exception:
-        checks["database"] = "unavailable"
-        ok = False
+    tiers 五级：serviceAlive / businessReady / aiChatReady / aiEvalReady /
+    securityDeliveryReady——AI 对话层（Agent/Redis/Chat Worker）故障不得
+    停用普通业务（返回 200，仅 aiChatReady=false）。
+    """
+    from modules.ops import health_diagnostics
 
-    if getattr(settings, "REDIS_ENABLED", False):
-        try:
-            import redis as redis_lib
-
-            r = redis_lib.Redis.from_url(
-                settings.REDIS_URL, protocol=2, decode_responses=True, socket_connect_timeout=1.0
-            )
-            checks["redis"] = "ok" if r.ping() else "unavailable"
-        except Exception:
-            checks["redis"] = "unavailable"
-        if checks["redis"] != "ok":
-            ok = False
-
-    if not ok:
+    out = health_diagnostics.collect_ai_chat_health()
+    tiers = out.get("readiness") or {}
+    redis_ready = out.get("redisReady")
+    checks: dict = {
+        "database": "ok" if out.get("databaseReady") else "unavailable",
+        "schema": "ok" if out.get("schemaCompatible") else "mismatch",
+        "redis": "skipped" if redis_ready is None else ("ok" if redis_ready else "unavailable"),
+        "tiers": tiers,
+    }
+    if not tiers.get("businessReady"):
         return JSONResponse(status_code=503, content={"code": 1, "message": "not ready", "data": checks})
     return {"code": 0, "message": "ok", "data": checks}
 
@@ -514,17 +586,8 @@ def health_ready():
 @app.get("/health/deps", tags=["health"], summary="依赖与 Worker 健康详情（需管理员或内部密钥）")
 @app.get("/api/health/deps", tags=["health"], summary="依赖与 Worker 健康详情（需管理员或内部密钥）")
 def health_deps(request: Request):
-    import hmac
-    import os
-
-    internal_key = (os.getenv("INTERNAL_HEALTH_KEY") or "").strip()
-    supplied = (request.headers.get("X-Internal-Health-Key") or "").strip()
-    authorized = bool(internal_key and supplied and hmac.compare_digest(supplied, internal_key))
-    if not authorized and not settings.is_local:
-        from core.errors import TT_COMMON_40101, BizError
-
-        code, _, status = TT_COMMON_40101
-        raise BizError(code, "需要内部健康检查凭据", status)
+    # R7.3：APP_ENV=local 不再无条件公开——FRP 公网暴露场景必须鉴权
+    _require_internal_diagnostics(request)
 
     from modules.security.maintenance import get_security_maintenance_status
 
@@ -562,6 +625,16 @@ def health_deps(request: Request):
             "version": _read_build_info(),
         },
     }
+
+
+@app.get("/health/ai-chat", tags=["health"], summary="AI Chat 专项诊断（16 项清单 + 5 级就绪，需内部凭据）")
+@app.get("/api/health/ai-chat", tags=["health"], summary="AI Chat 专项诊断（16 项清单 + 5 级就绪，需内部凭据）")
+def health_ai_chat(request: Request):
+    """R7.3：AI Chat 16 项证据化诊断清单 + 5 级就绪隔离（详细内部信息仅授权开放）。"""
+    _require_internal_diagnostics(request)
+    from modules.ops import health_diagnostics
+
+    return {"code": 0, "message": "ok", "data": health_diagnostics.collect_ai_chat_health()}
 
 
 if __name__ == "__main__":
