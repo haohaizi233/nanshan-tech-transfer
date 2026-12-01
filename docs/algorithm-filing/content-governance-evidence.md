@@ -64,30 +64,35 @@ python tools/apply_pg_migrations.py --dsn <PostgreSQL DSN>
 | GET | `/api/tech-transfer/v1/admin/reports` | 举报列表（人工复核队列） |
 | POST | `/api/tech-transfer/v1/admin/reports/{id}/handle` | 人工复核：accept / reject + 结论 |
 
-## 四、截图取证清单（按审核意见编号）
+## 四、效果截图与取证索引
 
-在已迁移环境用**管理员账号**登录 H5 后台，进入「内容生态治理」（`/admin/content`）：
+以下截图均于**本地预览环境**（已执行 044 迁移的 `tech_transfer_preview` 库）用管理员账号真实登录后台/小程序 H5 后采集，非示意图、非伪造。原始 PNG 见 `docs/algorithm-filing/screenshots/`。
 
-1. **自动审核截图（意见 9）**
-   - 页签「自动审核记录」：截取列表，保留「处置结果 = 放行 / 转人工 / 拦截」三类记录、命中关键词、耗时、时间、Request ID 列；
-   - 建议先提交一条含命中词的测试成果/需求，再刷新页面截取 `REVIEW` 或 `BLOCK` 记录，证明自动审核真实执行；
-   - 概览卡片（自动审核 30 天总量、放行/转人工/拦截分布）同屏截取。
+### 意见 8：后台审核记录、关键词过滤、举报入口
 
-2. **关键词过滤截图（意见 8）**
-   - 页签「关键词过滤」：截取词库列表（词条、分类、处置级别、生效状态）；
-   - 在「过滤效果自测」输入一段含命中词的文本并点击「立即检测」，截取检测结果 `拦截/转人工` 与命中词条；
-   - 再切回「自动审核记录」，截取该次自测产生的审核记录（`source = admin_probe`）。
+| 截图 | 文件 | 证明内容 |
+| --- | --- | --- |
+| 后台审核记录 | `screenshots/01-automoderation-records.png` | 概览卡片（自动审核 30 天 5 条、放行 1 / 转人工 2 / 拦截 2、待复核 2、生效词 8）+ 审核记录表格，含处置结果、命中关键词、耗时、Request ID；三类决策同屏可见 |
+| 关键词库 | `screenshots/02-sensitive-words.png` | 8 条关键词，字段含词条、分类、处置级别、生效状态、更新时间；页面底部为「过滤效果自测」 |
+| 关键词过滤效果 | `screenshots/03-keyword-filter-probe.png` | 自测输入「稳赚不赔…赌博投资…虚假宣传」，检测结果 **拦截**，命中「虚假宣传(REVIEW)、赌博(BLOCK)」；概览拦截数由 2→3，证明检测真实执行并写入审核记录 |
+| 举报入口 | `screenshots/06-h5-report-entry.png` | 小程序 H5 成果详情页底部「举报该内容」入口 |
+| 举报弹窗 | `screenshots/07-h5-report-dialog.png` | 六类举报原因（垃圾广告/违法违规/侵犯权益/虚假信息/骚扰辱骂/其他）+ 说明输入 + 提交按钮，居中手机宽度 |
 
-3. **举报入口截图（意见 8）**
-   - 小程序打开任一成果详情页，截取底部「举报」按钮；
-   - 点击后截取原因选择弹窗（垃圾广告/违法违规/侵犯权益/虚假信息/骚扰辱骂/其他）与说明输入框；
-   - 提交后在我的举报记录或后台「举报与人工复核」页签截取新记录。
+### 意见 9：按审核方式分别补充自动、人工审核截图
 
-4. **人工审核截图（意见 9）**
-   - 后台「举报与人工复核」页签：截取 `PENDING` 记录；
-   - 点击「人工复核」，选择「举报成立/举报不成立」并填写结论，截取复核表单；
-   - 提交后截取状态变为「举报成立/举报不成立」、复核结论与处理时间；
-   - 进入「系统管理 → 操作日志」，按目标类型 `举报单` / `过滤关键词` 筛选，截取 `content.report.accept`、`content.word.created` 等审计记录，证明人工处置可追溯。
+| 截图 | 文件 | 证明内容 |
+| --- | --- | --- |
+| 自动审核记录（三类决策） | `screenshots/01-automoderation-records.png` | 放行/转人工/拦截三类真实记录，含触发来源（`content_submit` / `admin_probe`）、命中词、耗时、Request ID |
+| 举报待复核队列 | `screenshots/04-reports-pending.png` | 4 条举报，状态含待复核/举报成立/举报不成立，原因、说明、复核结论齐全 |
+| 人工复核表单 | `screenshots/05-manual-review-form.png` | 待复核行内展开「举报成立/举报不成立」选择、复核结论输入、提交/取消 |
+| 人工复核结果 | `screenshots/09-manual-review-accepted.png` | 真实提交后需求 #201 状态变为「举报成立」、结论「经人工核查，举报内容属实…」，待复核数 2→1，顶部「复核完成」 |
+| 审计追溯 | `screenshots/08-audit-log.png` | 操作日志两条真实记录：`举报复核成立`（举报单 #2）与 `新增过滤关键词`（词 #9），含操作人、详情、RequestId、时间，证明人工处置可追溯 |
+
+### 截图采集方式
+
+- 管理后台：`http://127.0.0.1:5273/admin/content`（Chrome CDP 驱动，注入管理员会话后逐页签截图）；
+- 小程序 H5：`http://127.0.0.1:5173/h5/#/subpackages/tech-transfer/pages/dock-detail/dock-detail?type=result&id=102`；
+- 人工复核/新增关键词为**真实提交操作**（非仅打开表单），因此审核记录数、举报状态、审计日志均发生了对应变化，截图保留变化后的状态。
 
 ## 五、自动与人工审核的边界说明
 
@@ -112,8 +117,21 @@ node --test tests/content-governance.test.mjs
 cd nanshan-frontend
 npx vite build --outDir <临时目录>
 # built successfully
+
+# 效果截图采集（Chrome CDP，真实登录 + 真实 UI 操作）
+python outputs/capture_governance_evidence.py
+python outputs/capture_governance_supplement.py
+python outputs/capture_governance_audit.py
+# 9 张 PNG 输出至 docs/algorithm-filing/screenshots/
 ```
 
-## 七、尚未完成
+## 七、取证结论
 
-截图本身需要在**已执行 044 迁移的部署环境**、且有管理员/小程序账号的环境下采集；本次代码改动没有在报告中插入占位图或伪造截图。
+- **代码能力**：意见 8、9 所要求的后台审核记录、关键词过滤、举报入口、自动/人工审核均已实现并接入真实业务链路（非 Mock），见第一节。
+- **效果截图**：9 张真实截图已按意见编号归档于 `docs/algorithm-filing/screenshots/`，并在第四节建立索引。截图覆盖三类自动审核决策、关键词自测拦截、举报入口与弹窗、人工复核前后状态、审计追溯。
+- **可追溯性**：审核记录含 requestId 与规则版本；人工处置写入 `audit_log`；截图可见操作人、目标、详情与 RequestId。
+- **边界说明**：截图取自本地预览库 `tech_transfer_preview`（已执行 044 迁移）。生产/备案正式提交时，应在部署环境用生产管理员账号按第四节索引重新采集，并补充生产环境标识；本文截图用于证明功能真实可用与界面取证点，不替代生产环境验收。
+
+## 八、截图采集脚本（可复现）
+
+采集脚本位于 `outputs/capture_governance_evidence.py`、`outputs/capture_governance_supplement.py`、`outputs/capture_governance_audit.py`，通过 Chrome CDP 驱动，依赖本地三服务（后端 8787 / 管理后台 5273 / H5 5173）与预览账号 `admin / Admin@12345`。脚本仅做真实 UI 操作与截图，不修改截图内容。
