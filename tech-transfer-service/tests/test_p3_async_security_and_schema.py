@@ -228,17 +228,17 @@ def test_p3_2_late_risk_sync_outcome_cannot_overwrite_newer_synced_target():
 
 @pytest.mark.skipif(not PG_DSN, reason="需要 SMS_TEST_POSTGRES=1 实库环境")
 def test_p3_3_application_schema_gate_and_health_version_endpoint():
-    """P3-A11/P3-A12 + R7.1/R7.2: 应用 Schema Gate 043 真实结构校验与脱敏版本端点验证。
+    """P3-A11/P3-A12 + R7.1/R7.2: 应用 Schema Gate 044 真实结构校验与脱敏版本端点验证。
 
     R7 契约变更（原断言为旧契约）：
-    - REQUIRED_APPLICATION_SCHEMA_VERSION 042 → 043；
+    - REQUIRED_APPLICATION_SCHEMA_VERSION 042 → 043 → 044（044 为内容生态治理）；
     - 门禁不再「仅名称匹配」——弱化表结构（无约束/无索引/缺列）必须被拒绝
       （全新库真实通过路径由 tests/test_migrations_fresh_replay.py 覆盖）；
     - /health/version 返回 buildCommit/requiredSchemaVersion/actualSchemaVersion/
       schemaCompatible/buildTime，actualSchemaVersion 无台账时为 "unverified" 不伪造。
     """
     assert REQUIRED_SECURITY_SCHEMA_VERSION == "040"
-    assert REQUIRED_APPLICATION_SCHEMA_VERSION == "043"
+    assert REQUIRED_APPLICATION_SCHEMA_VERSION == "044"
 
     schema = f"p3s_{uuid.uuid4().hex[:10]}"
     conn = psycopg2.connect(PG_DSN)
@@ -304,7 +304,7 @@ def test_p3_3_application_schema_gate_and_health_version_endpoint():
         "schemaCompatible",
         "buildTime",
     }
-    assert data["requiredSchemaVersion"] == "043"
+    assert data["requiredSchemaVersion"] == "044"
     # actualSchemaVersion 仅允许真实台账版本或显式 "unverified"，不得伪造
     assert data["actualSchemaVersion"] == "unverified" or re.fullmatch(r"\d{3}", str(data["actualSchemaVersion"]))
     assert isinstance(data["schemaCompatible"], bool)

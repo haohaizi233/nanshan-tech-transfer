@@ -33,6 +33,7 @@ from modules.achievement.maturity import (
 from modules.audit.service import record as audit_record
 from modules.cooperation.service import can_access_target, has_accepted_intent, is_accepted_dock_party
 from modules.membership.service import assert_active_membership, resolve_content_organization
+from modules.moderation.service import assert_allowed, moderate_fields
 
 PRICING_MODES = ("negotiable", "license", "transfer", "cooperation", "other")
 
@@ -831,6 +832,19 @@ def create_achievement(
         # 只对这类有来源追溯的内部导入记录沿用其文件归属。
         sync_content(cur, ach_id, media_owner_user_id or user_id, content)
 
+        assert_allowed(
+            moderate_fields(
+                fields,
+                "achievement",
+                target_id=ach_id,
+                user_id=user_id,
+                request_id=request_id,
+                source="achievement_create",
+                cur=cur,
+            ),
+            source="成果内容",
+        )
+
         audit_record(
             "achievement.create",
             "achievement",
@@ -903,6 +917,19 @@ def update_achievement(user_id: int, user_no: str, ach_id: int, body: dict, requ
             _sync_inventors(cur, ach_id, inventor_refs, user_id)
         sync_content(cur, ach_id, user_id, content)
 
+        assert_allowed(
+            moderate_fields(
+                fields,
+                "achievement",
+                target_id=ach_id,
+                user_id=user_id,
+                request_id=request_id,
+                source="achievement_update",
+                cur=cur,
+            ),
+            source="成果内容",
+        )
+
         audit_record(
             "achievement.update",
             "achievement",
@@ -942,6 +969,20 @@ def _transition(
         )
         if cur.rowcount == 0:
             raise conflict("version 不匹配，请刷新后重试（乐观锁）")
+
+        if op == "submit":
+            assert_allowed(
+                moderate_fields(
+                    row,
+                    "achievement",
+                    target_id=ach_id,
+                    user_id=user_id,
+                    request_id=request_id,
+                    source="achievement_submit",
+                    cur=cur,
+                ),
+                source="成果内容",
+            )
 
         audit_record(
             rule["action"],

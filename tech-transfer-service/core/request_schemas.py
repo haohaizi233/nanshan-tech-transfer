@@ -380,3 +380,35 @@ class AssistTransitionRequest(VersionBody):
     confirmationNote: str | None = None
     remark: str | None = None
     outcome: str | None = None
+
+
+# ── 内容生态治理（算法备案）───────────────────────────────────
+
+
+class ContentReportRequest(RequestBody):
+    targetType: Literal["achievement", "demand"]
+    targetId: int = Field(..., ge=1)
+    reason: Literal["spam", "illegal", "infringement", "false_info", "harassment", "other"]
+    detail: str = Field(..., min_length=1, max_length=1000, description="举报说明")
+
+
+class ReportHandleRequest(RequestBody):
+    action: Literal["accept", "reject"]
+    note: str = Field(..., min_length=1, max_length=1000, description="人工复核结论")
+
+
+class SensitiveWordCreateRequest(RequestBody):
+    word: str = Field(..., min_length=1, max_length=128)
+    category: str | None = Field(None, max_length=32)
+    level: Literal["BLOCK", "REVIEW"] = "REVIEW"
+
+
+class SensitiveWordUpdateRequest(RequestBody):
+    word: str | None = Field(None, min_length=1, max_length=128)
+    category: str | None = Field(None, max_length=32)
+    level: Literal["BLOCK", "REVIEW"] | None = None
+    enabled: bool | None = None
+
+
+class TextModerationRequest(RequestBody):
+    text: str = Field(..., min_length=1, max_length=4000, description="待检测的关键词文本")

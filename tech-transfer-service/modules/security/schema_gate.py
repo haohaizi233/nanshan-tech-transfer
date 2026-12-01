@@ -12,7 +12,7 @@ from typing import Any
 logger = logging.getLogger("nanshan.security.schema_gate")
 
 REQUIRED_SECURITY_SCHEMA_VERSION = "040"
-REQUIRED_APPLICATION_SCHEMA_VERSION = "043"
+REQUIRED_APPLICATION_SCHEMA_VERSION = "044"
 
 REQUIRED_SECURITY_COLUMNS: dict[str, tuple[str, ...]] = {
     "app_user": ("session_version",),
@@ -101,6 +101,17 @@ REQUIRED_APPLICATION_COLUMNS: dict[str, tuple[str, ...]] = {
     # 029_ai_chat_execution
     "ai_chat_worker": ("worker_id", "heartbeat_at", "agent_reachable", "capacity"),
     "ai_chat_execution_slot": ("slot_id", "execution_id", "lease_until"),
+    # 044_content_governance（算法备案：内容生态治理）
+    "content_sensitive_word": ("id", "word", "category", "level", "enabled", "created_at"),
+    "content_moderation_record": (
+        "id",
+        "target_type",
+        "decision",
+        "matched_words",
+        "engine_version",
+        "created_at",
+    ),
+    "content_report": ("id", "target_type", "target_id", "reporter_user_id", "reason", "status", "created_at"),
 }
 
 # 应用层关键约束：(约束名, 约束类型 p=主键/u=唯一/c=检查, 检查定义须包含的词元)
@@ -235,7 +246,7 @@ def check_required_security_schema(cur: Any = None) -> dict[str, Any]:
 
 
 def check_required_application_schema(cur: Any = None) -> dict[str, Any]:
-    """核验当前 PostgreSQL schema 是否具备应用层关键迁移 (043) 所需表、列、约束与索引。"""
+    """核验当前 PostgreSQL schema 是否具备应用层关键迁移 (044) 所需表、列、约束与索引。"""
     from db import get_cursor
 
     def _inspect(db_cur: Any) -> dict[str, Any]:

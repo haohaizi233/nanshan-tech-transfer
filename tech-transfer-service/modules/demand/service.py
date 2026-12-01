@@ -26,6 +26,7 @@ from db import get_cursor
 from modules.audit.service import record as audit_record
 from modules.cooperation.service import can_access_target, has_accepted_intent, is_accepted_dock_party
 from modules.membership.service import assert_active_membership, resolve_content_organization
+from modules.moderation.service import assert_allowed, moderate_fields
 
 # 状态流转表（06 §5.5 权限矩阵）
 TRANSITIONS = {
@@ -635,6 +636,19 @@ def create_demand(user_id: int, user_no: str, body: dict, request_id=None):
             _sync_tags(cur, demand_id, tags)
         _sync_attachments(cur, demand_id, user_id, attachments)
 
+        assert_allowed(
+            moderate_fields(
+                fields,
+                "demand",
+                target_id=demand_id,
+                user_id=user_id,
+                request_id=request_id,
+                source="demand_create",
+                cur=cur,
+            ),
+            source="需求内容",
+        )
+
         audit_record(
             "demand.create",
             "demand",
@@ -706,6 +720,19 @@ def update_demand(user_id: int, user_no: str, demand_id: int, body: dict, reques
             _sync_tags(cur, demand_id, tags)
         _sync_attachments(cur, demand_id, user_id, attachments)
 
+        assert_allowed(
+            moderate_fields(
+                fields,
+                "demand",
+                target_id=demand_id,
+                user_id=user_id,
+                request_id=request_id,
+                source="demand_update",
+                cur=cur,
+            ),
+            source="需求内容",
+        )
+
         audit_record(
             "demand.update",
             "demand",
@@ -753,6 +780,20 @@ def _transition(
         )
         if cur.rowcount == 0:
             raise conflict("version 不匹配，请刷新后重试（乐观锁）")
+
+        if op == "submit":
+            assert_allowed(
+                moderate_fields(
+                    row,
+                    "demand",
+                    target_id=demand_id,
+                    user_id=user_id,
+                    request_id=request_id,
+                    source="demand_submit",
+                    cur=cur,
+                ),
+                source="需求内容",
+            )
 
         audit_record(
             rule["action"],
