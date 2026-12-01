@@ -133,7 +133,7 @@ PRODUCTION_STATUS = NOT RUN
 
 ## 3. Skip 审计（R11.4）
 
-junitxml 机读权威统计：**2740 tests / 0 failures / 0 errors / 142 skipped**（2598 passed + 142 skipped）。
+junitxml 机读权威统计：**2740 tests / 0 failures / 0 errors / 142 skipped**（即 2598 passed + 142 skipped，最终提交 `0206cc5`/`8907376` 复跑一致）。
 142 个 skip 的原因分布（全部为「需显式配置真实外部服务」的合理跳过）：
 
 | 数量 | 原因 |

@@ -4,6 +4,7 @@
 
 - **命令**：`cd tech-transfer-service && E2E_DB_USER=postgres E2E_DB_PASSWORD=postgres123 python tools/e2e_chat_chain.py`
 - **证据文件**：`docs/engineering/phase-p3-r/evidence/r4-e2e-r4-e2e-20261201t004504z.json`
+- **合并远端 main 后复跑**：`evidence/r4-e2e-r4-e2e-20261201t005440z.json`（在 `d2900b5` 基线上再次 12/12 PASS，证明与最新 main 兼容）。
 - **结果**：`{"total": 12, "passed": 12, "failed": 0}`，退出码 0。
 
 ### 真实运行链组成（非 Mock 调用链）
