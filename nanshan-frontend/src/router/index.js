@@ -17,6 +17,7 @@ const InstitutionView = () => import('../views/admin/InstitutionView.vue')
 const MembershipReviewView = () => import('../views/admin/MembershipReviewView.vue')
 const UserView = () => import('../views/admin/UserView.vue')
 const ContentView = () => import('../views/admin/ContentView.vue')
+const AiConfigView = () => import('../views/admin/AiConfigView.vue')
 const SystemView = () => import('../views/admin/SystemView.vue')
 const LogView = () => import('../views/admin/LogView.vue')
 const RequirementView = () => import('../views/admin/RequirementView.vue')
@@ -215,7 +216,7 @@ const routes = [
       {
         path: 'ai',
         name: 'ai',
-        component: ContentView,
+        component: AiConfigView,
         meta: { parent: 'AI 管理', title: 'AI 配置' }
       },
 
@@ -223,7 +224,7 @@ const routes = [
         path: 'content',
         name: 'content',
         component: ContentView,
-        meta: { parent: '内容管理', title: '内容配置' }
+        meta: { parent: '内容管理', title: '内容生态治理' }
       },
 
       {

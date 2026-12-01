@@ -11,7 +11,9 @@ const RESOURCE_TYPE_LABELS = {
   demand: '需求',
   institution: '机构',
   cooperation_intent: '合作意向',
-  user: '用户'
+  user: '用户',
+  content_sensitive_word: '过滤关键词',
+  content_report: '举报单'
 }
 
 const targetTypeOptions = [
@@ -19,7 +21,9 @@ const targetTypeOptions = [
   { value: 'demand', label: '需求' },
   { value: 'institution', label: '机构' },
   { value: 'cooperation_intent', label: '合作意向' },
-  { value: 'user', label: '用户' }
+  { value: 'user', label: '用户' },
+  { value: 'content_sensitive_word', label: '过滤关键词' },
+  { value: 'content_report', label: '举报单' }
 ]
 
 const filters = reactive({

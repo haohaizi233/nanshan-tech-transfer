@@ -17,7 +17,13 @@ export const ACTION_LABELS = {
   'institution.create': '新增机构',
   'institution.update': '更新机构',
   'institution.online': '上架机构',
-  'institution.offline': '下架机构'
+  'institution.offline': '下架机构',
+  'content.word.created': '新增过滤关键词',
+  'content.word.updated': '更新过滤关键词',
+  'content.word.deleted': '删除过滤关键词',
+  'content.report.created': '提交举报',
+  'content.report.accept': '举报复核成立',
+  'content.report.reject': '举报复核不成立'
 }
 
 export function actionLabel(action) {

@@ -102,7 +102,7 @@ const menuList = [
     icon: 'ai'
   },
   {
-    name: '内容管理',
+    name: '内容生态治理',
     path: '/admin/content',
     icon: 'content'
   },
