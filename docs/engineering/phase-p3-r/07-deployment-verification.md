@@ -6,14 +6,16 @@
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| 后端全量回归 | PASS | 2598 passed / 142 skipped / 0 failed（pytest -q） |
+| 后端全量回归 | PASS | 2740 tests / 0 failures / 0 errors / 142 合理 skip（junitxml 机读） |
 | AI Agent 测试 | PASS | 166 passed / 67 subtests passed |
-| 前端 AI 对话测试 | PASS | 59/59（node --test 4 个 AI 对话测试文件） |
+| 前端全量回归 | PASS | 465/465（`node --test tests/*.test.mjs`，与 CI 同命令） |
 | 真实 PG 业务事件测试 | PASS | `SMS_TEST_POSTGRES=1` 14/14（test_business_events_real.py） |
 | 迁移链全新库重放 | PASS | 001..043 → 台账 043，Schema Gate 真实通过 |
-| 全栈 E2E（真实 PG + 独立 Agent/Worker + Fake LLM） | 见 `03-ai-chat-e2e-evidence.md` | `tools/e2e_chat_chain.py` |
+| 全栈 E2E（真实 PG + 独立 Agent/Worker + Fake LLM） | PASS | 合并远端 main 后复跑 12/12（`tools/e2e_chat_chain.py`） |
+| lint / format / mypy / flake8 | PASS | ruff check + ruff format --check + mypy security/auth + flake8 E9 |
+| GitHub Actions 真实 CI | PASS | run `46549944048` @ `0206cc5` completed/success，4 job 全绿，含真实运行链 E2E 门禁 |
 | 本机 PG / Redis 进程 | PASS | PostgreSQL 18.6 :5432、Redis :6379 监听 |
-| R9 埋点静态+实库 | PASS | AST 10/10 + 真实 PG 4/4 |
+| R9 埋点静态+实库 | PASS | AST 10/10 + 真实 PG 14/14 |
 
 ## 2. 启动清单（R1.5，代码侧已修复）
 
@@ -72,9 +74,20 @@ H5 实际地址、前端构建 SHA、脱敏账号、API Base URL、`Prefer: resp
 ```
 生产发布/重启需明确授权。当前会话**未部署生产**，不宣称生产环境已修复。
 
-## 5. 本轮 Git 基线
+## 5. 本轮 Git 基线与提交
 
-- 基线 HEAD：`b6081484ea5343f81e69c1d3e6535b9e229ebed9`（github/main，与任务书一致）；
-- 分支：`fix/phase-p3-r-runtime-reliability`；
-- `origin` 指向 gitee 镜像（`66a3908...`，与 github 不同步），以 github 为准；
-- 所有改动保留为未提交工作树，未覆盖任何已有工作。
+- 任务书基线 HEAD：`b6081484ea5343f81e69c1d3e6535b9e229ebed9`；
+- 合并基线：`d2900b5f`（远端 main 最新，含 `client.js` 响应契约校验与 `.env.example` 根因配置修复）；
+- 分支：`fix/phase-p3-r-runtime-reliability`，已提交并推送至远端 `main`（本地分支 tracking 指向 github/main）：
+  - `c053cfa` — R0–R11 全量修复（83 文件）；
+  - `0206cc5` — 合并远端 main 后 CI lint/format/前端夹具修复（24 文件）；
+  - `db7d3b9` — 验收文档补 CI 真实证据；
+- CI run `46549103997`（`c053cfa`）failure → `46549944048`（`0206cc5`）**success**；
+- `origin` 指向 gitee 镜像（与 github 不同步），以 `github` 为准；
+- 无本地未提交改动残留；未覆盖任何已有工作。
+
+## 6. 环境能力边界（本会话实测）
+
+- 无 Playwright / Puppeteer 依赖，无浏览器自动化 skill，无微信开发者工具 CLI；
+- 有 Chrome / Edge 可执行文件与 H5 构建产物（`dist/build/h5/`），但**没有受控测试账号的登录态**；
+- 因此 R-A26（H5 真机 E2E）/ R-A27（小程序真机 E2E）/ 生产机取证仍为 BLOCKED，不宣称通过。
