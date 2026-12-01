@@ -80,9 +80,7 @@ def test_find_matches_and_decision_priority():
 
 def test_moderate_text_records_decision_with_savepoint():
     cur = FakeCursor(words=_words())
-    result = moderation.moderate_text(
-        "描述里有赌博", target_type="achievement", target_id=7, user_id=3, cur=cur
-    )
+    result = moderation.moderate_text("描述里有赌博", target_type="achievement", target_id=7, user_id=3, cur=cur)
     assert result["decision"] == "BLOCK"
     assert result["matchedCount"] == 1
     assert result["recordId"] == 123
@@ -114,9 +112,7 @@ def test_moderate_fields_only_scans_approved_text_columns():
         "achievement",
         cur=cur,
     )
-    insert_params = next(
-        params for sql, params in cur.executed if "INSERT INTO content_moderation_record" in sql
-    )
+    insert_params = next(params for sql, params in cur.executed if "INSERT INTO content_moderation_record" in sql)
     assert "赌博" in insert_params[6]  # matched_words JSON
     assert "正常标题" not in insert_params[6]
 

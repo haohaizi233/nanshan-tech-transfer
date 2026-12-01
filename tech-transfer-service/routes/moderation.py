@@ -89,9 +89,7 @@ def admin_words_create(body: SensitiveWordCreateRequest, admin: dict = Depends(a
 
 
 @router.patch("/admin/moderation/sensitive-words/{word_id}")
-def admin_words_update(
-    word_id: int, body: SensitiveWordUpdateRequest, admin: dict = Depends(admin_identity)
-):
+def admin_words_update(word_id: int, body: SensitiveWordUpdateRequest, admin: dict = Depends(admin_identity)):
     return success(update_sensitive_word(admin, word_id, body.as_dict(), request_id=get_request_id()))
 
 
@@ -109,8 +107,6 @@ def admin_reports_list(request: Request, admin: dict = Depends(admin_identity)):
 
 
 @router.post("/admin/reports/{report_id}/handle")
-def admin_reports_handle(
-    report_id: int, body: ReportHandleRequest, admin: dict = Depends(admin_identity)
-):
+def admin_reports_handle(report_id: int, body: ReportHandleRequest, admin: dict = Depends(admin_identity)):
     data = handle_report(admin, report_id, body.as_dict(), request_id=get_request_id())
     return success(data, "复核完成")

@@ -222,8 +222,7 @@ def list_moderation_records(args) -> dict:
         cur.execute("SELECT COUNT(*) AS c FROM content_moderation_record" + where_sql, params)
         total = int(cur.fetchone()["c"])
         cur.execute(
-            "SELECT * FROM content_moderation_record" + where_sql
-            + " ORDER BY id DESC LIMIT %s OFFSET %s",
+            "SELECT * FROM content_moderation_record" + where_sql + " ORDER BY id DESC LIMIT %s OFFSET %s",
             params + [page_size, (page - 1) * page_size],
         )
         rows = cur.fetchall() or []
@@ -268,9 +267,7 @@ def moderation_summary() -> dict:
             """
         )
         m = cur.fetchone() or {}
-        cur.execute(
-            "SELECT COUNT(*) AS c FROM content_report WHERE status = 'PENDING'"
-        )
+        cur.execute("SELECT COUNT(*) AS c FROM content_report WHERE status = 'PENDING'")
         pending = int(cur.fetchone()["c"])
         cur.execute("SELECT COUNT(*) AS c FROM content_sensitive_word WHERE enabled = TRUE")
         words = int(cur.fetchone()["c"])
@@ -296,8 +293,7 @@ def list_sensitive_words(args) -> dict:
         cur.execute("SELECT COUNT(*) AS c FROM content_sensitive_word" + where, params)
         total = int(cur.fetchone()["c"])
         cur.execute(
-            "SELECT * FROM content_sensitive_word" + where
-            + " ORDER BY id DESC LIMIT %s OFFSET %s",
+            "SELECT * FROM content_sensitive_word" + where + " ORDER BY id DESC LIMIT %s OFFSET %s",
             params + [page_size, (page - 1) * page_size],
         )
         rows = cur.fetchall() or []
@@ -483,8 +479,7 @@ def list_my_reports(user_id, args) -> dict:
         )
         total = int(cur.fetchone()["c"])
         cur.execute(
-            "SELECT * FROM content_report WHERE reporter_user_id = %s "
-            "ORDER BY id DESC LIMIT %s OFFSET %s",
+            "SELECT * FROM content_report WHERE reporter_user_id = %s ORDER BY id DESC LIMIT %s OFFSET %s",
             (user_id, page_size, (page - 1) * page_size),
         )
         rows = cur.fetchall() or []

@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 
 import { api } from '../../api/client'
 import { showToast } from '../../utils/toast.js'
+import { confirmDialog } from '../../utils/appDialog.js'
 
 const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 19) : '-')
 
@@ -186,7 +187,8 @@ const toggleWord = async (row) => {
 }
 
 const removeWord = async (row) => {
-  if (!window.confirm(`确认删除关键词「${row.word}」？`)) return
+  const ok = await confirmDialog({ title: '删除关键词', message: `确认删除关键词「${row.word}」？` })
+  if (!ok) return
   try {
     await api(`/admin/moderation/sensitive-words/${row.id}`, { method: 'DELETE' })
     setNotice('关键词已删除')
