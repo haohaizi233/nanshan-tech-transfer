@@ -95,6 +95,7 @@ class _FlakyRedis:
 
 # ── R5.1/R5.4 长序列：超过 LTRIM 窗口仍完整交付 ─────────────────────────
 
+
 @needs_redis
 @pytest.mark.parametrize("n", [1, 511, 512, 513, 1024, 4096])
 def test_long_sequence_slow_consumer_recovers_full_text(monkeypatch, n):
@@ -161,7 +162,7 @@ def test_window_loss_is_detectable(monkeypatch):
         for i in range(10, 610):
             eval_stream.push_delta(task_id, f"片段{i};", execution_id="v1")
         eval_stream.finish(task_id, "succeeded", execution_id="v1")
-        text, terminal, events = _collect(sub, deadline=30.0)
+        text, terminal, _events = _collect(sub, deadline=30.0)
         assert terminal is not None
         assert sub.gap_count >= 1
         # 检测到丢失后必须经 snapshot 恢复完整内容，不得静默截断
@@ -194,6 +195,7 @@ def test_terminal_survives_window_trim_for_late_subscriber(monkeypatch):
 
 
 # ── R5.2 执行权围栏（Lua 原子语义） ─────────────────────────────────────
+
 
 @needs_redis
 def test_open_old_execution_cannot_reset_fence(monkeypatch):
@@ -298,6 +300,7 @@ def test_finish_is_immutable_and_post_terminal_writes_dropped(monkeypatch):
 
 # ── Redis TTL / 临时不可用 / 队列溢出 ───────────────────────────────────
 
+
 @needs_redis
 def test_stream_survives_key_expiry_mid_run(monkeypatch):
     """Redis TTL 到期（键被清除）后推送/终态仍可用，订阅端不悬挂、终态可达。"""
@@ -312,7 +315,9 @@ def test_stream_survives_key_expiry_mid_run(monkeypatch):
         import redis as _redis
 
         client = _redis.Redis.from_url(REDIS_URL, protocol=2, decode_responses=True)
-        client.delete(eval_stream._list_key(task_id), eval_stream._meta_key(task_id), eval_stream._snapshot_key(task_id))
+        client.delete(
+            eval_stream._list_key(task_id), eval_stream._meta_key(task_id), eval_stream._snapshot_key(task_id)
+        )
         assert eval_stream.push_delta(task_id, "后段", execution_id="v1") is True
         assert eval_stream.finish(task_id, "succeeded", execution_id="v1") is True
         _, terminal, events = _collect(sub, deadline=10.0)
@@ -364,7 +369,7 @@ def test_transient_write_failure_is_retried_and_loses_nothing(monkeypatch):
         for i in range(10):
             assert eval_stream.push_delta(task_id, f"片段{i};", execution_id="v1") is True
         assert eval_stream.finish(task_id, "succeeded", execution_id="v1") is True
-        text, terminal, events = _collect(sub, deadline=10.0)
+        text, terminal, _events = _collect(sub, deadline=10.0)
         assert text == _expected_text(10), "瞬时写故障导致内容静默丢失"
         assert terminal == {"type": "terminal", "status": "succeeded"}
     finally:
@@ -387,7 +392,7 @@ def test_transient_read_failure_does_not_kill_subscription(monkeypatch):
         for i in range(5):
             assert eval_stream.push_delta(task_id, f"片段{i};", execution_id="v1") is True
         assert eval_stream.finish(task_id, "succeeded", execution_id="v1") is True
-        text, terminal, events = _collect(sub, deadline=10.0)
+        text, terminal, _events = _collect(sub, deadline=10.0)
         assert text == _expected_text(5), "读故障后订阅未恢复"
         assert terminal == {"type": "terminal", "status": "succeeded"}, "读故障后终态丢失"
     finally:
@@ -407,8 +412,7 @@ def test_finish_reports_failure_when_terminal_cannot_persist(monkeypatch):
     try:
         assert eval_stream.open(task_id, execution_id="v1") is True
         assert eval_stream.push_delta(task_id, "内容", execution_id="v1") is True
-        assert eval_stream.finish(task_id, "succeeded", execution_id="v1") is False, \
-            "终态持久化失败时 finish 谎报成功"
+        assert eval_stream.finish(task_id, "succeeded", execution_id="v1") is False, "终态持久化失败时 finish 谎报成功"
         meta = inner.hgetall(eval_stream._meta_key(task_id))
         assert "terminal" not in meta, "终态写失败却留下了半截 meta 状态"
     finally:
@@ -416,6 +420,7 @@ def test_finish_reports_failure_when_terminal_cannot_persist(monkeypatch):
 
 
 # ── R5.3 失败路径：DB 状态转换先行 + execution_id 携带 ───────────────────
+
 
 def test_fail_broadcast_only_after_db_transition():
     """_fail：数据库未发生状态转换（rowcount=0）时不得广播 failed 终态。"""
@@ -464,7 +469,11 @@ def test_sse_terminal_must_be_confirmed_by_database(monkeypatch):
 
     task_id = 990509
     eval_stream.clear(task_id)
-    states = [{"status": "running", "progressStage": "生成中"}, {"status": "running"}, {"status": "succeeded", "result": {}}]
+    states = [
+        {"status": "running", "progressStage": "生成中"},
+        {"status": "running"},
+        {"status": "succeeded", "result": {}},
+    ]
     calls = {"n": 0}
 
     def fake_get(user_id, tid):

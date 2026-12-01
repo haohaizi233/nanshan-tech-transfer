@@ -372,7 +372,9 @@ def _send_email(
     # R6.1：最终发送权事务的执行权守卫（Worker Owner + 任务状态/租约 + 幂等键/阶段）
     from modules.security.state_machine import build_send_execution_guard
 
-    send_guard = build_send_execution_guard(challenge_id, worker_owner=worker_owner, idempotency_claim=idempotency_claim)
+    send_guard = build_send_execution_guard(
+        challenge_id, worker_owner=worker_owner, idempotency_claim=idempotency_claim
+    )
     decision = eng.reserve(email, str(user_id), context.ip, context.device_id, challenge_id, ttl_seconds=ttl)
     if not _allowed(decision):
         rule = getattr(decision, "rule_id", "email.risk.blocked")

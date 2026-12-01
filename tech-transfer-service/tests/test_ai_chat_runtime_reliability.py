@@ -69,7 +69,7 @@ def test_health_status_default_threshold_is_three_reap_periods():
     cursor = _FakeCursor()
     with patch.object(chat_runs, "get_cursor", return_value=_FakeContext(cursor)):
         chat_runs.health_status()
-    sql, params = cursor.calls[0]
+    _sql, params = cursor.calls[0]
     assert params[0] == max(chat_runs.settings.AI_CHAT_REAP_SECONDS * 3, 15)
 
 
@@ -283,7 +283,9 @@ def test_finish_run_persists_structured_code_for_failure():
         patch.object(chat_runs, "_lock_session", return_value=0),
         patch.object(chat_runs, "get_cursor", return_value=_FakeContext(cursor)),
     ):
-        assert chat_runs._fail_locked(cursor, run, "知识检索服务暂时不可用，请稍后重试。", "knowledge_unavailable") is None
+        assert (
+            chat_runs._fail_locked(cursor, run, "知识检索服务暂时不可用，请稍后重试。", "knowledge_unavailable") is None
+        )
     updates = [call.args for call in cursor.execute.call_args_list if "UPDATE ai_chat_turn" in call.args[0]]
     assert updates, "必须写出终态 UPDATE"
     assert "TT_AI_50302" in updates[0][1]

@@ -106,7 +106,9 @@ def _record_on_cursor(cur: Any, event_name: str, safe_meta: dict[str, Any], para
             cur.execute(f"ROLLBACK TO SAVEPOINT {sp}")
             cur.execute(f"RELEASE SAVEPOINT {sp}")
         except Exception:  # 连接已彻底损坏，交由调用方事务处理
-            logger.debug("record_product_event savepoint rollback failed event=%s err=%s", event_name, type(exc).__name__)
+            logger.debug(
+                "record_product_event savepoint rollback failed event=%s err=%s", event_name, type(exc).__name__
+            )
             return False
         logger.debug("record_product_event skipped event=%s err=%s", event_name, type(exc).__name__)
         return False

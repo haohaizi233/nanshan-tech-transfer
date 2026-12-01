@@ -42,7 +42,7 @@ def _lookup_rows(cur, ids: list[int]) -> dict[int, dict] | None:
             else:
                 return None
         return out
-    except Exception as exc:  # noqa: BLE001 —— 回放复核不得让历史读取整体失败
+    except Exception as exc:
         logger.warning("replay visibility lookup failed: %s", type(exc).__name__)
         return None
 
@@ -54,7 +54,7 @@ def _contact_authorized(cur, achievement_id: int, owner_user_id: Any, user_id: A
         from modules.cooperation.service import has_accepted_intent
 
         return bool(has_accepted_intent(cur, "achievement", achievement_id, user_id))
-    except Exception as exc:  # noqa: BLE001 —— 无法证明授权即剥离（fail-closed）
+    except Exception as exc:
         logger.warning("replay contact authorization check failed: %s", type(exc).__name__)
         return False
 
@@ -113,7 +113,7 @@ def row_cards_recheck_ok(cur, user_id: Any, row: dict) -> bool:
     if not isinstance(cards, list) or not cards:
         return True
     checked = recheck_cards(cur, user_id, cards)
-    for original, updated in zip(cards, checked):
+    for original, updated in zip(cards, checked, strict=False):
         if isinstance(updated, dict) and updated.get("contentUnavailable"):
             return False
         # 联系方式被剥离不影响上下文（build_context 本就不带 contact）

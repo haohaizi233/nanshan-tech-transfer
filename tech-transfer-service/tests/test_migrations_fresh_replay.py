@@ -144,8 +144,7 @@ def test_schema_gate_rejects_invalid_index(migrated_db):
     with migrated_db.cursor() as cur:
         try:
             cur.execute(
-                "UPDATE pg_index SET indisvalid = false "
-                "WHERE indexrelid = to_regclass('idx_product_event_created_at')"
+                "UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass('idx_product_event_created_at')"
             )
         except Exception as exc:  # 非超级用户无法改 pg_index
             migrated_db.rollback()
@@ -173,7 +172,13 @@ def test_read_actual_schema_version_never_fabricates(fresh_db):
 # R7.2 GET /health/version 真实版本契约
 # ---------------------------------------------------------------------------
 
-_EXPECTED_VERSION_KEYS = {"buildCommit", "requiredSchemaVersion", "actualSchemaVersion", "schemaCompatible", "buildTime"}
+_EXPECTED_VERSION_KEYS = {
+    "buildCommit",
+    "requiredSchemaVersion",
+    "actualSchemaVersion",
+    "schemaCompatible",
+    "buildTime",
+}
 
 
 def test_health_version_reports_real_ledger_and_compat(monkeypatch):
@@ -182,8 +187,9 @@ def test_health_version_reports_real_ledger_and_compat(monkeypatch):
 
     monkeypatch.setattr(sg, "read_actual_schema_version", lambda cur=None: "043")
     monkeypatch.setattr(sg, "check_required_application_schema", lambda cur=None: {"ok": True})
-    from app import app
     from fastapi.testclient import TestClient
+
+    from app import app
 
     resp = TestClient(app).get("/health/version")
     assert resp.status_code == 200
@@ -205,8 +211,9 @@ def test_health_version_never_fabricates_actual_version(monkeypatch):
 
     monkeypatch.setattr(sg, "read_actual_schema_version", lambda cur=None: None)
     monkeypatch.setattr(sg, "check_required_application_schema", lambda cur=None: {"ok": True})
-    from app import app
     from fastapi.testclient import TestClient
+
+    from app import app
 
     data = TestClient(app).get("/health/version").json()["data"]
     assert data["actualSchemaVersion"] == "unverified"
@@ -221,8 +228,9 @@ def test_health_version_schema_incompatible_or_db_down(monkeypatch):
 
     monkeypatch.setattr(sg, "read_actual_schema_version", lambda cur=None: None)
     monkeypatch.setattr(sg, "check_required_application_schema", lambda cur=None: {"ok": False})
-    from app import app
     from fastapi.testclient import TestClient
+
+    from app import app
 
     data = TestClient(app).get("/health/version").json()["data"]
     assert data["schemaCompatible"] is False

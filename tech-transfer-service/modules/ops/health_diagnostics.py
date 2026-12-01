@@ -13,10 +13,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import urllib.request
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 from urllib.parse import urlparse
 
 logger = logging.getLogger("nanshan.ops.health_diagnostics")
@@ -35,10 +37,7 @@ DELIVERY_ALIVE_WINDOW_SECONDS = 120.0
 def _field(row: Any, key: str, idx: int, default: Any = None) -> Any:
     if row is None:
         return default
-    if isinstance(row, dict):
-        val = row.get(key, default)
-    else:
-        val = row[idx] if len(row) > idx else default
+    val = row.get(key, default) if isinstance(row, dict) else (row[idx] if len(row) > idx else default)
     return default if val is None else val
 
 
@@ -75,7 +74,7 @@ def _default_agent_probe() -> dict[str, Any]:
             "protocolCompatible": payload.get("schemaVersion") == EXPECTED_AGENT_PROTOCOL_VERSION,
             "error": None,
         }
-    except Exception as exc:  # noqa: BLE001 —— 诊断探针必须整体兜底
+    except Exception as exc:
         return {"reachable": False, "modelConfigured": None, "protocolCompatible": None, "error": type(exc).__name__}
 
 
@@ -92,7 +91,7 @@ def _default_redis_probe() -> bool | None:
             settings.REDIS_URL, protocol=2, decode_responses=True, socket_connect_timeout=1.0
         )
         return bool(client.ping())
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -229,28 +228,26 @@ def collect_ai_chat_health(
                 sec_gate = check_required_security_schema(cur)
                 app_gate = check_required_application_schema(cur)
                 schema_compatible = bool(sec_gate["ok"] and app_gate["ok"])
-            except Exception:  # noqa: BLE001 —— 回滚残留事务，避免污染调用方连接
+            except Exception:
                 if conn is not None:
-                    try:
+                    with contextlib.suppress(Exception):
                         conn.rollback()
-                    except Exception:  # noqa: BLE001
-                        pass
                 raise
-    except Exception as exc:  # noqa: BLE001 —— 诊断必须整体兜底，不得500
+    except Exception as exc:
         logger.warning("health diagnostics db probe failed: %s", type(exc).__name__)
 
     # ── 非核心依赖（独立探测，故障只降级所属层级） ──
     try:
         agent = agent_probe() or {}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         agent = {"reachable": False, "modelConfigured": None, "protocolCompatible": None, "error": type(exc).__name__}
     try:
         redis_ready = redis_probe()
-    except Exception:  # noqa: BLE001
+    except Exception:
         redis_ready = False
     try:
         provider_ok = bool(provider_configured())
-    except Exception:  # noqa: BLE001
+    except Exception:
         provider_ok = False
 
     try:
@@ -258,12 +255,12 @@ def collect_ai_chat_health(
         delivery_alive = bool(delivery.get("running")) and _within_window(
             delivery.get("lastRunAt"), DELIVERY_ALIVE_WINDOW_SECONDS
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
         delivery = {}
         delivery_alive = False
     try:
         maintenance = maintenance_status_fn() or {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         maintenance = {}
     maintenance_ok = bool(maintenance.get("running")) and not maintenance.get("lastError")
 
@@ -320,5 +317,5 @@ def _within_window(iso_ts: Any, window_seconds: float) -> bool:
         if ts.tzinfo is None:
             ts = ts.replace(tzinfo=UTC)
         return (datetime.now(UTC) - ts).total_seconds() <= window_seconds
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False

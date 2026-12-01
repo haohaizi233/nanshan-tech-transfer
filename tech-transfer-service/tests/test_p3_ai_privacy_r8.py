@@ -20,12 +20,11 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-import psycopg2
 import pytest
 from psycopg2.extras import RealDictCursor
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tests.test_migrations_fresh_replay import fresh_db, migrated_db  # noqa: E402,F401
+from tests.test_migrations_fresh_replay import fresh_db, migrated_db  # noqa: F401
 
 PG_DSN = os.getenv("SMS_TEST_POSTGRES_DSN") or (
     "postgresql://postgres:postgres123@127.0.0.1:5432/postgres" if os.getenv("SMS_TEST_POSTGRES") else None
@@ -81,7 +80,7 @@ def _seed_achievement(conn, owner_id, *, status="published", deleted=False, cont
         cur.execute(
             f"""INSERT INTO achievement(owner_user_id, created_by_user_id, title, tech_intro, status, deleted_at,
                        contact_name, contact_phone, contact_email)
-                       VALUES (%s, %s, %s, %s, %s, {'clock_timestamp()' if deleted else 'NULL'}, '张三', %s, %s)
+                       VALUES (%s, %s, %s, %s, %s, {"clock_timestamp()" if deleted else "NULL"}, '张三', %s, %s)
                        RETURNING id""",
             (
                 owner_id,
@@ -164,7 +163,9 @@ def test_durable_chat_main_path_persists_sanitized(migrated_db, monkeypatch):
     result = {"success": True, "message": _dirty_reply(), "data": _dirty_cards(), "queryPlan": {}}
     assert chat_runs.finish_run(claimed, result=result)
 
-    turn = _rows(migrated_db, "SELECT reply, cards, user_message FROM ai_chat_turn WHERE turn_id = %s", ("turn-r8-1",))[0]
+    turn = _rows(migrated_db, "SELECT reply, cards, user_message FROM ai_chat_turn WHERE turn_id = %s", ("turn-r8-1",))[
+        0
+    ]
     msgs = _rows(migrated_db, "SELECT role, content, cards FROM ai_chat_message ORDER BY id")
 
     # 模型输出/持久化边界：assistant 内容与卡片（含嵌套）无明文联系方式

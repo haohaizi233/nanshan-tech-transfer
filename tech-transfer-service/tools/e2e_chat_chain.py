@@ -35,11 +35,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
-import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -80,6 +79,7 @@ PY = sys.executable
 
 # ───────────────────────────── Fake LLM ─────────────────────────────
 
+
 class FakeLLM:
     """确定性 OpenAI 兼容 /chat/completions。mode='fail' 时全部返回 500（故障注入）。"""
 
@@ -119,10 +119,8 @@ class FakeLLM:
                     return
                 if outer.mode == "hang":
                     # CHAT-08：LLM 挂起注入。客户端在自身超时后放弃，这里安静收尾。
-                    try:
+                    with contextlib.suppress(Exception):
                         time.sleep(60)
-                    except Exception:
-                        pass
                     return
                 if outer.mode == "fail":
                     self._json(500, {"error": {"message": "injected upstream failure"}})
@@ -191,9 +189,12 @@ class FakeLLM:
 
 # ───────────────────────────── 基础工具 ─────────────────────────────
 
+
 def http(method, url, body=None, headers=None, timeout=15):
     data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
-    request = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json", **(headers or {})})
+    request = urllib.request.Request(
+        url, data=data, method=method, headers={"Content-Type": "application/json", **(headers or {})}
+    )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, json.loads(response.read().decode("utf-8") or "{}")
@@ -229,8 +230,14 @@ def wait_chat_ready(env, deadline=30.0):
     proc = None
     end = time.monotonic() + deadline
     while time.monotonic() < end:
-        proc = subprocess.run([PY, "tools/run_ai_chat_worker.py", "--health"],
-                              cwd=str(BASE_DIR), env=env, capture_output=True, text=True, timeout=15)
+        proc = subprocess.run(
+            [PY, "tools/run_ai_chat_worker.py", "--health"],
+            cwd=str(BASE_DIR),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
         if proc.returncode == 0:
             return True
         time.sleep(0.5)
@@ -244,6 +251,7 @@ def port_free(port: int) -> bool:
 
 
 # ───────────────────────────── 环境装配 ─────────────────────────────
+
 
 def _fresh_db_compat(path: Path) -> str:
     """全新库兼容改写（仅内存，不落盘、不修改历史迁移文件）。
@@ -265,7 +273,10 @@ def ensure_database():
     conn.autocommit = True
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()", (DB_NAME,))
+            cur.execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
+                (DB_NAME,),
+            )
             cur.execute(pg_sql.SQL("DROP DATABASE IF EXISTS {}").format(pg_sql.Identifier(DB_NAME)))
             cur.execute(pg_sql.SQL("CREATE DATABASE {}").format(pg_sql.Identifier(DB_NAME)))
     finally:
@@ -285,8 +296,12 @@ def ensure_database():
                 if path.name == "005_admin_seed.sql":
                     # 种子假设 dev-user-001（id=1）已存在（历史迁移禁止修改），
                     # E2E 环境先行补齐该用户，保证 admin 种子成立；并同步推进 identity 序列。
-                    cur.execute("INSERT INTO app_user (id, user_no) VALUES (1, 'dev-user-001') ON CONFLICT (id) DO NOTHING")
-                    cur.execute("SELECT setval(pg_get_serial_sequence('app_user', 'id'), (SELECT MAX(id) FROM app_user))")
+                    cur.execute(
+                        "INSERT INTO app_user (id, user_no) VALUES (1, 'dev-user-001') ON CONFLICT (id) DO NOTHING"
+                    )
+                    cur.execute(
+                        "SELECT setval(pg_get_serial_sequence('app_user', 'id'), (SELECT MAX(id) FROM app_user))"
+                    )
                 if soft:
                     cur.execute("ROLLBACK")  # 清理上一文件可能残留的事务状态
                     try:
@@ -325,17 +340,19 @@ def ensure_database():
 
 def base_env(extra: dict) -> dict:
     env = os.environ.copy()
-    env.update({
-        "APP_ENV": "local",
-        "HOST_MODE": "local",
-        "AUTH_PROVIDER": "mock",
-        "DB_HOST": DB_HOST,
-        "DB_PORT": str(DB_PORT),
-        "DB_USER": DB_USER,
-        "DB_PASSWORD": DB_PASSWORD,
-        "DB_NAME": DB_NAME,
-        "JWT_SECRET": "e2e-jwt-secret-key-for-local-acceptance-32",
-    })
+    env.update(
+        {
+            "APP_ENV": "local",
+            "HOST_MODE": "local",
+            "AUTH_PROVIDER": "mock",
+            "DB_HOST": DB_HOST,
+            "DB_PORT": str(DB_PORT),
+            "DB_USER": DB_USER,
+            "DB_PASSWORD": DB_PASSWORD,
+            "DB_NAME": DB_NAME,
+            "JWT_SECRET": "e2e-jwt-secret-key-for-local-acceptance-32",
+        }
+    )
     env.update(extra)
     return env
 
@@ -348,9 +365,9 @@ def spawn(name, argv, cwd, env, log_path):
 
 # ───────────────────────────── 场景 ─────────────────────────────
 
+
 class Scenarios:
-    def __init__(self, token: str, fake: FakeLLM, agent_proc, worker_proc,
-                 service_env=None, log_dir=None, procs=None):
+    def __init__(self, token: str, fake: FakeLLM, agent_proc, worker_proc, service_env=None, log_dir=None, procs=None):
         self.token = token
         self.fake = fake
         self.agent_proc = agent_proc
@@ -369,8 +386,12 @@ class Scenarios:
         return {"Authorization": f"Bearer {self.token}", "X-Client-Source": "mini"}
 
     def submit_and_poll(self, message, turn_id, expect):
-        status, body = http("POST", f"{API_BASE}/ai/chat", {"message": message, "turnId": turn_id},
-                            {**self.auth(), "Prefer": "respond-async"})
+        status, body = http(
+            "POST",
+            f"{API_BASE}/ai/chat",
+            {"message": message, "turnId": turn_id},
+            {**self.auth(), "Prefer": "respond-async"},
+        )
         accepted = status in (200, 202) and (body.get("data") or {}).get("turnId") == turn_id
         if not accepted:
             return None, f"submit http={status} body={json.dumps(body, ensure_ascii=False)[:200]}"
@@ -384,10 +405,12 @@ class Scenarios:
             if turn.get("status") in ("succeeded", "failed"):
                 break
             time.sleep(POLL_INTERVAL)
-        detail = (f"submit={status} polls={polls} final status={turn.get('status')} "
-                  f"stage={turn.get('stage')} stageSeq={turn.get('stageSeq')} "
-                  f"cards={len(turn.get('cards') or [])} replyLen={len(turn.get('reply') or '')} "
-                  f"errorCode={turn.get('errorCode')} errorMessage={turn.get('errorMessage')}")
+        detail = (
+            f"submit={status} polls={polls} final status={turn.get('status')} "
+            f"stage={turn.get('stage')} stageSeq={turn.get('stageSeq')} "
+            f"cards={len(turn.get('cards') or [])} replyLen={len(turn.get('reply') or '')} "
+            f"errorCode={turn.get('errorCode')} errorMessage={turn.get('errorMessage')}"
+        )
         ok = turn.get("status") == expect
         return ok, detail
 
@@ -401,8 +424,12 @@ class Scenarios:
             status, body = http("GET", url, timeout=5)
             checks.append(f"{name}={status}")
             ok = ok and status == 200
-        status, body = http("GET", f"http://127.0.0.1:{AGENT_PORT}/internal/ai/ready",
-                            headers={"X-AI-Service-Key": SERVICE_KEY}, timeout=5)
+        status, body = http(
+            "GET",
+            f"http://127.0.0.1:{AGENT_PORT}/internal/ai/ready",
+            headers={"X-AI-Service-Key": SERVICE_KEY},
+            timeout=5,
+        )
         checks.append(f"internal/ai/ready={status} schemaVersion={(body.get('data') or body).get('schemaVersion')}")
         ok = ok and status == 200
         worker_alive = self.worker_proc.poll() is None
@@ -415,7 +442,9 @@ class Scenarios:
         return self.record("S2 异步问答「你好」（202->轮询->succeeded）", ok, detail)
 
     def s3_async_search(self):
-        ok, detail = self.submit_and_poll("帮我查找人工智能相关的科技成果。", f"e2e-search-{int(time.time())}", "succeeded")
+        ok, detail = self.submit_and_poll(
+            "帮我查找人工智能相关的科技成果。", f"e2e-search-{int(time.time())}", "succeeded"
+        )
         if ok:
             ok = "cards=" in detail and not detail.endswith("cards=0")
         return self.record("S3 异步检索问答（cards>=1）", ok, detail)
@@ -447,7 +476,8 @@ class Scenarios:
         http("POST", f"http://127.0.0.1:{LLM_PORT}/control", {"mode": "fail"})
         try:
             ok, detail = self.submit_and_poll(
-                "帮我查找人工智能相关的科技成果。", f"e2e-llmdegrade-{int(time.time())}", "succeeded")
+                "帮我查找人工智能相关的科技成果。", f"e2e-llmdegrade-{int(time.time())}", "succeeded"
+            )
             m = re.search(r"cards=(\d+)", detail or "")
             ok = bool(ok) and bool(m) and int(m.group(1)) >= 1
             return self.record("S5a LLM 故障降级 -> 明确终态 succeeded（真实卡片）", ok, detail)
@@ -459,15 +489,22 @@ class Scenarios:
         http("POST", f"http://127.0.0.1:{LLM_PORT}/control", {"mode": "fail"})
         try:
             turn_id = f"e2e-llmfail-{int(time.time())}"
-            status, _ = http("POST", f"{API_BASE}/ai/chat",
-                             {"message": "随便说点什么听听", "turnId": turn_id},
-                             {**self.auth(), "Prefer": "respond-async"})
+            status, _ = http(
+                "POST",
+                f"{API_BASE}/ai/chat",
+                {"message": "随便说点什么听听", "turnId": turn_id},
+                {**self.auth(), "Prefer": "respond-async"},
+            )
             turn = self._wait_turn(turn_id)
-            ok = (turn.get("status") == "failed"
-                  and turn.get("errorCode") == "TT_AI_50201"
-                  and turn.get("errorMessage") == "AI 服务暂时不可用，请稍后重试。")
-            detail = (f"submit={status} status={turn.get('status')} errorCode={turn.get('errorCode')} "
-                      f"errorMessage={turn.get('errorMessage')}")
+            ok = (
+                turn.get("status") == "failed"
+                and turn.get("errorCode") == "TT_AI_50201"
+                and turn.get("errorMessage") == "AI 服务暂时不可用，请稍后重试。"
+            )
+            detail = (
+                f"submit={status} status={turn.get('status')} errorCode={turn.get('errorCode')} "
+                f"errorMessage={turn.get('errorMessage')}"
+            )
             return self.record("S5b LLM 故障无兜底 -> 结构化错误（TT_AI_50201）", ok, detail)
         finally:
             http("POST", f"http://127.0.0.1:{LLM_PORT}/control", {"mode": "ok"})
@@ -478,14 +515,18 @@ class Scenarios:
         try:
             turn_id = f"e2e-llmhang-{int(time.time())}"
             started = time.monotonic()
-            status, _ = http("POST", f"{API_BASE}/ai/chat",
-                             {"message": "随便说点什么听听", "turnId": turn_id},
-                             {**self.auth(), "Prefer": "respond-async"})
+            status, _ = http(
+                "POST",
+                f"{API_BASE}/ai/chat",
+                {"message": "随便说点什么听听", "turnId": turn_id},
+                {**self.auth(), "Prefer": "respond-async"},
+            )
             turn = self._wait_turn(turn_id)
             elapsed = time.monotonic() - started
             ok = turn.get("status") in ("succeeded", "failed") and elapsed < POLL_DEADLINE
-            detail = (f"submit={status} status={turn.get('status')} errorCode={turn.get('errorCode')} "
-                      f"elapsed={elapsed:.1f}s")
+            detail = (
+                f"submit={status} status={turn.get('status')} errorCode={turn.get('errorCode')} elapsed={elapsed:.1f}s"
+            )
             return self.record("S5c LLM 挂起（CHAT-08）-> 有界明确终态", ok, detail)
         finally:
             http("POST", f"http://127.0.0.1:{LLM_PORT}/control", {"mode": "ok"})
@@ -497,9 +538,12 @@ class Scenarios:
             self.agent_proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             self.agent_proc.kill()
-        status, body = http("POST", f"{API_BASE}/ai/chat",
-                            {"message": "帮我查找人工智能相关的科技成果。", "turnId": turn_id},
-                            {**self.auth(), "Prefer": "respond-async"})
+        status, body = http(
+            "POST",
+            f"{API_BASE}/ai/chat",
+            {"message": "帮我查找人工智能相关的科技成果。", "turnId": turn_id},
+            {**self.auth(), "Prefer": "respond-async"},
+        )
         turn = {}
         end = time.monotonic() + POLL_DEADLINE
         while time.monotonic() < end:
@@ -509,7 +553,9 @@ class Scenarios:
                 break
             time.sleep(POLL_INTERVAL)
         ok = turn.get("status") == "failed" and turn.get("errorCode") in ("TT_AI_50301", "TT_AI_50401")
-        detail = f"status={turn.get('status')} errorCode={turn.get('errorCode')} errorMessage={turn.get('errorMessage')}"
+        detail = (
+            f"status={turn.get('status')} errorCode={turn.get('errorCode')} errorMessage={turn.get('errorMessage')}"
+        )
         return self.record("S6 Agent 下线 -> 结构化错误（TT_AI_50301）", ok, detail)
 
     # ── S7：CHAT 矩阵补充（幂等 / 冲突 / 鉴权 / Worker 崩溃恢复） ──
@@ -518,54 +564,76 @@ class Scenarios:
         """CHAT-09 用户重复点击发送：同 turnId 同内容 -> 幂等返回原任务，不重复执行。"""
         turn_id = f"e2e-dup-{int(time.time())}"
         message = "帮我查找机器视觉测量相关的科技成果。"
-        s1, b1 = http("POST", f"{API_BASE}/ai/chat", {"message": message, "turnId": turn_id},
-                      {**self.auth(), "Prefer": "respond-async"})
-        s2, b2 = http("POST", f"{API_BASE}/ai/chat", {"message": message, "turnId": turn_id},
-                      {**self.auth(), "Prefer": "respond-async"})
+        s1, _b1 = http(
+            "POST",
+            f"{API_BASE}/ai/chat",
+            {"message": message, "turnId": turn_id},
+            {**self.auth(), "Prefer": "respond-async"},
+        )
+        s2, b2 = http(
+            "POST",
+            f"{API_BASE}/ai/chat",
+            {"message": message, "turnId": turn_id},
+            {**self.auth(), "Prefer": "respond-async"},
+        )
         turn = self._wait_turn(turn_id)
-        dup_accepted = (s2 in (200, 202)
-                        and (b2.get("data") or {}).get("turnId") == turn_id
-                        and ((b2.get("data") or {}).get("status") or turn.get("status")) in
-                        ("running", "queued", "succeeded", "failed"))
+        dup_accepted = (
+            s2 in (200, 202)
+            and (b2.get("data") or {}).get("turnId") == turn_id
+            and ((b2.get("data") or {}).get("status") or turn.get("status"))
+            in ("running", "queued", "succeeded", "failed")
+        )
         # 历史中该消息只能出现一次（重复执行会产生两条）
-        h_status, h_body = http("GET", f"{API_BASE}/ai/chat/messages", headers=self.auth())
+        _h_status, h_body = http("GET", f"{API_BASE}/ai/chat/messages", headers=self.auth())
         data = h_body.get("data") or {}
         messages = data.get("messages") if isinstance(data, dict) else []
         occurrences = sum(1 for m in (messages or []) if m.get("content") == message)
-        ok = (s1 in (200, 202) and dup_accepted and occurrences == 1
-              and turn.get("status") in ("succeeded", "failed"))
-        detail = (f"first={s1} dup={s2} dupStatus={(b2.get('data') or {}).get('status')} "
-                  f"final={turn.get('status')} historyOccurrences={occurrences}")
+        ok = s1 in (200, 202) and dup_accepted and occurrences == 1 and turn.get("status") in ("succeeded", "failed")
+        detail = (
+            f"first={s1} dup={s2} dupStatus={(b2.get('data') or {}).get('status')} "
+            f"final={turn.get('status')} historyOccurrences={occurrences}"
+        )
         return self.record("S7a 重复提交幂等（CHAT-09）", ok, detail)
 
     def s7b_chat10_turn_conflict(self):
         """CHAT-10 同 turnId 不同内容 -> 409 冲突拒绝。"""
         turn_id = f"e2e-conflict-{int(time.time())}"
-        http("POST", f"{API_BASE}/ai/chat", {"message": "帮我查找人工智能相关的科技成果。", "turnId": turn_id},
-             {**self.auth(), "Prefer": "respond-async"})
-        s2, b2 = http("POST", f"{API_BASE}/ai/chat", {"message": "随便说点什么听听", "turnId": turn_id},
-                      {**self.auth(), "Prefer": "respond-async"})
+        http(
+            "POST",
+            f"{API_BASE}/ai/chat",
+            {"message": "帮我查找人工智能相关的科技成果。", "turnId": turn_id},
+            {**self.auth(), "Prefer": "respond-async"},
+        )
+        s2, b2 = http(
+            "POST",
+            f"{API_BASE}/ai/chat",
+            {"message": "随便说点什么听听", "turnId": turn_id},
+            {**self.auth(), "Prefer": "respond-async"},
+        )
         ok = s2 == 409
         detail = f"second={s2} body={json.dumps(b2, ensure_ascii=False)[:160]}"
         return self.record("S7b 同 turnId 异内容冲突 409（CHAT-10）", ok, detail)
 
     def s7c_chat03_bad_service_key(self):
         """CHAT-03 Worker 密钥配置错误 -> 明确鉴权失败（内部端点同一 HMAC 闸门）。"""
-        s_wrong, _ = http("GET", "http://127.0.0.1:%d/internal/ai/ready" % AGENT_PORT,
-                          headers={"X-AI-Service-Key": "wrong-key-000"})
-        s_none, _ = http("GET", "http://127.0.0.1:%d/internal/ai/ready" % AGENT_PORT)
-        s_right, _ = http("GET", "http://127.0.0.1:%d/internal/ai/ready" % AGENT_PORT,
-                          headers={"X-AI-Service-Key": SERVICE_KEY})
+        ready_url = f"http://127.0.0.1:{AGENT_PORT}/internal/ai/ready"
+        s_wrong, _ = http("GET", ready_url, headers={"X-AI-Service-Key": "wrong-key-000"})
+        s_none, _ = http("GET", ready_url)
+        s_right, _ = http("GET", ready_url, headers={"X-AI-Service-Key": SERVICE_KEY})
         ok = s_wrong == 401 and s_none == 401 and s_right == 200
-        return self.record("S7c 内部密钥错误 -> 401（CHAT-03）", ok,
-                           f"wrongKey={s_wrong} noKey={s_none} rightKey={s_right}")
+        return self.record(
+            "S7c 内部密钥错误 -> 401（CHAT-03）", ok, f"wrongKey={s_wrong} noKey={s_none} rightKey={s_right}"
+        )
 
     def s7d_chat0506_worker_crash(self):
         """CHAT-05/06 Worker 执行期间退出 -> 租约回收，任务可恢复或明确终止（不悬挂）。"""
         turn_id = f"e2e-workercrash-{int(time.time())}"
-        status, _ = http("POST", f"{API_BASE}/ai/chat",
-                         {"message": "帮我查找人工智能相关的科技成果。", "turnId": turn_id},
-                         {**self.auth(), "Prefer": "respond-async"})
+        status, _ = http(
+            "POST",
+            f"{API_BASE}/ai/chat",
+            {"message": "帮我查找人工智能相关的科技成果。", "turnId": turn_id},
+            {**self.auth(), "Prefer": "respond-async"},
+        )
         # 等待任务被领取进入执行（或至少出队），再击杀 Worker
         end = time.monotonic() + 15
         while time.monotonic() < end:
@@ -580,20 +648,24 @@ class Scenarios:
         except subprocess.TimeoutExpired:
             self.worker_proc.kill()
         # 替换 Worker：验证租约回收/重新领取（合法任务可恢复或明确终止）
-        replacement = spawn("worker", [PY, "tools/run_ai_chat_worker.py"], BASE_DIR,
-                            self.service_env, self.log_dir / "e2e-worker.log")
+        replacement = spawn(
+            "worker", [PY, "tools/run_ai_chat_worker.py"], BASE_DIR, self.service_env, self.log_dir / "e2e-worker.log"
+        )
         self.procs.append(replacement)
         self.worker_proc = replacement
         turn = self._wait_turn(turn_id)
         terminal = turn.get("status") in ("succeeded", "failed")
         # 恢复成功（succeeded）或明确终止（expired/lease_lost 等结构化错误），二者皆合规
         ok = terminal
-        detail = (f"submit={status} final={turn.get('status')} errorCode={turn.get('errorCode')} "
-                  f"stageSeq={turn.get('stageSeq')}")
+        detail = (
+            f"submit={status} final={turn.get('status')} errorCode={turn.get('errorCode')} "
+            f"stageSeq={turn.get('stageSeq')}"
+        )
         return self.record("S7d Worker 崩溃恢复/明确终止（CHAT-05/06）", ok, detail)
 
 
 # ───────────────────────────── 主流程 ─────────────────────────────
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -614,37 +686,57 @@ def main():
     log_dir = BASE_DIR / "logs"
     log_dir.mkdir(exist_ok=True)
     procs = []
-    agent_env = base_env({
-        "LLM_API_URL": f"http://127.0.0.1:{LLM_PORT}/chat/completions",
-        "LLM_API_KEY": "e2e-key",
-        "LLM_MODEL": "fake-model",
-        "LLM_VERIFY_SSL": "false",
-        "AI_INTERNAL_SERVICE_KEY": SERVICE_KEY,
-        "AI_PUBLIC_API_KEY": SERVICE_KEY,
-    })
-    service_env = base_env({
-        "AI_CHAT_RUNS_ENABLED": "true",
-        "AI_INTERNAL_SERVICE_KEY": SERVICE_KEY,
-        "AI_CHAT_STREAM_URL": f"http://127.0.0.1:{AGENT_PORT}/internal/ai/chat/stream",
-        "AI_AGENT_URL": f"http://127.0.0.1:{AGENT_PORT}/api/ai/chat",
-    })
+    agent_env = base_env(
+        {
+            "LLM_API_URL": f"http://127.0.0.1:{LLM_PORT}/chat/completions",
+            "LLM_API_KEY": "e2e-key",
+            "LLM_MODEL": "fake-model",
+            "LLM_VERIFY_SSL": "false",
+            "AI_INTERNAL_SERVICE_KEY": SERVICE_KEY,
+            "AI_PUBLIC_API_KEY": SERVICE_KEY,
+        }
+    )
+    service_env = base_env(
+        {
+            "AI_CHAT_RUNS_ENABLED": "true",
+            "AI_INTERNAL_SERVICE_KEY": SERVICE_KEY,
+            "AI_CHAT_STREAM_URL": f"http://127.0.0.1:{AGENT_PORT}/internal/ai/chat/stream",
+            "AI_AGENT_URL": f"http://127.0.0.1:{AGENT_PORT}/api/ai/chat",
+        }
+    )
 
-    agent_proc = spawn("agent", [PY, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(AGENT_PORT)],
-                       AGENT_DIR, agent_env, log_dir / "e2e-agent.log")
+    agent_proc = spawn(
+        "agent",
+        [PY, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(AGENT_PORT)],
+        AGENT_DIR,
+        agent_env,
+        log_dir / "e2e-agent.log",
+    )
     procs.append(agent_proc)
     wait_http_ready(f"http://127.0.0.1:{AGENT_PORT}/health", "nanshan-ai-agent")
 
-    service_proc = spawn("service", [PY, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(API_PORT)],
-                         BASE_DIR, service_env, log_dir / "e2e-service.log")
+    service_proc = spawn(
+        "service",
+        [PY, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(API_PORT)],
+        BASE_DIR,
+        service_env,
+        log_dir / "e2e-service.log",
+    )
     procs.append(service_proc)
     wait_http_ready(f"http://127.0.0.1:{API_PORT}/health", "tech-transfer-service")
 
-    worker_proc = spawn("worker", [PY, "tools/run_ai_chat_worker.py"], BASE_DIR, service_env, log_dir / "e2e-worker.log")
+    worker_proc = spawn(
+        "worker", [PY, "tools/run_ai_chat_worker.py"], BASE_DIR, service_env, log_dir / "e2e-worker.log"
+    )
     procs.append(worker_proc)
     wait_chat_ready(service_env)  # 消除启动竞态：心跳落库前提交会被 require_ready 503 拒绝
 
-    status, body = http("POST", f"{API_BASE}/auth/bootstrap", {"hostCredential": "local-dev-ticket-e2e-001"},
-                        {"X-Client-Source": "mini"})
+    status, body = http(
+        "POST",
+        f"{API_BASE}/auth/bootstrap",
+        {"hostCredential": "local-dev-ticket-e2e-001"},
+        {"X-Client-Source": "mini"},
+    )
     token = ((body.get("data") or {}).get("accessToken")) if status in (200, 201) else None
     if not token:
         print(f"bootstrap 登录失败 http={status} body={json.dumps(body, ensure_ascii=False)[:300]}")
@@ -652,8 +744,7 @@ def main():
             proc.terminate()
         return 2
 
-    scenarios = Scenarios(token, fake, agent_proc, worker_proc,
-                          service_env=service_env, log_dir=log_dir, procs=procs)
+    scenarios = Scenarios(token, fake, agent_proc, worker_proc, service_env=service_env, log_dir=log_dir, procs=procs)
     try:
         scenarios.s1_health()
         scenarios.s2_async_greeting()

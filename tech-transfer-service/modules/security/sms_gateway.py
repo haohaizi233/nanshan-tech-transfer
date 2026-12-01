@@ -310,7 +310,9 @@ def _send(
     # R6.1：最终发送权事务的执行权守卫（Worker Owner + 任务状态/租约 + 幂等键/阶段）
     from modules.security.state_machine import build_send_execution_guard
 
-    send_guard = build_send_execution_guard(challenge_id, worker_owner=worker_owner, idempotency_claim=idempotency_claim)
+    send_guard = build_send_execution_guard(
+        challenge_id, worker_owner=worker_owner, idempotency_claim=idempotency_claim
+    )
     try:
         with get_cursor(commit=True) as cur:
             _verify_worker_execution_right(challenge_id, worker_owner, cur=cur)

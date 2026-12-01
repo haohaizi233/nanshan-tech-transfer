@@ -17,12 +17,13 @@ import argparse
 import hashlib
 import os
 import re
-import sys
 import uuid
 from pathlib import Path
 
-DEFAULT_DSN = os.getenv("MIGRATIONS_PG_DSN") or os.getenv("SMS_TEST_POSTGRES_DSN") or (
-    "postgresql://postgres:postgres123@127.0.0.1:5432/postgres"
+DEFAULT_DSN = (
+    os.getenv("MIGRATIONS_PG_DSN")
+    or os.getenv("SMS_TEST_POSTGRES_DSN")
+    or ("postgresql://postgres:postgres123@127.0.0.1:5432/postgres")
 )
 
 _LEDGER_DDL = """
@@ -107,9 +108,7 @@ def actual_schema_version(conn) -> str | None:
     """真实迁移台账的最新成功版本（无台账/无记录返回 None，绝不伪造）。"""
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT MAX(version) FROM public.schema_migrations WHERE ok"
-            )
+            cur.execute("SELECT MAX(version) FROM public.schema_migrations WHERE ok")
             row = cur.fetchone()
         return str(row[0]) if row and row[0] else None
     except Exception:

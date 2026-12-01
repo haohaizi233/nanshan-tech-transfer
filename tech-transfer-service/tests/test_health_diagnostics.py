@@ -16,7 +16,6 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import psycopg2
 import pytest
 from fastapi.testclient import TestClient
 from psycopg2.extras import RealDictCursor
@@ -305,7 +304,7 @@ def test_health_ready_tiers_do_not_stop_business(monkeypatch):
     from app import app
 
     def _fake(**_kw):
-        base = {k: True for k in CHECKLIST_KEYS}
+        base = dict.fromkeys(CHECKLIST_KEYS, True)
         base["evaluationWorkerAlive"] = "unknown"
         base["oldestQueuedTaskAgeSeconds"] = None
         base["oldestRunningTaskAgeSeconds"] = None

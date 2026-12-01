@@ -22,8 +22,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 WORKSPACE = Path(__file__).resolve().parents[2]
 SERVICE_ROOT = WORKSPACE / "tech-transfer-service"
 AGENT_ROOT = WORKSPACE / "nanshan-ai-agent"
@@ -95,7 +93,7 @@ def test_agent_ready_protocol_version_matches_backend_expectation():
         timeout=120,
     )
     assert proc.returncode == 0, f"Agent 应用探测失败：{proc.stderr[-2000:]}"
-    line = next((l for l in proc.stdout.splitlines() if l.startswith("PROBE_JSON:")), None)
+    line = next((line for line in proc.stdout.splitlines() if line.startswith("PROBE_JSON:")), None)
     assert line, f"探测未返回结果：{proc.stdout[-2000:]}"
     probe = json.loads(line[len("PROBE_JSON:") :])
 
@@ -144,9 +142,7 @@ def test_frontend_contract_matches_backend_prefix_and_envelope():
     client_src = _read(FRONTEND_ROOT / "src" / "api" / "client.js")
     m = re.search(r"const BASE = '([^']+)'", client_src)
     assert m, "H5 client.js 未声明 BASE"
-    assert m.group(1) == settings.API_PREFIX, (
-        f"H5 BASE {m.group(1)} 与后端 API_PREFIX {settings.API_PREFIX} 不一致"
-    )
+    assert m.group(1) == settings.API_PREFIX, f"H5 BASE {m.group(1)} 与后端 API_PREFIX {settings.API_PREFIX} 不一致"
 
     from core.response import success
 

@@ -246,7 +246,7 @@ def test_verify_challenge_wrong_code_increments_attempt():
 
 def test_verify_challenge_expired_rejected_even_with_correct_code():
     """R6.3 验收矩阵：过期拒绝——即使验证码正确、OTP HMAC 核验通过，过期后也不得签发授权。"""
-    from modules.security.service import _hmac_code, _fingerprint
+    from modules.security.service import _fingerprint, _hmac_code
 
     challenge_id = "test-challenge-uuid-exp"
     code = "123456"

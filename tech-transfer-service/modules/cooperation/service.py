@@ -951,18 +951,30 @@ def _transition(
 
         if op == "accept":
             record_product_event(
-                "cooperation_accepted", actor_user_id=user_id, target_type="cooperation_intent",
-                target_id=intent_id, metadata={"source": "api"}, cur=cur,
+                "cooperation_accepted",
+                actor_user_id=user_id,
+                target_type="cooperation_intent",
+                target_id=intent_id,
+                metadata={"source": "api"},
+                cur=cur,
             )
         elif op == "confirm":
             record_product_event(
-                "cooperation_confirmed", actor_user_id=user_id, target_type="cooperation_intent",
-                target_id=intent_id, metadata={"source": "api"}, cur=cur,
+                "cooperation_confirmed",
+                actor_user_id=user_id,
+                target_type="cooperation_intent",
+                target_id=intent_id,
+                metadata={"source": "api"},
+                cur=cur,
             )
         elif op == "complete":
             record_product_event(
-                "cooperation_completed", actor_user_id=user_id, target_type="cooperation_intent",
-                target_id=intent_id, metadata={"source": "api"}, cur=cur,
+                "cooperation_completed",
+                actor_user_id=user_id,
+                target_type="cooperation_intent",
+                target_id=intent_id,
+                metadata={"source": "api"},
+                cur=cur,
             )
 
     return get_intent_detail(intent_id, user_id)

@@ -17,7 +17,12 @@ test('chat sends the async preference and explicit reference through the shared 
 
 test('shared client forwards optional headers and keeps its idempotency key', async () => {
   const source = readFileSync(new URL('../subpackages/tech-transfer/api/client.js', import.meta.url), 'utf8')
-  const script = source.slice(source.indexOf('export async function apiRequest'), source.indexOf('export async function publicRequest')).replace('export ', '')
+  // requireApiResponse 是 apiRequest 的真实同文件依赖（响应契约校验），一并抽取以贴近生产执行。
+  const guardScript = source.slice(
+    source.indexOf('function requireApiResponse'),
+    source.indexOf('/**', source.indexOf('function requireApiResponse')),
+  )
+  const script = guardScript + '\n' + source.slice(source.indexOf('export async function apiRequest'), source.indexOf('export async function publicRequest')).replace('export ', '')
   let sent
   const request = new Function('ensureSession', 'HostBridge', script + '; return apiRequest')(
     async () => {}, { request: async options => { sent = options; return { code: 0, data: {} } } },

@@ -202,7 +202,7 @@ def _may_rebind(current: str | None, new: str | None) -> bool:
 
 
 class _Channel:
-    __slots__ = ("execution_id", "subs", "terminal", "text", "updated_at", "redis_ok")
+    __slots__ = ("execution_id", "redis_ok", "subs", "terminal", "text", "updated_at")
 
     def __init__(self) -> None:
         self.text = ""
@@ -254,7 +254,9 @@ class Subscription:
         return self._text
 
     def _atomic_read(self) -> tuple[str, dict]:
-        raw = self._redis.eval(_READ_LUA, 3, _meta_key(self._task_id), _list_key(self._task_id), _snapshot_key(self._task_id))
+        raw = self._redis.eval(
+            _READ_LUA, 3, _meta_key(self._task_id), _list_key(self._task_id), _snapshot_key(self._task_id)
+        )
         snap = raw[0] if raw else ""
         meta = {}
         if raw and len(raw) > 1:
@@ -294,7 +296,9 @@ class Subscription:
                 self._read_failures += 1
                 logger.warning(
                     "eval stream redis read failed task=%s attempt=%s failures=%s",
-                    self._task_id, attempt, self._read_failures,
+                    self._task_id,
+                    attempt,
+                    self._read_failures,
                 )
                 if self._read_failures >= 3:
                     self._redis = None
@@ -423,7 +427,9 @@ def _valid(task_id) -> bool:
     return isinstance(task_id, int) and task_id > 0
 
 
-def _redis_write(r: Any, task_id: int, op: str, execution_id: str | None, event_json: str, delta_text: str, status: str = "") -> tuple[int, int]:
+def _redis_write(
+    r: Any, task_id: int, op: str, execution_id: str | None, event_json: str, delta_text: str, status: str = ""
+) -> tuple[int, int]:
     import uuid
 
     return tuple(
@@ -470,7 +476,9 @@ def _redis_write_retry(
             return _redis_write(r, task_id, op, execution_id, event_json, delta_text, status)
         except Exception as exc:
             last = exc
-            logger.warning("eval stream redis write error task=%s op=%s attempt=%s/%s: %r", task_id, op, attempt, attempts, exc)
+            logger.warning(
+                "eval stream redis write error task=%s op=%s attempt=%s/%s: %r", task_id, op, attempt, attempts, exc
+            )
             _reset_redis(r)
             r = _get_redis()
     if last is not None:
@@ -555,7 +563,9 @@ def push_delta(task_id: int, delta: str, execution_id: str | None = None) -> boo
         except Exception:
             if was_healthy:
                 # 流已交付过 Redis 事件：本次丢失会造成订阅端静默缺口，如实报错
-                logger.warning("eval stream redis push_delta failed mid-stream task=%s (delta NOT persisted to stream)", task_id)
+                logger.warning(
+                    "eval stream redis push_delta failed mid-stream task=%s (delta NOT persisted to stream)", task_id
+                )
                 midstream_failure = True
             else:
                 logger.warning("eval stream redis unavailable task=%s (degraded to in-process bus)", task_id)
@@ -609,7 +619,9 @@ def finish(task_id: int, status: str, execution_id: str | None = None) -> bool:
             result = _redis_write_retry(task_id, "terminal", execution_id, payload, "", status, attempts=3)
         except Exception:
             if was_healthy:
-                logger.warning("eval stream redis finish failed mid-stream task=%s (terminal NOT persisted to stream)", task_id)
+                logger.warning(
+                    "eval stream redis finish failed mid-stream task=%s (terminal NOT persisted to stream)", task_id
+                )
                 midstream_failure = True
             else:
                 logger.warning("eval stream redis unavailable task=%s (degraded to in-process bus)", task_id)

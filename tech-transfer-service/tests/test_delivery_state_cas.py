@@ -401,7 +401,9 @@ def test_final_send_cas_fuses_worker_execution_right(pg_schema):
     # ── 情形 3：任务租约过期（执行权超时）→ 必须拒绝 ──
     cid3 = str(uuid.uuid4())
     _seed_challenge(pg_schema, 13, cid3, status="pending_send", send_state="sending")
-    task3 = _seed_delivery_task(pg_schema, cid3, state="processing", owner="worker:late", claimed="NOW() - INTERVAL '2 hours'")
+    task3 = _seed_delivery_task(
+        pg_schema, cid3, state="processing", owner="worker:late", claimed="NOW() - INTERVAL '2 hours'"
+    )
     guard = build_send_execution_guard(task3, worker_owner="worker:late")
     with _schema_cursor(PG_DSN, pg_schema, commit=True) as cur:
         r3 = transition_delivery_state(
@@ -412,7 +414,9 @@ def test_final_send_cas_fuses_worker_execution_right(pg_schema):
     # ── 情形 4：有 HTTP 幂等 Claim 但阶段不合法（pre_provider 未取得发送权）→ 必须拒绝 ──
     cid4 = str(uuid.uuid4())
     _seed_challenge(pg_schema, 14, cid4, status="pending_send", send_state="sending")
-    task4 = _seed_delivery_task(pg_schema, "t-4", state="processing", owner="req:owner", stage="pre_provider", scope="scp", key="kkk")
+    task4 = _seed_delivery_task(
+        pg_schema, "t-4", state="processing", owner="req:owner", stage="pre_provider", scope="scp", key="kkk"
+    )
     claim = SimpleNamespace(active=True, task_id=task4, execution_owner="req:owner", scope="scp", key="kkk")
     guard = build_send_execution_guard(None, worker_owner=None, idempotency_claim=claim)
     with _schema_cursor(PG_DSN, pg_schema, commit=True) as cur:
@@ -477,7 +481,9 @@ def test_delivery_consumer_picks_up_persisted_queued_task_after_process_restart(
     assert out["claimed"] == 2, "有界消费：limit=2 时一次 tick 最多领取 2 个任务"
     assert len(calls) == 2
     with _schema_cursor(PG_DSN, pg_schema, commit=False) as cur:
-        cur.execute("SELECT request_id, state FROM security_delivery_request WHERE request_id LIKE 'q-%%' ORDER BY request_id")
+        cur.execute(
+            "SELECT request_id, state FROM security_delivery_request WHERE request_id LIKE 'q-%%' ORDER BY request_id"
+        )
         rows = cur.fetchall()
     assert sum(1 for r in rows if r["state"] == "queued") == 1, "剩余任务保留 queued 等待下一 tick"
     assert sum(1 for r in rows if r["state"] not in ("queued", "processing")) == 2, "已领取任务必须落终态"
@@ -498,7 +504,9 @@ def test_recovery_consumer_never_auto_resends_unknown_or_inflight_tasks(pg_schem
     # 已收敛 unknown（Provider 调用结果不明）、processing（已进入 Provider 调用）、
     # completed（已接受投递）、failed、expired —— 全部禁止自动重发
     for i, st in enumerate(["unknown", "processing", "completed", "failed", "expired", "blocked"]):
-        _seed_delivery_task(pg_schema, f"nr-{i}", state=st, owner="worker:x", stage="provider_unknown", provider_called=True)
+        _seed_delivery_task(
+            pg_schema, f"nr-{i}", state=st, owner="worker:x", stage="provider_unknown", provider_called=True
+        )
     # queued 但已进入 Provider 调用（结果不明）——同样禁止自动重发
     _seed_delivery_task(pg_schema, "nr-q", state="queued", owner=None, stage="provider_called", provider_called=True)
 

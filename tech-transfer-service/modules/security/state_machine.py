@@ -130,11 +130,7 @@ def build_send_execution_guard(
     from config import settings
     from modules.security.idempotency import ACTIVE_IDEMPOTENCY_STATES
 
-    claim = (
-        idempotency_claim
-        if idempotency_claim is not None and getattr(idempotency_claim, "active", False)
-        else None
-    )
+    claim = idempotency_claim if idempotency_claim is not None and getattr(idempotency_claim, "active", False) else None
     if worker_owner is None and claim is None:
         return None
     if lease_seconds is None:

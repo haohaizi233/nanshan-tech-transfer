@@ -90,6 +90,11 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
 "tests/*" = ["B", "SIM"]
+# 这些测试显式导入 migrated_db fixture 并以同名参数注入（pytest 要求参数名=fixture 名），
+# ruff F811 将其误判为重复定义；忽略 F811 不影响任何断言执行。
+"tests/test_business_events_real.py" = ["F811"]
+"tests/test_health_diagnostics.py" = ["F811"]
+"tests/test_p3_ai_privacy_r8.py" = ["F811"]
 # 以下文件刻意在设置环境变量/运行时配置后再 import（顺序敏感），E402 属预期：
 "conftest.py" = ["E402"]
 "app.py" = ["E402"]

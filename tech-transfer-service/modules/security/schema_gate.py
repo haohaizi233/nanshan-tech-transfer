@@ -383,7 +383,7 @@ def read_actual_schema_version(cur: Any = None) -> str | None:
             db_cur.execute("SELECT to_regclass('public.schema_migrations') IS NOT NULL")
             row = db_cur.fetchone()
             if isinstance(row, dict):
-                exists = bool(list(row.values())[0]) if row else False
+                exists = bool(next(iter(row.values()))) if row else False
             else:
                 exists = bool(row[0]) if row else False
             if not exists:

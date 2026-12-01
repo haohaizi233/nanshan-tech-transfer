@@ -530,7 +530,12 @@ test('the shared history API contract restores referenceable cards on a fresh pa
   const apiSource = readFileSync(new URL('../subpackages/tech-transfer/api/ai.js', import.meta.url), 'utf8')
     .replace(/^import .*$/gm, '').replace(/export /g, '')
   const clientSource = readFileSync(new URL('../subpackages/tech-transfer/api/client.js', import.meta.url), 'utf8')
-  const requestScript = clientSource.slice(clientSource.indexOf('export async function apiRequest'), clientSource.indexOf('export async function publicRequest')).replace('export ', '')
+  // requireApiResponse 是 apiRequest 的真实同文件依赖（响应契约校验），一并抽取以贴近生产执行。
+  const guardScript = clientSource.slice(
+    clientSource.indexOf('function requireApiResponse'),
+    clientSource.indexOf('/**', clientSource.indexOf('function requireApiResponse')),
+  )
+  const requestScript = guardScript + '\n' + clientSource.slice(clientSource.indexOf('export async function apiRequest'), clientSource.indexOf('export async function publicRequest')).replace('export ', '')
   const request = new Function('ensureSession', 'HostBridge', requestScript + '; return apiRequest')(
     async () => {}, { request: async options => {
       assert.equal(options.method, 'GET')
