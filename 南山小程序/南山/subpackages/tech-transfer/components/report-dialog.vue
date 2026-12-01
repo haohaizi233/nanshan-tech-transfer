@@ -101,6 +101,18 @@ export default {
   background: rgba(15, 23, 38, 0.45);
 }
 
+/* H5 超宽屏：与 index.html 的 414px 手机容器对齐，避免底部弹窗铺满整个浏览器窗口 */
+/* #ifdef H5 */
+@media screen and (min-width: 500px) {
+  .report-mask {
+    left: 50% !important;
+    right: auto !important;
+    width: 414px !important;
+    transform: translateX(-50%);
+  }
+}
+/* #endif */
+
 .report-sheet {
   width: 100%;
   padding: 32rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
