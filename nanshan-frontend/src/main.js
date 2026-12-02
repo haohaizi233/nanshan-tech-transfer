@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 
 import App from './App.vue'
+import SmartTable from './components/SmartTable.vue'
 import router from './router'
 
 import './style.css'
@@ -28,6 +29,7 @@ if (typeof window !== 'undefined') {
   })
 }
 
+app.component('SmartTable', SmartTable)
 app.use(createPinia())
 app.use(router)
 
