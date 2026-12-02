@@ -18,6 +18,7 @@ from modules.recommendation_ops.ops_service import (
     list_strategies,
     list_taxonomy,
     publish_strategy,
+    publish_taxonomy_version,
     record_recommendation_impression,
     rollback_strategy,
     run_lab_comparison,
@@ -172,6 +173,11 @@ def admin_ai_taxonomy_delete(term_id: int, admin: dict = Depends(admin_identity)
 @router.post("/admin/ai/taxonomy/test", tags=["admin-ai"])
 def admin_ai_taxonomy_test(body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
     return success(test_taxonomy_expansion(body.get("query") or "", body.get("maxExpanded") or 4))
+
+
+@router.post("/admin/ai/taxonomy/publish", tags=["admin-ai"])
+def admin_ai_taxonomy_publish(body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
+    return success(publish_taxonomy_version(admin, body.get("reason") or "", request_id=get_request_id()))
 
 
 # ── 推荐实验室（Batch E）──────────────────────────────────────

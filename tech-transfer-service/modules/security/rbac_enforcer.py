@@ -305,6 +305,7 @@ ADMIN_ROUTE_PERMISSIONS: dict[tuple[str, str], PermissionRule] = {
     ("PATCH", f"{P}/admin/ai/taxonomy/{{term_id}}"): _r("ai.strategy.edit", "ai_taxonomy"),
     ("DELETE", f"{P}/admin/ai/taxonomy/{{term_id}}"): _r("ai.strategy.edit", "ai_taxonomy"),
     ("POST", f"{P}/admin/ai/taxonomy/test"): _r("ai.strategy.read", "ai_taxonomy"),
+    ("POST", f"{P}/admin/ai/taxonomy/publish"): _r("ai.strategy.edit", "ai_taxonomy"),
     ("GET", f"{P}/admin/ai/lab/runs"): _r("ai.lab.execute", "ai_lab"),
     ("POST", f"{P}/admin/ai/lab/runs"): _r("ai.lab.execute", "ai_lab"),
     ("POST", f"{P}/admin/ai/lab/comparisons"): _r("ai.lab.execute", "ai_lab"),

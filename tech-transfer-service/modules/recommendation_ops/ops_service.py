@@ -511,6 +511,57 @@ def delete_taxonomy(actor: dict, term_id: int, request_id: str | None = None) ->
     return {"id": term_id, "deleted": True}
 
 
+def publish_taxonomy_version(actor: dict, reason: str = "", request_id: str | None = None) -> dict[str, Any]:
+    """发布不可变行业词库版本快照，供策略运行时对齐使用。"""
+    with get_cursor(commit=True) as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('nanshan:ai:taxonomy_publish'))")
+        cur.execute(
+            """SELECT id, standard_term, category, relation_type, synonyms, related_terms, en_abbr, en_name
+               FROM ai_taxonomy_term
+               WHERE enabled = TRUE
+               ORDER BY id ASC"""
+        )
+        terms = [
+            {
+                "id": r["id"],
+                "standardTerm": r["standard_term"],
+                "category": r["category"],
+                "relationType": r["relation_type"],
+                "synonyms": r.get("synonyms") or [],
+                "relatedTerms": r.get("related_terms") or [],
+                "enAbbr": r.get("en_abbr") or "",
+                "enName": r.get("en_name") or "",
+            }
+            for r in (cur.fetchall() or [])
+        ]
+        ver_no = f"tax-v{datetime.now(UTC).strftime('%Y%m%d.%H%M%S')}"
+        cur.execute("UPDATE ai_taxonomy_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")
+        cur.execute(
+            """INSERT INTO ai_taxonomy_version
+               (version_no, status, terms_snapshot, change_reason, created_by, published_by, published_at)
+               VALUES (%s, 'published', %s, %s, %s, %s, NOW())
+               RETURNING id, version_no, published_at""",
+            (ver_no, Json(terms), str(reason or "词库发布")[:255], actor["userId"], actor["userId"]),
+        )
+        row = cur.fetchone()
+        audit_record(
+            "ai.taxonomy.publish",
+            "ai_taxonomy_version",
+            resource_id=row["id"],
+            actor_user_id=actor["userId"],
+            actor_user_no=actor.get("userNo", ""),
+            details={"versionNo": row["version_no"], "termCount": len(terms), "reason": str(reason or "")[:200]},
+            request_id=request_id,
+            cur=cur,
+        )
+    return {
+        "id": row["id"],
+        "versionNo": row["version_no"],
+        "termCount": len(terms),
+        "publishedAt": row["published_at"].isoformat() if hasattr(row.get("published_at"), "isoformat") else "",
+    }
+
+
 def _expand_query_terms(query: str, max_expanded: int = 4) -> dict[str, Any]:
     raw_tokens = [t.strip() for t in re.split(r"[\s,，、;；/]+", query or "") if len(t.strip()) >= 2][:6]
     expanded: list[dict[str, Any]] = []
@@ -651,6 +702,8 @@ def run_lab_single(actor: dict, body: dict, request_id: str | None = None) -> di
         )
     return {
         "runId": run_row["id"],
+        "experimentType": "recall_diagnostic",
+        "boundaryNote": "召回阶段诊断实验：验证词库扩展与 SQL 相关度权重，不包含完整 LLM 意图路由与语义重排",
         "strategy": _format_strategy(strat),
         **res,
     }
@@ -705,6 +758,8 @@ def run_lab_comparison(actor: dict, body: dict, request_id: str | None = None) -
         run_row = cur.fetchone()
     return {
         "runId": run_row["id"],
+        "experimentType": "recall_diagnostic",
+        "boundaryNote": "召回阶段诊断对照：基于同一关键词与词库比较两套权重召回差异，不包含完整 LLM 语义重排",
         "strategyA": _format_strategy(strat_a),
         "strategyB": _format_strategy(strat_b),
         **payload,
@@ -1070,26 +1125,85 @@ def get_ai_funnel(days: int = 7) -> dict[str, Any]:
     }
 
 
+def record_llm_usage_event(event: dict[str, Any]) -> bool:
+    """按 llm_call_id 幂等写入 LLM Token 计量事件（重复回传不重复计费）。"""
+    call_id = str(event.get("llmCallId") or "").strip()[:96]
+    if not call_id:
+        return False
+    usage_source = str(event.get("usageSource") or "unavailable").strip()
+    if usage_source not in ("provider_reported", "estimated", "unavailable"):
+        usage_source = "unavailable"
+    try:
+        with get_cursor(commit=True) as cur:
+            cur.execute(
+                """INSERT INTO ai_llm_usage_event
+                   (llm_call_id, recommendation_id, execution_id, scene, stage, provider, model,
+                    prompt_tokens, completion_tokens, cached_tokens, total_tokens, usage_source, latency_ms, status)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (llm_call_id) DO NOTHING""",
+                (
+                    call_id,
+                    event.get("recommendationId"),
+                    event.get("executionId"),
+                    str(event.get("scene") or "chat")[:32],
+                    str(event.get("stage") or "unknown")[:32],
+                    str(event.get("provider") or "")[:64],
+                    str(event.get("model") or "")[:96],
+                    event.get("promptTokens"),
+                    event.get("completionTokens"),
+                    event.get("cachedTokens"),
+                    event.get("totalTokens"),
+                    usage_source,
+                    event.get("latencyMs"),
+                    str(event.get("status") or "succeeded")[:24],
+                ),
+            )
+            return bool(cur.rowcount)
+    except Exception:
+        return False
+
+
 def get_ai_usage(days: int = 7) -> dict[str, Any]:
     window_days = max(1, min(90, int(days or 7)))
     since = datetime.now(UTC) - timedelta(days=window_days)
     chat_turns = eval_tasks = 0
+    prompt_tokens = completion_tokens = total_tokens = None
+    usage_source = "unavailable"
+    note = "当前模型网关尚未落库 provider_reported Token 账本，如实标注未采集，不估算或虚构金额。"
     try:
         with get_cursor() as cur:
             cur.execute("SELECT COUNT(*) AS c FROM ai_chat_turn WHERE created_at >= %s", (since,))
             chat_turns = int((cur.fetchone() or {}).get("c") or 0)
             cur.execute("SELECT COUNT(*) AS c FROM ai_task WHERE created_at >= %s", (since,))
             eval_tasks = int((cur.fetchone() or {}).get("c") or 0)
+            cur.execute("SELECT to_regclass('ai_llm_usage_event') AS rel")
+            if (cur.fetchone() or {}).get("rel"):
+                cur.execute(
+                    """SELECT COUNT(*) AS cnt,
+                              COALESCE(SUM(prompt_tokens), 0) AS pt,
+                              COALESCE(SUM(completion_tokens), 0) AS ct,
+                              COALESCE(SUM(total_tokens), 0) AS tt
+                       FROM ai_llm_usage_event
+                       WHERE created_at >= %s AND usage_source = 'provider_reported'""",
+                    (since,),
+                )
+                u = cur.fetchone() or {}
+                if int(u.get("cnt") or 0) > 0:
+                    usage_source = "provider_reported"
+                    prompt_tokens = int(u.get("pt") or 0)
+                    completion_tokens = int(u.get("ct") or 0)
+                    total_tokens = int(u.get("tt") or 0)
+                    note = f"已统计 {int(u['cnt'])} 次服务商实报模型调用；未配置模型单价前不估算金额。"
     except Exception:
         pass
     return {
         "windowDays": window_days,
-        "usageSource": "unavailable",
-        "note": "当前模型网关尚未落库 provider_reported Token 账本，如实标注未采集，不估算或虚构金额。",
+        "usageSource": usage_source,
+        "note": note,
         "chatTurns": chat_turns,
         "evaluationTasks": eval_tasks,
-        "promptTokens": None,
-        "completionTokens": None,
-        "totalTokens": None,
+        "promptTokens": prompt_tokens,
+        "completionTokens": completion_tokens,
+        "totalTokens": total_tokens,
         "estimatedCost": None,
     }
