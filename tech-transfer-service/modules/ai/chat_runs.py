@@ -176,11 +176,17 @@ def submit_run(user_id, turn_id, message, reference=None):
         except BizError as exc:
             exc.details = {**(exc.details or {}), "accepted": False}
             raise
+        from modules.recommendation_ops.strategy_runtime import resolve_active_strategy_snapshot
+
+        snapshot = resolve_active_strategy_snapshot(cur=cur)
+        rec_id = f"rec-{uuid.uuid4().hex}"
         cur.execute(
             """INSERT INTO ai_chat_turn(user_id, turn_id, status, user_message, execution_mode,
-                       request_hash, generation, reference, stage, queue_deadline)
+                       request_hash, generation, reference, stage, queue_deadline,
+                       recommendation_id, strategy_version, strategy_snapshot, taxonomy_version)
                        VALUES (%s, %s, 'queued', %s, 'durable', %s, %s, %s, 'queued',
-                               clock_timestamp() + %s * interval '1 second') RETURNING *""",
+                               clock_timestamp() + %s * interval '1 second',
+                               %s, %s, %s, %s) RETURNING *""",
             (
                 user_id,
                 turn_id,
@@ -189,6 +195,10 @@ def submit_run(user_id, turn_id, message, reference=None):
                 generation,
                 Json(reference) if reference else None,
                 settings.AI_CHAT_QUEUE_SECONDS,
+                rec_id,
+                snapshot.get("strategyVersion"),
+                Json(snapshot),
+                snapshot.get("taxonomyVersion"),
             ),
         )
         return run_view(cur.fetchone())

@@ -47,7 +47,7 @@ STRATEGY_PARAM_SPECS: list[dict[str, Any]] = [
         "type": "int",
         "min": 1,
         "max": 5,
-        "default": 2,
+        "default": 3,
         "desc": "用户原始技术词的权重乘数",
     },
     {
@@ -257,16 +257,28 @@ def publish_strategy(
     request: Request | None = None,
     body: dict | None = None,
 ) -> dict[str, Any]:
+    from modules.recommendation_ops.strategy_runtime import compute_params_hash
+
     with get_cursor(commit=True) as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('nanshan:ai:strategy_publish'))")
         cur.execute("SELECT * FROM ai_strategy_version WHERE id = %s FOR UPDATE", (strategy_id,))
         target = cur.fetchone()
         if not target:
             raise not_found("策略版本不存在")
         if target["status"] == "published":
             return _format_strategy(target)
-        ok, errs, _ = validate_strategy_params(target.get("params") or {})
+
+        expected_active = str((body or {}).get("expectedActiveVersion") or "").strip()
+        if expected_active:
+            cur.execute("SELECT version_no FROM ai_strategy_version WHERE status = 'published' LIMIT 1")
+            cur_pub = cur.fetchone()
+            if not cur_pub or cur_pub["version_no"] != expected_active:
+                raise conflict("当前生效策略版本已发生变化，请刷新后重试")
+
+        ok, errs, cleaned_params = validate_strategy_params(target.get("params") or {})
         if not ok:
             raise bad_request("策略参数校验未通过：" + "；".join(errs))
+        params_hash = compute_params_hash(cleaned_params)
 
         step_up_row = require_admin_step_up(
             cur,
@@ -281,10 +293,11 @@ def publish_strategy(
         cur.execute(
             """UPDATE ai_strategy_version
                SET status = 'published',
+                   params_hash = %s,
                    change_reason = COALESCE(NULLIF(%s, ''), change_reason),
                    published_by = %s, published_at = NOW(), updated_at = NOW()
                WHERE id = %s RETURNING *""",
-            (reason[:255], actor["userId"], strategy_id),
+            (params_hash, reason[:255], actor["userId"], strategy_id),
         )
         published = cur.fetchone()
         audit_record(
@@ -295,6 +308,7 @@ def publish_strategy(
             actor_user_no=actor.get("userNo", ""),
             details={
                 "versionNo": published["version_no"],
+                "paramsHash": params_hash,
                 "reason": reason[:200],
                 "stepUpGrantId": step_up_row.get("id"),
             },
@@ -313,6 +327,7 @@ def rollback_strategy(
     body: dict | None = None,
 ) -> dict[str, Any]:
     with get_cursor(commit=True) as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('nanshan:ai:strategy_publish'))")
         cur.execute("SELECT * FROM ai_strategy_version WHERE id = %s FOR UPDATE", (strategy_id,))
         target = cur.fetchone()
         if not target:

@@ -194,11 +194,17 @@ def _run_ai_chat(body: ChatRequest, request_id: str | None = None, deadline_at: 
 
 
 def _search(route, request, target_ids=None):
+    from app.services.retrieval import StrategyConfig
+
+    strategy = StrategyConfig.from_snapshot(getattr(request, "strategySnapshot", None))
+    taxonomy_overrides = getattr(request, "taxonomyTerms", None)
     common = {
         "keywords": route.keywords,
         "organization": route.organization,
-        "limit": min(route.limit, 10) if target_ids is not None else 20,
+        "limit": min(route.limit, 10) if target_ids is not None else strategy.candidate_limit,
         "exclude_owner_user_id": request.exclude_owner_user_id,
+        "strategy": strategy,
+        "taxonomy_overrides": taxonomy_overrides,
     }
     if target_ids is not None:
         common["target_ids"] = target_ids
@@ -530,20 +536,28 @@ def _process_ai_chat(request: ChatRequest):
         return _clarification("成果资料未披露可核实的地域字段，请确认是否保留地域要求或改查技术需求。")
     emit_stage("retrieving")
     try:
+        snap = getattr(request, "strategySnapshot", None)
+        cand_cap = snap.candidateLimit if snap else 20
+        top_n = min(route.limit, snap.maxTopK) if snap else route.limit
+        if snap and route.limit == 10 and snap.defaultTopK < top_n:
+            top_n = snap.defaultTopK
         candidates = _search(route, request)
-        candidates = [item for item in candidates[:20] if _visible(item, request.exclude_owner_user_id) and record_matches(item, route)]
+        candidates = [item for item in candidates[:cand_cap] if _visible(item, request.exclude_owner_user_id) and record_matches(item, route)]
         trace_count("candidate_count", len(candidates))
         soft_cap = None
         if "prefer_low_price" in route.preferences:
             soft_cap = find_amount_bounds(request.message).get("max_wan")
-        results = rerank_results(
-            intent=route.intent,
-            user_message=request.message,
-            candidates=candidates,
-            top_n=route.limit,
-            preferences=route.preferences,
-            soft_cap_wan=soft_cap,
-        )
+        if snap and not snap.enableLlmRerank:
+            results = candidates[:top_n]
+        else:
+            results = rerank_results(
+                intent=route.intent,
+                user_message=request.message,
+                candidates=candidates,
+                top_n=top_n,
+                preferences=route.preferences,
+                soft_cap_wan=soft_cap,
+            )
         candidates_by_id = {item["id"]: item for item in candidates}
         selected = []
         selected_ids = set()

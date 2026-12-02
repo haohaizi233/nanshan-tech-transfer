@@ -71,11 +71,14 @@ def search_achievements(
     exclude_owner_user_id: int | None = None,
     target_ids: list[int] | None = None,
     region: str | None = None,
+    strategy: retrieval.StrategyConfig | None = None,
+    taxonomy_overrides: dict[str, list[str]] | None = None,
 ) -> list[dict]:
 
     limit = min(max(limit, 1), 30)
-
-    plan = retrieval.build_term_plan(keywords, KEYWORD_EXPANSIONS)
+    cfg = strategy or retrieval.StrategyConfig()
+    expansions = retrieval.merge_expansions(KEYWORD_EXPANSIONS, taxonomy_overrides)
+    plan = retrieval.build_term_plan(keywords, expansions, max_expanded_terms=cfg.max_expanded_terms)
 
     # 基表条件：先过滤再拼接可检索文本（性能关键，见 taxonomy.searchable_cte）。
     base_conditions = [
@@ -160,7 +163,7 @@ def search_achievements(
 
     # 相关度下沉到 SQL：候选池按相关度排序，created_at 只作同分次级键。
     # （旧实现是 ORDER BY created_at DESC LIMIT 50，高相关的历史成果会被挤掉。）
-    relevance_sql, relevance_params = retrieval.relevance_expression("achievement", plan)
+    relevance_sql, relevance_params = retrieval.relevance_expression("achievement", plan, strategy=cfg)
 
     # 可检索文本在 CTE 里物化一次，供相关度与关键词条件共用，
     # 避免 PostgreSQL 对每行重复拼接 5 个字段的字符串。
@@ -176,7 +179,7 @@ def search_achievements(
     #   3) 外层 WHERE 里的关键词参数
     #   4) LIMIT
     params = base_params + relevance_params + params
-    params.append(50)
+    params.append(max(5, min(50, cfg.candidate_limit)))
 
     sql = f"""
         {taxonomy.searchable_cte("achievement", "achievement", projection, base_where)}

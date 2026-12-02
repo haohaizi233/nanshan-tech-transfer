@@ -156,11 +156,31 @@ class ConversationContext(BaseModel):
         return self
 
 
+class StrategySnapshotParams(BaseModel):
+    """受控内部策略快照参数（由主服务下发，Agent 二次校验范围）。"""
+
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+    titleWeight: int = Field(default=5, ge=1, le=20)
+    bodyWeight: int = Field(default=3, ge=1, le=15)
+    originalTermMultiplier: int = Field(default=3, ge=1, le=5)
+    expandedTermMultiplier: int = Field(default=1, ge=1, le=5)
+    maxExpandedTerms: int = Field(default=4, ge=0, le=12)
+    candidateLimit: int = Field(default=20, ge=5, le=50)
+    defaultTopK: int = Field(default=5, ge=1, le=10)
+    maxTopK: int = Field(default=10, ge=1, le=20)
+    enableLlmRerank: bool = True
+    fallbackMode: Literal["rule_rerank", "retrieval_only", "fail_closed"] = "rule_rerank"
+
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(min_length=1, max_length=2000)
     exclude_owner_user_id: int | None = Field(default=None, gt=0)
     context: ConversationContext | None = None
+    strategyVersion: str | None = Field(default=None, max_length=64)
+    strategySnapshot: StrategySnapshotParams | None = None
+    taxonomyVersion: str | None = Field(default=None, max_length=64)
+    taxonomyTerms: dict[str, list[str]] | None = None
 
 
 class InternalChatRequest(ChatRequest):

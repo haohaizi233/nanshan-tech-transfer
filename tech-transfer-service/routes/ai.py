@@ -399,13 +399,26 @@ def _wait_for_agent_retry(attempt: int, deadline: float) -> bool:
     return True
 
 
-def _forward_to_agent(message: str, exclude_user_id: int | None = None) -> dict:
+def _forward_to_agent(
+    message: str,
+    exclude_user_id: int | None = None,
+    strategy_snapshot: dict | None = None,
+) -> dict:
     budget = max(0.1, min(float(settings.AI_AGENT_TIMEOUT), settings.MAX_REQUEST_SECONDS - 1.0))
     deadline = time.monotonic() + budget
-    payload_dict = {"message": message}
+    payload_dict: dict = {"message": message}
     # 透传当前用户 id，agent 检索时排除该用户自己的成果/需求，避免自我推荐。
     if exclude_user_id is not None:
         payload_dict["exclude_owner_user_id"] = exclude_user_id
+    if isinstance(strategy_snapshot, dict):
+        if strategy_snapshot.get("strategyVersion"):
+            payload_dict["strategyVersion"] = strategy_snapshot["strategyVersion"]
+        if isinstance(strategy_snapshot.get("strategyParams"), dict):
+            payload_dict["strategySnapshot"] = strategy_snapshot["strategyParams"]
+        if strategy_snapshot.get("taxonomyVersion"):
+            payload_dict["taxonomyVersion"] = strategy_snapshot["taxonomyVersion"]
+        if isinstance(strategy_snapshot.get("taxonomyTerms"), dict):
+            payload_dict["taxonomyTerms"] = strategy_snapshot["taxonomyTerms"]
     payload = json.dumps(payload_dict).encode("utf-8")
     # 服务间身份：主服务 → ai-agent 必须携带共享密钥。
     # ai-agent 侧 /api/ai/chat 在配置了密钥时强制校验；
@@ -541,7 +554,10 @@ def ai_chat(body: AiChatRequest, user: dict = Depends(identity), request: Reques
             )
         raise exc
     try:
-        result = _forward_to_agent(user_message, exclude_user_id=user["userId"])
+        from modules.recommendation_ops.strategy_runtime import resolve_active_strategy_snapshot
+
+        snapshot = resolve_active_strategy_snapshot()
+        result = _forward_to_agent(user_message, exclude_user_id=user["userId"], strategy_snapshot=snapshot)
     except BizError as exc:
         if turn_id:
             fail_turn(
@@ -720,8 +736,11 @@ def ai_match(body: AiMatchRequest, user: dict = Depends(identity)):
     if not title and not description:
         raise bad_request("需求内容为空，无法匹配")
 
+    from modules.recommendation_ops.strategy_runtime import resolve_active_strategy_snapshot
+
     generation = capture_generation(user["userId"])
-    result = _forward_to_agent(message, exclude_user_id=user["userId"])
+    snapshot = resolve_active_strategy_snapshot()
+    result = _forward_to_agent(message, exclude_user_id=user["userId"], strategy_snapshot=snapshot)
     cards = []
     if isinstance(result, dict):
         data = result.get("data")

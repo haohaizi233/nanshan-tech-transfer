@@ -42,11 +42,14 @@ def search_demands(
     limit: int = 10,
     exclude_owner_user_id: int | None = None,
     target_ids: list[int] | None = None,
+    strategy: retrieval.StrategyConfig | None = None,
+    taxonomy_overrides: dict[str, list[str]] | None = None,
 ) -> list[dict]:
 
     limit = min(max(limit, 1), 30)
-
-    plan = retrieval.build_term_plan(keywords, taxonomy.KEYWORD_EXPANSIONS)
+    cfg = strategy or retrieval.StrategyConfig()
+    expansions = retrieval.merge_expansions(taxonomy.KEYWORD_EXPANSIONS, taxonomy_overrides)
+    plan = retrieval.build_term_plan(keywords, expansions, max_expanded_terms=cfg.max_expanded_terms)
 
     # =========================
     # 基表条件（先过滤，再拼接可检索文本）
@@ -146,7 +149,7 @@ def search_demands(
 
     # 相关度下沉到 SQL：候选池按相关度排序，created_at 只作同分次级键。
     # （旧实现是 ORDER BY created_at DESC LIMIT 50，高相关的历史需求会被挤掉。）
-    relevance_sql, relevance_params = retrieval.relevance_expression("demand", plan)
+    relevance_sql, relevance_params = retrieval.relevance_expression("demand", plan, strategy=cfg)
 
     base_where = " AND ".join(base_conditions)
     outer_where = " AND ".join(outer_conditions)
@@ -158,7 +161,7 @@ def search_demands(
     #   3) 外层 WHERE 里的关键词参数
     #   4) LIMIT
     params = base_params + relevance_params + outer_params
-    params.append(50)
+    params.append(max(5, min(50, cfg.candidate_limit)))
 
     sql = f"""
         {taxonomy.searchable_cte("demand", "demand", _PROJECTION, base_where)}
