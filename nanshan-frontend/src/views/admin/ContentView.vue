@@ -1,4 +1,5 @@
 <script setup>
+import AdminPageHeading from '../../components/layout/AdminPageHeading.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 
 import { api } from '../../api/client'
@@ -251,13 +252,7 @@ const submitHandle = async () => {
 
 <template>
   <div class="governance-page">
-    <header class="page-header">
-      <div>
-        <h1>内容生态治理</h1>
-        <p class="subtitle">
-          算法备案取证：关键词自动过滤、审核留痕、举报入口与人工复核
-        </p>
-      </div>
+    <AdminPageHeading title="内容生态治理" description="关键词自动过滤、审核留痕、举报入口与人工复核" :icon="9">
       <button
         type="button"
         class="btn btn-ghost"
@@ -265,7 +260,7 @@ const submitHandle = async () => {
       >
         刷新数据
       </button>
-    </header>
+    </AdminPageHeading>
 
     <p
       v-if="message"
@@ -543,26 +538,7 @@ const submitHandle = async () => {
 
 <style scoped>
 .governance-page {
-  padding: 24px;
   color: #1f2d3d;
-}
-
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 18px;
-}
-
-h1 {
-  margin: 0 0 6px;
-  font-size: 22px;
-}
-
-.subtitle {
-  margin: 0;
-  color: #7b8795;
-  font-size: 13px;
 }
 
 .notice {

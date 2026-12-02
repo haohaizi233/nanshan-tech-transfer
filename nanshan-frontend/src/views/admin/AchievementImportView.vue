@@ -1,4 +1,5 @@
 <script setup>
+import AdminPageHeading from '../../components/layout/AdminPageHeading.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { api, getToken } from '../../api/client'
@@ -272,11 +273,7 @@ onBeforeUnmount(revokeCandidateUrls)
 
 <template>
   <section class="page">
-    <header class="page-header">
-      <div>
-        <h2>成果导入暂存</h2>
-        <p>可选择多个 .pptx/.pdf，或直接导入整个文件夹。右侧预览小程序样式，确认无误后一键发布。</p>
-      </div>
+    <AdminPageHeading title="成果导入暂存" description="选择 PPTX、PDF 或文件夹，预览小程序样式后发布" :icon="1">
       <div class="header-actions">
         <input v-model="sourceOrg" class="org-input" type="text" maxlength="80" placeholder="来源机构（可选）" :disabled="importing" />
         <input ref="fileInput" class="hidden-file" type="file" :accept="IMPORT_ACCEPT" multiple @change="importDocuments" />
@@ -286,7 +283,7 @@ onBeforeUnmount(revokeCandidateUrls)
         <button type="button" class="default-button" :disabled="clearing || importing" @click="clearStaging">{{ clearing ? '清空中…' : '清空暂存' }}</button>
         <button type="button" class="default-button" :disabled="loading || importing" @click="loadBatches">刷新</button>
       </div>
-    </header>
+    </AdminPageHeading>
 
     <p v-if="loadError" class="error">{{ loadError }}</p>
     <div class="layout">
@@ -447,9 +444,6 @@ onBeforeUnmount(revokeCandidateUrls)
 
 <style scoped>
 .page { width: 100%; }
-.page-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
-.page-header h2 { margin: 0; color: #1d2b3e; }
-.page-header p { margin: 7px 0 0; color: #78879a; font-size: 13px; }
 .header-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; position: relative; }
 .org-input { height: 36px; width: 180px; padding: 0 10px; border: 1px solid #d9e2ee; border-radius: 5px; color: #4a5c72; }
 .primary-button { height: 36px; padding: 0 16px; border: 0; border-radius: 5px; background: #1677ff; color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; }

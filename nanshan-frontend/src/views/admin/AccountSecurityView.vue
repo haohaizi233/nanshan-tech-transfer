@@ -1,4 +1,5 @@
 <script setup>
+import AdminPageHeading from '../../components/layout/AdminPageHeading.vue'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../../api/client'
@@ -404,10 +405,7 @@ const handleRevokeAllSessions = async () => {
 
 <template>
   <div class="security-view">
-    <div class="page-header">
-      <h2>账号安全中心</h2>
-      <p class="subtitle">管理您的登录密码、已确权安全联系方式及活跃登录会话</p>
-    </div>
+    <AdminPageHeading title="账号安全中心" description="管理登录密码、安全联系方式及活跃登录会话" :icon="12" />
 
     <div v-if="loading" class="loading-box">正在加载安全配置…</div>
 
@@ -710,21 +708,8 @@ const handleRevokeAllSessions = async () => {
 </template>
 
 <style scoped>
-.security-view {
+.security-content {
   max-width: 980px;
-  margin: 0 auto;
-}
-.page-header {
-  margin-bottom: 24px;
-}
-.page-header h2 {
-  font-size: 20px;
-  color: #1e293b;
-  margin-bottom: 6px;
-}
-.subtitle {
-  font-size: 13px;
-  color: #64748b;
 }
 .loading-box {
   padding: 40px;

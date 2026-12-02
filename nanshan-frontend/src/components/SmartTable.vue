@@ -346,7 +346,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .smart-table-wrap {
   width: 100%;
-  padding: 0 12px;
+  padding-inline: var(--smart-table-gutter, 12px);
   overflow-x: hidden;
   box-sizing: border-box;
 }
@@ -361,12 +361,12 @@ onBeforeUnmount(() => {
 
 .smart-table-wrap :deep(th:first-child),
 .smart-table-wrap :deep(td:first-child) {
-  padding-left: 16px !important;
+  padding-left: var(--smart-table-edge-padding, 16px) !important;
 }
 
 .smart-table-wrap :deep(th:last-child),
 .smart-table-wrap :deep(td:last-child) {
-  padding-right: 16px !important;
+  padding-right: var(--smart-table-edge-padding, 16px) !important;
 }
 
 .smart-table-wrap :deep(th[data-smart-ellipsis="true"]),
