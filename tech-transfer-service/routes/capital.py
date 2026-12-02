@@ -38,8 +38,18 @@ def _deprecated_response(payload: dict, request: Request) -> JSONResponse:
     return resp
 
 
+def _ensure_capital_enabled() -> None:
+    from core.errors import forbidden
+    from modules.system_management.config_service import get_effective_platform_config
+
+    cfg = get_effective_platform_config()["config"]
+    if not cfg.get("enableCapitalService", True):
+        raise forbidden("资本对接服务当前已停用")
+
+
 @router.get("/api/platform-base")
 def platform_base_list(request: Request):
+    _ensure_capital_enabled()
     page, page_size, keyword = parse_page_args(request)
     type_key = (request.query_params.get("type") or "all").strip().lower()
     data = list_platforms(page, page_size, type_key, keyword)
@@ -48,6 +58,7 @@ def platform_base_list(request: Request):
 
 @router.get("/api/invest-orgs")
 def invest_orgs_list(request: Request):
+    _ensure_capital_enabled()
     page, page_size, keyword = parse_page_args(request)
     data = list_orgs("invest", ["org_name", "intro"], page, page_size, keyword)
     return _deprecated_response(data, request)
@@ -55,6 +66,7 @@ def invest_orgs_list(request: Request):
 
 @router.get("/api/service-orgs")
 def service_orgs_list(request: Request):
+    _ensure_capital_enabled()
     page, page_size, keyword = parse_page_args(request)
     data = list_orgs("bank", ["org_name", "intro", "label"], page, page_size, keyword)
     return _deprecated_response(data, request)

@@ -115,6 +115,12 @@ def ai_card_clicked(body: AiCardClickRequest, user: dict = Depends(identity)):
 # ── 成果评估（异步任务）──────────────────────────────────────
 @router.post("/ai/evaluation-tasks", status_code=202)
 def evaluation_tasks_create(request: Request, body: EvaluationTaskRequest, user: dict = Depends(identity)):
+    from core.errors import forbidden
+    from modules.system_management.config_service import get_effective_platform_config
+
+    cfg = get_effective_platform_config(fail_closed_on_error=True)["config"]
+    if not cfg.get("enableAiEvaluation", True):
+        raise forbidden("AI 成果评价服务当前已停用")
     achievement_id = body.as_dict().get("achievementId")
     if not isinstance(achievement_id, int) or achievement_id <= 0:
         from core.errors import bad_request

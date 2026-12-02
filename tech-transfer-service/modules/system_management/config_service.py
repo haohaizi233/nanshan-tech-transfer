@@ -19,7 +19,7 @@ from fastapi import Request
 from psycopg2.extras import Json
 
 from config import settings
-from core.errors import bad_request, conflict, not_found
+from core.errors import BizError, bad_request, conflict, not_found
 from db import get_cursor
 from modules.audit.service import record as audit_record
 from modules.identity.wechat import (
@@ -165,18 +165,56 @@ def get_platform_config_state() -> dict[str, Any]:
     }
 
 
-def get_public_platform_config() -> dict[str, Any]:
+_TRUSTED_CFG_LOCK = Lock()
+_LAST_TRUSTED_CFG: dict[str, Any] | None = None
+
+
+def get_effective_platform_config(cur: Any = None, *, fail_closed_on_error: bool = False) -> dict[str, Any]:
+    """统一服务端业务配置读取器：DB 异常时优先回退最近可信快照，绝不静默恢复已停用功能。"""
+    global _LAST_TRUSTED_CFG
     defaults = {k: v["default"] for k, v in ALLOWED_CONFIG_KEYS.items()}
+
+    def _query(c: Any) -> dict[str, Any]:
+        c.execute(
+            "SELECT version_no, config_data FROM platform_config_version WHERE status = 'published' ORDER BY id DESC LIMIT 1"
+        )
+        row = c.fetchone()
+        data = {**defaults, **(row.get("config_data") or {})} if row else defaults
+        return {"versionNo": row["version_no"] if row else "default", "config": data, "degraded": False}
+
+    try:
+        if cur is not None:
+            res = _query(cur)
+        else:
+            with get_cursor() as db_cur:
+                res = _query(db_cur)
+        with _TRUSTED_CFG_LOCK:
+            _LAST_TRUSTED_CFG = {"versionNo": res["versionNo"], "config": dict(res["config"])}
+        return res
+    except Exception:
+        with _TRUSTED_CFG_LOCK:
+            if _LAST_TRUSTED_CFG is not None:
+                return {
+                    "versionNo": _LAST_TRUSTED_CFG["versionNo"],
+                    "config": dict(_LAST_TRUSTED_CFG["config"]),
+                    "degraded": True,
+                }
+        if fail_closed_on_error:
+            raise BizError("TT_COMMON_50301", "平台配置服务暂不可用，请稍后重试", 503) from None
+        return {"versionNo": "default", "config": defaults, "degraded": True}
+
+
+def get_public_platform_config() -> dict[str, Any]:
+    cfg_state = get_effective_platform_config()
+    notices: list[dict[str, Any]] = []
     try:
         with get_cursor() as cur:
-            cur.execute(
-                "SELECT version_no, config_data FROM platform_config_version WHERE status = 'published' LIMIT 1"
-            )
-            row = cur.fetchone()
             cur.execute(
                 """SELECT id, title, content, scope, starts_at, ends_at
                    FROM system_maintenance_notice
                    WHERE status = 'published'
+                     AND (starts_at IS NULL OR starts_at <= NOW())
+                     AND (ends_at IS NULL OR ends_at >= NOW())
                    ORDER BY id DESC LIMIT 3"""
             )
             notices = [
@@ -185,13 +223,14 @@ def get_public_platform_config() -> dict[str, Any]:
                     "title": n["title"],
                     "content": n["content"],
                     "scope": n["scope"],
+                    "startsAt": n["starts_at"].isoformat() if hasattr(n.get("starts_at"), "isoformat") else None,
+                    "endsAt": n["ends_at"].isoformat() if hasattr(n.get("ends_at"), "isoformat") else None,
                 }
                 for n in (cur.fetchall() or [])
             ]
-        data = {**defaults, **(row.get("config_data") or {})} if row else defaults
-        return {"versionNo": row["version_no"] if row else "default", "config": data, "notices": notices}
     except Exception:
-        return {"versionNo": "default", "config": defaults, "notices": []}
+        notices = []
+    return {"versionNo": cfg_state["versionNo"], "config": cfg_state["config"], "notices": notices}
 
 
 def create_config_draft(actor: dict, body: dict, request_id: str | None = None) -> dict[str, Any]:
@@ -576,21 +615,34 @@ def check_integration(actor: dict, integration_id: str, request_id: str | None =
     """受控的第三方服务连通性/配置检查（不外发真实短信或邮件）。"""
     status = "unknown"
     message = ""
+    dimensions: dict[str, str] = {}
     if integration_id == "sendcloud_sms":
         ok = bool(getattr(settings, "SENDCLOUD_SMS_USER", "") and getattr(settings, "SENDCLOUD_SMS_KEY", ""))
         status = "healthy" if ok else "not_configured"
         message = "短信凭证与模板配置完整（未触发真实短信发送）" if ok else "缺少 SendCloud 短信凭证"
+        dimensions = {
+            "configurationStatus": "configured" if ok else "not_configured",
+            "connectivityStatus": "not_probed",
+            "authenticationStatus": "not_probed",
+        }
     elif integration_id == "sendcloud_email":
         host = str(getattr(settings, "SMTP_HOST", "") or "")
         port = int(getattr(settings, "SMTP_PORT", 0) or 0)
         if not host or not port:
             status, message = "not_configured", "未配置 SMTP 主机或端口"
+            dimensions = {"configurationStatus": "not_configured", "connectivityStatus": "not_probed"}
         else:
             try:
                 with socket.create_connection((host, port), timeout=2.5):
-                    status, message = "healthy", f"TCP 连通正常 ({host}:{port})"
+                    status, message = "healthy", f"TCP 连通正常 ({host}:{port}，未触发真实发信)"
+                    dimensions = {
+                        "configurationStatus": "configured",
+                        "connectivityStatus": "reachable",
+                        "authenticationStatus": "not_probed",
+                    }
             except Exception as exc:
                 status, message = "unavailable", f"SMTP TCP 连通失败: {type(exc).__name__}"
+                dimensions = {"configurationStatus": "configured", "connectivityStatus": "unreachable"}
     elif integration_id == "ai_model_service":
         url = str(getattr(settings, "AI_CHAT_STREAM_URL", "") or "").strip()
         if not url:
@@ -657,7 +709,13 @@ def check_integration(actor: dict, integration_id: str, request_id: str | None =
         details={"status": status, "message": message[:120]},
         request_id=request_id,
     )
-    return {"id": integration_id, "status": status, "message": message, "checkedAt": datetime.now(UTC).isoformat()}
+    return {
+        "id": integration_id,
+        "status": status,
+        "message": message,
+        "checkedAt": datetime.now(UTC).isoformat(),
+        **({"dimensions": dimensions} if dimensions else {}),
+    }
 
 
 def list_maintenance_notices() -> dict[str, Any]:

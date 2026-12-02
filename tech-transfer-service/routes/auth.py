@@ -274,12 +274,24 @@ def login(body: LoginRequest, request: Request):
 
 @router.post("/register/challenge", summary="发送注册手机号验证码")
 def register_challenge(body: RegistrationChallengeRequest, context: SmsRequestContext = Depends(validate_sms_request)):
+    from core.errors import forbidden
+    from modules.system_management.config_service import get_effective_platform_config
+
+    cfg = get_effective_platform_config(fail_closed_on_error=True)["config"]
+    if not cfg.get("enableNewUserRegistration", True):
+        raise forbidden("当前平台暂未开放新用户注册")
     send_context = SendContext(context.ip, context.device_id, context.request_id)
     return success(start_registration_challenge(body.phone, send_context))
 
 
 @router.post("/register", summary="核验手机号并注册")
 def register(body: RegisterRequest, request: Request):
+    from core.errors import forbidden
+    from modules.system_management.config_service import get_effective_platform_config
+
+    cfg = get_effective_platform_config(fail_closed_on_error=True)["config"]
+    if not cfg.get("enableNewUserRegistration", True):
+        raise forbidden("当前平台暂未开放新用户注册")
     check_register_rate(request)
     with verified_registration(body.phone, body.challengeId, body.code) as registration:
         if body.username and body.username.strip():

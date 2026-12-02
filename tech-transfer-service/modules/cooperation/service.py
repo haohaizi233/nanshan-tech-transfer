@@ -559,6 +559,19 @@ def create_intent(user_id: int, user_no: str, body: dict, request_id=None):
                 raise coop_conflict("该内容正在独占对接中，暂不接受新的申请")
 
         placeholders = ",".join(["%s"] * len(ACTIVE_STATUSES))
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"coop_limit:{user_id}",))
+        from modules.system_management.config_service import get_effective_platform_config
+
+        plat_cfg = get_effective_platform_config(cur=cur, fail_closed_on_error=True)["config"]
+        max_pending = max(1, int(plat_cfg.get("maxPendingCooperationPerUser", 10) or 10))
+        cur.execute(
+            f"SELECT COUNT(*) AS cnt FROM cooperation_intent WHERE initiator_user_id=%s AND status IN ({placeholders})",
+            (user_id,) + ACTIVE_STATUSES,
+        )
+        pending_cnt = int((cur.fetchone() or {}).get("cnt") or 0)
+        if pending_cnt >= max_pending:
+            raise coop_conflict(f"您当前待处理合作对接已达上限（{max_pending} 项），请先处理后再发起")
+
         cur.execute(
             f"""
             SELECT id FROM cooperation_intent
