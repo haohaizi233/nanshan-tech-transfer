@@ -72,6 +72,7 @@ def main():
         admin_service.get_cursor = original_get_cursor
 
     assert platform["categories"]["review"] == 5
+    assert platform["reviewBreakdown"] == {"achievement": 2, "demand": 3}
     assert platform["categories"]["cooperation"] == 6
     assert platform["categories"]["organization"] == 1
     assert platform["categories"]["membership"] == 9
@@ -92,6 +93,7 @@ def main():
         "membership": 4,
     }
     assert org["total"] == 10
+    assert org["reviewBreakdown"] == {"achievement": 1, "demand": 2}
     assert empty == {
         "total": 0,
         "categories": {
@@ -100,6 +102,7 @@ def main():
             "organization": 0,
             "membership": 0,
         },
+        "reviewBreakdown": {"achievement": 0, "demand": 0},
     }
     print("PASS: notification summary is platform-wide for admins and org-scoped for org admins")
 

@@ -792,14 +792,17 @@ def dashboard_summary() -> dict:
     }
 
 
-def _notification_categories(*, review: int, cooperation: int, organization: int, membership: int) -> dict:
+def _notification_categories(
+    *, achievements: int, demands: int, cooperation: int, organization: int, membership: int
+) -> dict:
+    review_breakdown = {"achievement": int(achievements), "demand": int(demands)}
     categories = {
-        "review": int(review),
+        "review": sum(review_breakdown.values()),
         "cooperation": int(cooperation),
         "organization": int(organization),
         "membership": int(membership),
     }
-    return {"total": sum(categories.values()), "categories": categories}
+    return {"total": sum(categories.values()), "categories": categories, "reviewBreakdown": review_breakdown}
 
 
 def notification_summary(scope: dict | None = None) -> dict:
@@ -811,7 +814,8 @@ def notification_summary(scope: dict | None = None) -> dict:
     if not scope or scope.get("isPlatformAdmin"):
         data = dashboard_summary()
         return _notification_categories(
-            review=data["pendingAchievements"] + data["pendingDemands"],
+            achievements=data["pendingAchievements"],
+            demands=data["pendingDemands"],
             cooperation=data["pendingCooperations"],
             organization=data["pendingOrganizationApplications"],
             membership=data["pendingOrganizationAdminApplications"] + data["pendingMembershipApplications"],
@@ -819,7 +823,7 @@ def notification_summary(scope: dict | None = None) -> dict:
 
     org_ids = scope_org_ids(scope)
     if not org_ids:
-        return _notification_categories(review=0, cooperation=0, organization=0, membership=0)
+        return _notification_categories(achievements=0, demands=0, cooperation=0, organization=0, membership=0)
 
     ach_pred, ach_params = organization_content_scope(scope, "a")
     dmd_pred, dmd_params = organization_content_scope(scope, "d")
@@ -848,7 +852,8 @@ def notification_summary(scope: dict | None = None) -> dict:
         row = cur.fetchone() or {}
 
     return _notification_categories(
-        review=int(row.get("pending_achievements") or 0) + int(row.get("pending_demands") or 0),
+        achievements=int(row.get("pending_achievements") or 0),
+        demands=int(row.get("pending_demands") or 0),
         cooperation=int(row.get("pending_cooperations") or 0),
         organization=0,
         membership=int(row.get("pending_membership_applications") or 0),
