@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import socket
+import time
 import urllib.request
 from datetime import UTC, datetime
+from threading import Lock
 from typing import Any
 from urllib.parse import urlparse
 
@@ -19,6 +21,12 @@ from config import settings
 from core.errors import bad_request, conflict, not_found
 from db import get_cursor
 from modules.audit.service import record as audit_record
+from modules.identity.wechat import (
+    check_wechat_miniapp_health,
+    get_last_wechat_health_snapshot,
+    get_wechat_miniapp_config_status,
+    get_wechat_web_config_status,
+)
 
 CONFIG_SCHEMA: list[dict[str, Any]] = [
     {
@@ -304,6 +312,94 @@ def rollback_config_version(
     return _format_cfg_row(restored)
 
 
+_WECHAT_METRICS_LOCK = Lock()
+_WECHAT_METRICS_CACHE: dict[str, Any] | None = None
+_WECHAT_METRICS_AT: float = 0.0
+_WECHAT_METRICS_TTL = 30.0
+
+
+def _collect_wechat_metrics(*, force_refresh: bool = False) -> dict[str, Any]:
+    """聚合微信小程序绑定用户数与业务时区（Asia/Shanghai）今日登录指标，异常时返回 None。"""
+    global _WECHAT_METRICS_CACHE, _WECHAT_METRICS_AT
+
+    now = time.monotonic()
+    with _WECHAT_METRICS_LOCK:
+        if not force_refresh and _WECHAT_METRICS_CACHE is not None and (now - _WECHAT_METRICS_AT) < _WECHAT_METRICS_TTL:
+            return dict(_WECHAT_METRICS_CACHE)
+
+    metrics: dict[str, Any] = {
+        "loginToday": None,
+        "loginSuccessToday": None,
+        "loginFailedToday": None,
+        "loginSuccessRate": None,
+        "boundUsers": None,
+        "lastLoginSuccessAt": None,
+    }
+    try:
+        appid = str(getattr(settings, "WECHAT_APPID", "") or "").strip()
+        with get_cursor() as cur:
+            if appid:
+                cur.execute(
+                    """SELECT COUNT(DISTINCT ei.user_id) AS bound_cnt
+                       FROM external_identity ei
+                       JOIN app_user au ON au.id = ei.user_id
+                       WHERE ei.issuer = 'wechat-mini'
+                         AND ei.tenant_id = %s
+                         AND ei.unlinked_at IS NULL
+                         AND au.deleted_at IS NULL
+                         AND au.status = 'active'""",
+                    (appid,),
+                )
+            else:
+                cur.execute(
+                    """SELECT COUNT(DISTINCT ei.user_id) AS bound_cnt
+                       FROM external_identity ei
+                       JOIN app_user au ON au.id = ei.user_id
+                       WHERE ei.issuer = 'wechat-mini'
+                         AND ei.unlinked_at IS NULL
+                         AND au.deleted_at IS NULL
+                         AND au.status = 'active'"""
+                )
+            bound_row = cur.fetchone() or {}
+            metrics["boundUsers"] = int(bound_row.get("bound_cnt") or 0)
+
+            cur.execute(
+                """SELECT
+                       COUNT(*) AS total_events,
+                       COUNT(*) FILTER (
+                           WHERE action = 'auth.wechat_mini.login_success'
+                             AND (created_at AT TIME ZONE 'Asia/Shanghai')::date = (NOW() AT TIME ZONE 'Asia/Shanghai')::date
+                       ) AS success_today,
+                       COUNT(*) FILTER (
+                           WHERE action = 'auth.wechat_mini.login_failed'
+                             AND (created_at AT TIME ZONE 'Asia/Shanghai')::date = (NOW() AT TIME ZONE 'Asia/Shanghai')::date
+                       ) AS failed_today,
+                       MAX(created_at) FILTER (WHERE action = 'auth.wechat_mini.login_success') AS last_success_at
+                   FROM audit_log
+                   WHERE action IN ('auth.wechat_mini.login_success', 'auth.wechat_mini.login_failed')"""
+            )
+            log_row = cur.fetchone() or {}
+            total_events = int(log_row.get("total_events") or 0)
+            if total_events > 0:
+                succ = int(log_row.get("success_today") or 0)
+                fail = int(log_row.get("failed_today") or 0)
+                total_today = succ + fail
+                metrics["loginSuccessToday"] = succ
+                metrics["loginFailedToday"] = fail
+                metrics["loginToday"] = total_today
+                metrics["loginSuccessRate"] = round(succ / total_today, 4) if total_today > 0 else None
+            last_ts = log_row.get("last_success_at")
+            if last_ts is not None:
+                metrics["lastLoginSuccessAt"] = last_ts.isoformat() if hasattr(last_ts, "isoformat") else str(last_ts)
+    except Exception:
+        pass
+
+    with _WECHAT_METRICS_LOCK:
+        _WECHAT_METRICS_CACHE = dict(metrics)
+        _WECHAT_METRICS_AT = time.monotonic()
+    return metrics
+
+
 def list_integrations() -> dict[str, Any]:
     """第三方服务脱敏配置与今日投递统计（绝不暴露密码或 API Key）。"""
     sms_stats = {"acceptedToday": 0, "failedToday": 0, "verifiedToday": 0}
@@ -342,7 +438,17 @@ def list_integrations() -> dict[str, Any]:
     smtp_port = getattr(settings, "SMTP_PORT", None)
     smtp_user = bool(getattr(settings, "SMTP_USER", ""))
     smtp_pass = bool(getattr(settings, "SMTP_PASSWORD", ""))
-    wx_appid = bool(getattr(settings, "WECHAT_APP_ID", "") or getattr(settings, "WECHAT_WEB_APP_ID", ""))
+    wx_mini = get_wechat_miniapp_config_status()
+    wx_web = get_wechat_web_config_status()
+    wx_health = get_last_wechat_health_snapshot()
+    wx_metrics = _collect_wechat_metrics()
+    if not wx_mini.configured:
+        wx_summary = "未配置微信小程序凭证"
+    elif not wx_mini.enabled:
+        wx_summary = "小程序凭证已安全配置（登录开关未启用）"
+    else:
+        wx_summary = "微信小程序身份认证已启用"
+
     ai_url = str(getattr(settings, "AI_CHAT_STREAM_URL", "") or "")
     redis_enabled = bool(getattr(settings, "REDIS_ENABLED", False))
 
@@ -380,14 +486,21 @@ def list_integrations() -> dict[str, Any]:
         {
             "id": "wechat_auth",
             "name": "微信身份认证",
-            "provider": "WeChat Open / MiniApp",
-            "configured": wx_appid,
-            "enabled": wx_appid,
-            "summary": "已配置 AppID/凭证" if wx_appid else "未配置微信开放平台凭证",
+            "provider": "WeChat MiniApp",
+            "configured": wx_mini.configured,
+            "enabled": wx_mini.enabled,
+            "summary": wx_summary,
             "details": {
-                "miniappConfigured": bool(getattr(settings, "WECHAT_APP_ID", "")),
-                "webConfigured": bool(getattr(settings, "WECHAT_WEB_APP_ID", "")),
+                "miniappConfigured": wx_mini.configured,
+                "miniappEnabled": wx_mini.enabled,
+                "appidConfigured": wx_mini.appid_configured,
+                "appidMasked": wx_mini.appid_masked or "未配置",
+                "secretConfigured": wx_mini.secret_configured,
+                "webConfigured": wx_web["configured"],
+                "webEnabled": wx_web["enabled"],
             },
+            "health": wx_health,
+            "metrics": wx_metrics,
         },
         {
             "id": "ai_model_service",
@@ -481,9 +594,22 @@ def check_integration(actor: dict, integration_id: str, request_id: str | None =
         except Exception as exc:
             status, message = "unavailable", f"媒体目录不可写: {type(exc).__name__}"
     elif integration_id == "wechat_auth":
-        ok = bool(getattr(settings, "WECHAT_APP_ID", "") or getattr(settings, "WECHAT_WEB_APP_ID", ""))
-        status = "healthy" if ok else "not_configured"
-        message = "微信 AppID 配置就绪" if ok else "未配置微信身份认证凭证"
+        wx_res = check_wechat_miniapp_health(request_id=request_id)
+        audit_record(
+            "system.integration.check",
+            "integration",
+            resource_id=integration_id,
+            actor_user_id=actor["userId"],
+            actor_user_no=actor.get("userNo", ""),
+            details={
+                "status": wx_res.get("status"),
+                "errorCode": wx_res.get("errorCode"),
+                "latencyMs": wx_res.get("latencyMs"),
+                "message": str(wx_res.get("message") or "")[:120],
+            },
+            request_id=request_id,
+        )
+        return {"id": integration_id, "integrationId": integration_id, **wx_res}
     else:
         raise not_found("未找到指定第三方服务")
 
