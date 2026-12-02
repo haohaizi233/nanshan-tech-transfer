@@ -116,7 +116,9 @@ def admin_ai_strategies_create(body: dict = Depends(json_body), admin: dict = De
 
 
 @router.patch("/admin/ai/strategies/{strategy_id}", tags=["admin-ai"])
-def admin_ai_strategies_update(strategy_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
+def admin_ai_strategies_update(
+    strategy_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+):
     return success(update_strategy_draft(admin, strategy_id, body, request_id=get_request_id()))
 
 
@@ -126,12 +128,16 @@ def admin_ai_strategies_validate(strategy_id: int, admin: dict = Depends(admin_i
 
 
 @router.post("/admin/ai/strategies/{strategy_id}/publish", tags=["admin-ai"])
-def admin_ai_strategies_publish(strategy_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
+def admin_ai_strategies_publish(
+    strategy_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+):
     return success(publish_strategy(admin, strategy_id, body.get("reason") or "", request_id=get_request_id()))
 
 
 @router.post("/admin/ai/strategies/{strategy_id}/rollback", tags=["admin-ai"])
-def admin_ai_strategies_rollback(strategy_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
+def admin_ai_strategies_rollback(
+    strategy_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+):
     return success(rollback_strategy(admin, strategy_id, body.get("reason") or "", request_id=get_request_id()))
 
 

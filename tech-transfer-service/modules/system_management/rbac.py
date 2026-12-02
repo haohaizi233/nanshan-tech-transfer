@@ -81,9 +81,7 @@ PERMISSION_CATALOG: list[dict[str, Any]] = [
     },
 ]
 
-ALL_PERMISSION_CODES = frozenset(
-    item["code"] for group in PERMISSION_CATALOG for item in group["items"]
-)
+ALL_PERMISSION_CODES = frozenset(item["code"] for group in PERMISSION_CATALOG for item in group["items"])
 
 _ROLE_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{1,48}$")
 
@@ -228,7 +226,13 @@ def create_role(actor: dict, body: dict, request_id: str | None = None) -> dict[
             request_id=request_id,
             cur=cur,
         )
-    return {"code": code, "name": name, "description": description, "permissions": sorted(set(perms)), "status": "active"}
+    return {
+        "code": code,
+        "name": name,
+        "description": description,
+        "permissions": sorted(set(perms)),
+        "status": "active",
+    }
 
 
 def update_role(actor: dict, code: str, body: dict, request_id: str | None = None) -> dict[str, Any]:
@@ -243,9 +247,15 @@ def update_role(actor: dict, code: str, body: dict, request_id: str | None = Non
 
         _, actor_perms = _actor_permissions(cur, int(actor["userId"]))
         name = str(body.get("name") or role["name"]).strip()
-        description = str(body.get("description") if "description" in body else role.get("description") or "").strip()[:200]
+        description = str(body.get("description") if "description" in body else role.get("description") or "").strip()[
+            :200
+        ]
         raw_perms = body.get("permissions")
-        perms = _parse_perms(role.get("permissions")) if raw_perms is None else [str(p).strip() for p in raw_perms if str(p).strip()]
+        perms = (
+            _parse_perms(role.get("permissions"))
+            if raw_perms is None
+            else [str(p).strip() for p in raw_perms if str(p).strip()]
+        )
 
         if "*" in perms:
             raise forbidden("普通角色禁止授予通配符权限")
@@ -300,7 +310,9 @@ def list_administrators(
 
     with get_cursor() as cur:
         cur.execute(
-            """SELECT aur.user_id, u.user_no, u.status AS user_status, u.last_login_at,
+            """SELECT aur.user_id, u.user_no, u.status AS user_status,
+                      (SELECT MAX(COALESCE(s.auth_time, s.issued_at, s.created_at))
+                       FROM auth_session s WHERE s.user_id = aur.user_id) AS last_login_at,
                       p.display_name, p.phone, p.email,
                       aur.role_code, r.name AS role_name, aur.department, aur.data_scope,
                       aur.status, aur.grant_reason, aur.granted_at,
@@ -365,7 +377,9 @@ def list_administrators(
 def get_administrator_detail(user_id: int) -> dict[str, Any]:
     with get_cursor() as cur:
         cur.execute(
-            """SELECT aur.user_id, u.user_no, u.status AS user_status, u.session_version, u.last_login_at,
+            """SELECT aur.user_id, u.user_no, u.status AS user_status, u.session_version,
+                      (SELECT MAX(COALESCE(s.auth_time, s.issued_at, s.created_at))
+                       FROM auth_session s WHERE s.user_id = aur.user_id) AS last_login_at,
                       p.display_name, p.phone, p.email,
                       aur.role_code, r.name AS role_name, r.permissions,
                       aur.department, aur.data_scope, aur.status, aur.grant_reason, aur.granted_at
@@ -381,7 +395,8 @@ def get_administrator_detail(user_id: int) -> dict[str, Any]:
             raise not_found("管理员授权记录不存在")
 
         cur.execute(
-            """SELECT sid, status, created_at, last_seen_at
+            """SELECT sid, status, created_at,
+                      COALESCE(updated_at, auth_time, issued_at, created_at) AS last_seen_at
                FROM auth_session
                WHERE user_id = %s
                ORDER BY created_at DESC
@@ -486,7 +501,12 @@ def grant_administrator(actor: dict, body: dict, request_id: str | None = None) 
             resource_id=target_id,
             actor_user_id=actor["userId"],
             actor_user_no=actor.get("userNo", ""),
-            details={"targetUserNo": target["user_no"], "roleCode": role_code, "dataScope": data_scope, "reason": reason},
+            details={
+                "targetUserNo": target["user_no"],
+                "roleCode": role_code,
+                "dataScope": data_scope,
+                "reason": reason,
+            },
             request_id=request_id,
             cur=cur,
         )
@@ -501,7 +521,9 @@ def update_administrator(actor: dict, target_id: int, body: dict, request_id: st
             raise not_found("管理员授权记录不存在")
 
         role_code = str(body.get("roleCode") or existing["role_code"]).strip().lower()
-        department = str(body.get("department") if "department" in body else existing.get("department") or "").strip()[:64]
+        department = str(body.get("department") if "department" in body else existing.get("department") or "").strip()[
+            :64
+        ]
         data_scope = str(body.get("dataScope") or existing.get("data_scope") or "all").strip()
         reason = str(body.get("reason") or "").strip()[:255]
 
@@ -541,7 +563,9 @@ def update_administrator(actor: dict, target_id: int, body: dict, request_id: st
     return get_administrator_detail(target_id)
 
 
-def disable_administrator(actor: dict, target_id: int, reason: str = "", request_id: str | None = None) -> dict[str, Any]:
+def disable_administrator(
+    actor: dict, target_id: int, reason: str = "", request_id: str | None = None
+) -> dict[str, Any]:
     with get_cursor(commit=True) as cur:
         cur.execute("SELECT * FROM admin_user_role WHERE user_id = %s FOR UPDATE", (target_id,))
         existing = cur.fetchone()
@@ -550,7 +574,9 @@ def disable_administrator(actor: dict, target_id: int, reason: str = "", request
         if existing["role_code"] == "super_admin" and existing["status"] == "active":
             _assert_not_last_super_admin(cur, target_id)
 
-        cur.execute("UPDATE admin_user_role SET status = 'disabled', updated_at = NOW() WHERE user_id = %s", (target_id,))
+        cur.execute(
+            "UPDATE admin_user_role SET status = 'disabled', updated_at = NOW() WHERE user_id = %s", (target_id,)
+        )
         cur.execute("DELETE FROM user_role WHERE user_id = %s AND role_code = 'admin'", (target_id,))
         _revoke_tokens_and_cache(cur, target_id)
         audit_record(
@@ -573,7 +599,9 @@ def enable_administrator(actor: dict, target_id: int, request_id: str | None = N
         if not existing:
             raise not_found("管理员授权记录不存在")
         cur.execute("UPDATE admin_user_role SET status = 'active', updated_at = NOW() WHERE user_id = %s", (target_id,))
-        cur.execute("INSERT INTO user_role (user_id, role_code) VALUES (%s, 'admin') ON CONFLICT DO NOTHING", (target_id,))
+        cur.execute(
+            "INSERT INTO user_role (user_id, role_code) VALUES (%s, 'admin') ON CONFLICT DO NOTHING", (target_id,)
+        )
         auth_cache.invalidate_user(target_id)
         audit_record(
             "system.admin.enable",

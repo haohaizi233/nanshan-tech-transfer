@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useAbortable } from '../../../api/useAbortable'
 import { actionLabel, resourceTypeLabel } from '../../../utils/auditLabels.js'
+import { formatDetailKey, formatDetailValue } from '../../../utils/opsLabels.js'
 
 const { run: runApi } = useAbortable()
 
@@ -26,11 +27,14 @@ let timer = null
 const drawerVisible = ref(false)
 const selectedService = ref(null)
 
-const loadOverview = async () => {
+const loadOverview = async (forceRefresh = false) => {
   loading.value = true
   errorMsg.value = ''
   try {
-    const data = await runApi('/admin/system/overview')
+    const data = await runApi(
+      '/admin/system/overview',
+      forceRefresh ? { params: { forceRefresh: true } } : undefined
+    )
     if (data !== null) overview.value = data
   } catch (err) {
     errorMsg.value = err.message || '系统状态加载失败'
@@ -45,7 +49,7 @@ const toggleAutoRefresh = () => {
     timer = null
   }
   if (autoRefresh.value) {
-    timer = setInterval(loadOverview, 30000)
+    timer = setInterval(() => loadOverview(false), 30000)
   }
 }
 
@@ -79,12 +83,12 @@ const workerChecklist = computed(() => {
     ]
   }
   return Object.entries(d).map(([k, v]) => ({
-    label: k,
-    value: v === null || v === undefined ? '未采集' : String(v)
+    label: formatDetailKey(k),
+    value: formatDetailValue(v)
   }))
 })
 
-onMounted(loadOverview)
+onMounted(() => loadOverview(false))
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
 })
@@ -101,7 +105,7 @@ onBeforeUnmount(() => {
           <input v-model="autoRefresh" type="checkbox" @change="toggleAutoRefresh" />
           每 30 秒自动刷新
         </label>
-        <button type="button" class="primary-btn" :disabled="loading" @click="loadOverview">
+        <button type="button" class="primary-btn" :disabled="loading" @click="loadOverview(true)">
           {{ loading ? '检测中…' : '刷新状态' }}
         </button>
       </div>
@@ -109,7 +113,7 @@ onBeforeUnmount(() => {
 
     <div v-if="errorMsg" class="error-banner">
       <span>{{ errorMsg }}</span>
-      <button type="button" @click="loadOverview">重试</button>
+      <button type="button" @click="loadOverview(true)">重试</button>
     </div>
 
     <section class="cards-grid">

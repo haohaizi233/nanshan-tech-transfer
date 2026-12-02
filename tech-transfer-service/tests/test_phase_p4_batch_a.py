@@ -121,7 +121,9 @@ def test_ai_overview_honest_nulls_and_records(monkeypatch):
     from modules.recommendation_ops import service as rec_svc
 
     monkeypatch.setattr(rec_svc, "get_cursor", _fake_cursor)
-    monkeypatch.setattr(rec_svc, "get_operational_metrics", lambda days: {"requestClickRate": None, "impressionClickRate": None})
+    monkeypatch.setattr(
+        rec_svc, "get_operational_metrics", lambda days: {"requestClickRate": None, "impressionClickRate": None}
+    )
     monkeypatch.setattr(health_diagnostics, "collect_ai_chat_health", lambda: {"readiness": {"aiChatReady": False}})
 
     app.dependency_overrides[admin_identity] = _admin_user
@@ -141,5 +143,58 @@ def test_ai_overview_honest_nulls_and_records(monkeypatch):
 
         det = client.get("/api/tech-transfer/v1/admin/ai/recommendations/turn-missing")
         assert det.status_code == 404
+    finally:
+        app.dependency_overrides.pop(admin_identity, None)
+
+
+def test_health_diagnostics_cache_and_force_refresh(monkeypatch):
+    from modules.ops import health_diagnostics
+
+    calls = {"n": 0}
+
+    def fake_probe():
+        calls["n"] += 1
+        return {"apiAlive": True, "probeNo": calls["n"], "readiness": {"businessReady": True}}
+
+    monkeypatch.setattr(health_diagnostics, "collect_ai_chat_health", fake_probe)
+
+    first = health_diagnostics.collect_ai_chat_health_cached(ttl_seconds=10.0)
+    second = health_diagnostics.collect_ai_chat_health_cached(ttl_seconds=10.0)
+    forced = health_diagnostics.collect_ai_chat_health_cached(force_refresh=True, ttl_seconds=10.0)
+    assert first["probeNo"] == 1
+    assert second["probeNo"] == 1
+    assert forced["probeNo"] == 2
+    assert calls["n"] == 2
+
+
+def test_version_payload_falls_back_to_structural_schema_check(monkeypatch):
+    from modules.system_management import service as sys_svc
+
+    monkeypatch.setattr(sys_svc.schema_gate, "read_actual_schema_version", lambda cur=None: None)
+    monkeypatch.setattr(sys_svc.schema_gate, "check_required_security_schema", lambda cur=None: {"ok": True})
+    monkeypatch.setattr(sys_svc.schema_gate, "check_required_application_schema", lambda cur=None: {"ok": True})
+
+    payload = sys_svc._read_version_payload()
+    assert payload["actualSchemaVersion"] == "unverified"
+    assert payload["schemaCompatible"] is True
+
+
+def test_system_overview_force_refresh_query_param(monkeypatch):
+    from modules.system_management import service as sys_svc
+
+    seen = []
+
+    def fake_overview(force_refresh: bool = False):
+        seen.append(force_refresh)
+        return {"platformStatus": "healthy", "services": []}
+
+    monkeypatch.setattr("routes.system_management.get_system_overview", fake_overview)
+    monkeypatch.setattr(sys_svc, "get_system_overview", fake_overview)
+    app.dependency_overrides[admin_identity] = _admin_user
+    try:
+        client = TestClient(app)
+        resp = client.get("/api/tech-transfer/v1/admin/system/overview?forceRefresh=true")
+        assert resp.status_code == 200
+        assert seen == [True]
     finally:
         app.dependency_overrides.pop(admin_identity, None)

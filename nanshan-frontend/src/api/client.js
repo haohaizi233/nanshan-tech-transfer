@@ -186,11 +186,13 @@ async function doRequest(url, { method, body, extraHeaders, skipAuthRefresh, sig
   try {
     resp = await request(buildHeaders())
   } catch (err) {
+    if (err && err.name === 'AbortError') throw err
     // 网络失败：GET 重试一次（非取消），其余直接抛。
-    if (isGet && !(err && err.name === 'AbortError')) {
+    if (isGet) {
       try {
         resp = await request(buildHeaders())
       } catch (retryErr) {
+        if (retryErr && retryErr.name === 'AbortError') throw retryErr
         const error = new Error('网络连接失败')
         error.code = 'NETWORK_ERROR'
         error.status = 0

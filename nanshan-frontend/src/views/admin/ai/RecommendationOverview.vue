@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useAbortable } from '../../../api/useAbortable'
 
-const { run: runApi } = useAbortable()
+const { runBatch } = useAbortable()
 
 const days = ref(7)
 const overview = ref(null)
@@ -19,12 +19,15 @@ const loadOverview = async () => {
   loading.value = true
   errorMsg.value = ''
   try {
-    const [data, fun] = await Promise.all([
-      runApi('/admin/ai/overview', { params: { days: days.value } }),
-      runApi('/admin/ai/funnel', { params: { days: days.value } })
-    ])
-    if (data !== null) overview.value = data
-    if (fun !== null) funnel.value = fun
+    await runBatch(async (req) => {
+      const [data, fun] = await Promise.all([
+        req('/admin/ai/overview', { params: { days: days.value } }),
+        req('/admin/ai/funnel', { params: { days: days.value } })
+      ])
+      if (data === null || fun === null) return
+      overview.value = data
+      funnel.value = fun
+    })
   } catch (err) {
     errorMsg.value = err.message || 'AI 推荐概览加载失败'
   } finally {

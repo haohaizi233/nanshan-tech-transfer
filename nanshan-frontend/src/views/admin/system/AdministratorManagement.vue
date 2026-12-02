@@ -6,7 +6,7 @@ import { useAbortable } from '../../../api/useAbortable'
 import { confirmDialog, alertDialog } from '../../../utils/appDialog.js'
 
 const router = useRouter()
-const { run: runApi } = useAbortable()
+const { run, runBatch } = useAbortable()
 
 const filters = reactive({ keyword: '', roleCode: '', status: '' })
 const rows = ref([])
@@ -37,21 +37,22 @@ const loadAll = async () => {
   loading.value = true
   errorMsg.value = ''
   try {
-    const [adm, r] = await Promise.all([
-      runApi('/admin/system/administrators', {
-        params: {
-          keyword: filters.keyword.trim(),
-          roleCode: filters.roleCode,
-          status: filters.status
-        }
-      }),
-      runApi('/admin/system/roles')
-    ])
-    if (adm !== null) {
+    await runBatch(async (req) => {
+      const [adm, r] = await Promise.all([
+        req('/admin/system/administrators', {
+          params: {
+            keyword: filters.keyword.trim(),
+            roleCode: filters.roleCode,
+            status: filters.status
+          }
+        }),
+        req('/admin/system/roles')
+      ])
+      if (adm === null || r === null) return
       rows.value = adm.list || []
       summary.value = adm.summary || summary.value
-    }
-    if (r !== null) roles.value = r.list || []
+      roles.value = r.list || []
+    })
   } catch (err) {
     errorMsg.value = err.message || '管理员列表加载失败'
   } finally {
@@ -153,7 +154,7 @@ const openDetail = async (item) => {
   detailLoading.value = true
   detail.value = null
   try {
-    const data = await runApi(`/admin/system/administrators/${item.userId}`)
+    const data = await run(`/admin/system/administrators/${item.userId}`)
     if (data !== null) detail.value = data
   } catch (err) {
     detail.value = { error: err.message || '加载失败' }

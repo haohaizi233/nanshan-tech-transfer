@@ -1,5 +1,6 @@
 """PostgreSQL-owned chat execution, generation isolation and lease CAS."""
 
+import contextlib
 import hashlib
 import ipaddress
 import json
@@ -244,6 +245,13 @@ def heartbeat_worker(worker_id, agent_reachable):
                        agent_reachable = EXCLUDED.agent_reachable, capacity = EXCLUDED.capacity""",
             (worker_id, agent_reachable, settings.AI_CHAT_GLOBAL_SLOTS),
         )
+        with contextlib.suppress(Exception):
+            cur.execute(
+                """DELETE FROM ai_chat_worker
+                           WHERE worker_id <> %s
+                             AND heartbeat_at < clock_timestamp() - interval '10 minutes'""",
+                (worker_id,),
+            )
 
 
 def claim_one(worker_id):

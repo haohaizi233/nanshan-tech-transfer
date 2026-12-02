@@ -4,7 +4,7 @@ import { api } from '../../../api/client'
 import { useAbortable } from '../../../api/useAbortable'
 import { alertDialog } from '../../../utils/appDialog.js'
 
-const { run: runApi } = useAbortable()
+const { runBatch } = useAbortable()
 
 const versions = ref(null)
 const migrations = ref({ available: false, items: [] })
@@ -22,14 +22,17 @@ const loadData = async () => {
   loading.value = true
   errorMsg.value = ''
   try {
-    const [v, m, n] = await Promise.all([
-      runApi('/admin/system/versions'),
-      runApi('/admin/system/migrations'),
-      runApi('/admin/system/maintenance')
-    ])
-    if (v !== null) versions.value = v
-    if (m !== null) migrations.value = m
-    if (n !== null) notices.value = n.list || []
+    await runBatch(async (req) => {
+      const [v, m, n] = await Promise.all([
+        req('/admin/system/versions'),
+        req('/admin/system/migrations'),
+        req('/admin/system/maintenance')
+      ])
+      if (v === null || m === null || n === null) return
+      versions.value = v
+      migrations.value = m
+      notices.value = n.list || []
+    })
   } catch (err) {
     errorMsg.value = err.message || '版本与迁移台账加载失败'
   } finally {
@@ -88,7 +91,15 @@ onMounted(loadData)
         <div class="v-item">
           <span class="v-label">Schema 兼容状态</span>
           <strong class="v-val" :class="versions?.schemaCompatible ? 'ok' : 'warn'">
-            {{ versions ? (versions.schemaCompatible ? '兼容' : '不兼容 / 未验证') : '未检测' }}
+            {{
+              !versions
+                ? '未检测'
+                : versions.schemaCompatible
+                  ? versions.actualSchemaVersion === 'unverified'
+                    ? '结构已校验（未启用迁移台账表）'
+                    : '兼容'
+                  : '不兼容 / 未验证'
+            }}
           </strong>
         </div>
         <div class="v-item"><span class="v-label">构建时间</span><strong class="v-val">{{ fmtText(versions?.buildTime) }}</strong></div>

@@ -21,16 +21,73 @@ from db import get_cursor
 from modules.audit.service import record as audit_record
 
 CONFIG_SCHEMA: list[dict[str, Any]] = [
-    {"key": "platformName", "group": "基础信息", "label": "平台名称", "type": "string", "default": "南山科转通", "maxLen": 40},
-    {"key": "platformIntro", "group": "基础信息", "label": "平台简介", "type": "string", "default": "南山区科技成果转化与产学研合作服务平台", "maxLen": 200},
+    {
+        "key": "platformName",
+        "group": "基础信息",
+        "label": "平台名称",
+        "type": "string",
+        "default": "南山科转通",
+        "maxLen": 40,
+    },
+    {
+        "key": "platformIntro",
+        "group": "基础信息",
+        "label": "平台简介",
+        "type": "string",
+        "default": "南山区科技成果转化与产学研合作服务平台",
+        "maxLen": 200,
+    },
     {"key": "serviceHotline", "group": "基础信息", "label": "服务热线", "type": "string", "default": "", "maxLen": 40},
     {"key": "supportEmail", "group": "基础信息", "label": "客服邮箱", "type": "string", "default": "", "maxLen": 80},
-    {"key": "serviceHours", "group": "基础信息", "label": "客服服务时间", "type": "string", "default": "工作日 09:00-18:00", "maxLen": 60},
-    {"key": "userAgreementVersion", "group": "基础信息", "label": "用户协议版本", "type": "string", "default": "v1.0", "maxLen": 20},
-    {"key": "privacyPolicyVersion", "group": "基础信息", "label": "隐私政策版本", "type": "string", "default": "v1.0", "maxLen": 20},
-    {"key": "cooperationValidDays", "group": "业务规则", "label": "合作对接有效期(天)", "type": "int", "default": 30, "min": 1, "max": 365},
-    {"key": "maxPendingCooperationPerUser", "group": "业务规则", "label": "单用户最大待处理对接数", "type": "int", "default": 10, "min": 1, "max": 100},
-    {"key": "enableNewUserRegistration", "group": "功能开关", "label": "开放新用户注册", "type": "bool", "default": True},
+    {
+        "key": "serviceHours",
+        "group": "基础信息",
+        "label": "客服服务时间",
+        "type": "string",
+        "default": "工作日 09:00-18:00",
+        "maxLen": 60,
+    },
+    {
+        "key": "userAgreementVersion",
+        "group": "基础信息",
+        "label": "用户协议版本",
+        "type": "string",
+        "default": "v1.0",
+        "maxLen": 20,
+    },
+    {
+        "key": "privacyPolicyVersion",
+        "group": "基础信息",
+        "label": "隐私政策版本",
+        "type": "string",
+        "default": "v1.0",
+        "maxLen": 20,
+    },
+    {
+        "key": "cooperationValidDays",
+        "group": "业务规则",
+        "label": "合作对接有效期(天)",
+        "type": "int",
+        "default": 30,
+        "min": 1,
+        "max": 365,
+    },
+    {
+        "key": "maxPendingCooperationPerUser",
+        "group": "业务规则",
+        "label": "单用户最大待处理对接数",
+        "type": "int",
+        "default": 10,
+        "min": 1,
+        "max": 100,
+    },
+    {
+        "key": "enableNewUserRegistration",
+        "group": "功能开关",
+        "label": "开放新用户注册",
+        "type": "bool",
+        "default": True,
+    },
     {"key": "enableCapitalService", "group": "功能开关", "label": "开放资本对接服务", "type": "bool", "default": True},
     {"key": "enableAiEvaluation", "group": "功能开关", "label": "开放 AI 成果评价", "type": "bool", "default": True},
 ]
@@ -102,7 +159,9 @@ def get_public_platform_config() -> dict[str, Any]:
     defaults = {k: v["default"] for k, v in ALLOWED_CONFIG_KEYS.items()}
     try:
         with get_cursor() as cur:
-            cur.execute("SELECT version_no, config_data FROM platform_config_version WHERE status = 'published' LIMIT 1")
+            cur.execute(
+                "SELECT version_no, config_data FROM platform_config_version WHERE status = 'published' LIMIT 1"
+            )
             row = cur.fetchone()
             cur.execute(
                 """SELECT id, title, content, scope, starts_at, ends_at
@@ -162,7 +221,9 @@ def update_config_draft(actor: dict, draft_id: int, body: dict, request_id: str 
         if row["status"] != "draft":
             raise conflict("仅草稿状态的配置允许编辑")
         config_data = _validate_config_data(body.get("configData") or row.get("config_data"))
-        reason = str(body.get("changeReason") if "changeReason" in body else row.get("change_reason") or "").strip()[:255]
+        reason = str(body.get("changeReason") if "changeReason" in body else row.get("change_reason") or "").strip()[
+            :255
+        ]
         cur.execute(
             """UPDATE platform_config_version
                SET config_data = %s, change_reason = %s, updated_at = NOW()
@@ -183,7 +244,9 @@ def publish_config_draft(actor: dict, draft_id: int, body: dict, request_id: str
         if draft["status"] != "draft":
             raise conflict("仅草稿状态的配置可发布")
 
-        cur.execute("UPDATE platform_config_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")
+        cur.execute(
+            "UPDATE platform_config_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'"
+        )
         pub_ver = f"cfg-v{datetime.now(UTC).strftime('%Y%m%d.%H%M%S')}"
         cur.execute(
             """UPDATE platform_config_version
@@ -207,7 +270,9 @@ def publish_config_draft(actor: dict, draft_id: int, body: dict, request_id: str
     return _format_cfg_row(published)
 
 
-def rollback_config_version(actor: dict, version_id: int, reason: str = "", request_id: str | None = None) -> dict[str, Any]:
+def rollback_config_version(
+    actor: dict, version_id: int, reason: str = "", request_id: str | None = None
+) -> dict[str, Any]:
     with get_cursor(commit=True) as cur:
         cur.execute("SELECT * FROM platform_config_version WHERE id = %s FOR UPDATE", (version_id,))
         target = cur.fetchone()
@@ -216,7 +281,9 @@ def rollback_config_version(actor: dict, version_id: int, reason: str = "", requ
         if target["status"] == "draft":
             raise bad_request("不能直接回滚到草稿状态")
 
-        cur.execute("UPDATE platform_config_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")
+        cur.execute(
+            "UPDATE platform_config_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'"
+        )
         cur.execute(
             """UPDATE platform_config_version
                SET status = 'published', published_by = %s, published_at = NOW(), updated_at = NOW()
