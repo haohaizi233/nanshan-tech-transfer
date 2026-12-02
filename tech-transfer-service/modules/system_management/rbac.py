@@ -310,7 +310,9 @@ def list_administrators(
 
     with get_cursor() as cur:
         cur.execute(
-            """SELECT aur.user_id, u.user_no, u.status AS user_status, u.last_login_at,
+            """SELECT aur.user_id, u.user_no, u.status AS user_status,
+                      (SELECT MAX(COALESCE(s.auth_time, s.issued_at, s.created_at))
+                       FROM auth_session s WHERE s.user_id = aur.user_id) AS last_login_at,
                       p.display_name, p.phone, p.email,
                       aur.role_code, r.name AS role_name, aur.department, aur.data_scope,
                       aur.status, aur.grant_reason, aur.granted_at,
@@ -375,7 +377,9 @@ def list_administrators(
 def get_administrator_detail(user_id: int) -> dict[str, Any]:
     with get_cursor() as cur:
         cur.execute(
-            """SELECT aur.user_id, u.user_no, u.status AS user_status, u.session_version, u.last_login_at,
+            """SELECT aur.user_id, u.user_no, u.status AS user_status, u.session_version,
+                      (SELECT MAX(COALESCE(s.auth_time, s.issued_at, s.created_at))
+                       FROM auth_session s WHERE s.user_id = aur.user_id) AS last_login_at,
                       p.display_name, p.phone, p.email,
                       aur.role_code, r.name AS role_name, r.permissions,
                       aur.department, aur.data_scope, aur.status, aur.grant_reason, aur.granted_at
@@ -391,7 +395,8 @@ def get_administrator_detail(user_id: int) -> dict[str, Any]:
             raise not_found("管理员授权记录不存在")
 
         cur.execute(
-            """SELECT sid, status, created_at, last_seen_at
+            """SELECT sid, status, created_at,
+                      COALESCE(updated_at, auth_time, issued_at, created_at) AS last_seen_at
                FROM auth_session
                WHERE user_id = %s
                ORDER BY created_at DESC
