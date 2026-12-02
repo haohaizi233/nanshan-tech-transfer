@@ -177,7 +177,7 @@ def submit_run(user_id, turn_id, message, reference=None):
         except BizError as exc:
             exc.details = {**(exc.details or {}), "accepted": False}
             raise
-        from modules.recommendation_ops.strategy_runtime import resolve_active_strategy_snapshot
+        from core.strategy_runtime import resolve_active_strategy_snapshot
 
         snapshot = resolve_active_strategy_snapshot(cur=cur)
         rec_id = f"rec-{uuid.uuid4().hex}"

@@ -101,35 +101,48 @@ class TestAiRoutes:
 # ── routes/admin.py ─────────────────────────────────────────
 
 
+def _super_ctx(user_id=1):
+    from core.rbac_enforcer import AuthorizationContext
+
+    return AuthorizationContext(
+        user_id=user_id,
+        role_code="super_admin",
+        permissions=frozenset({"*"}),
+        data_scope="all",
+        organization_ids=(),
+        is_super_admin=True,
+    )
+
+
 class TestAdminRoutes:
     @patch("core.middleware._user_is_active", return_value=True)
-    @patch("core.middleware._org_admin_info", return_value=([], True))
+    @patch("core.rbac_enforcer.resolve_authorization_context", side_effect=lambda uid, cur=None: _super_ctx(uid))
     @patch("routes.admin.list_achievements_admin")
-    def test_admin_achievements(self, mock_list, mock_org, mock_active, client):
+    def test_admin_achievements(self, mock_list, mock_authz, mock_active, client):
         mock_list.return_value = {"items": [], "total": 0}
         resp = client.get("/api/tech-transfer/v1/admin/achievements", headers=_auth(roles=["admin"]))
         assert resp.status_code == 200
 
     @patch("core.middleware._user_is_active", return_value=True)
-    @patch("core.middleware._org_admin_info", return_value=([], True))
+    @patch("core.rbac_enforcer.resolve_authorization_context", side_effect=lambda uid, cur=None: _super_ctx(uid))
     @patch("routes.admin.list_demands_admin")
-    def test_admin_demands(self, mock_list, mock_org, mock_active, client):
+    def test_admin_demands(self, mock_list, mock_authz, mock_active, client):
         mock_list.return_value = {"items": [], "total": 0}
         resp = client.get("/api/tech-transfer/v1/admin/demands", headers=_auth(roles=["admin"]))
         assert resp.status_code == 200
 
     @patch("core.middleware._user_is_active", return_value=True)
-    @patch("core.middleware._org_admin_info", return_value=([], True))
+    @patch("core.rbac_enforcer.resolve_authorization_context", side_effect=lambda uid, cur=None: _super_ctx(uid))
     @patch("routes.admin_ops.list_users_admin")
-    def test_admin_users(self, mock_list, mock_org, mock_active, client):
+    def test_admin_users(self, mock_list, mock_authz, mock_active, client):
         mock_list.return_value = {"items": [], "total": 0}
         resp = client.get("/api/tech-transfer/v1/admin/users", headers=_auth(roles=["admin"]))
         assert resp.status_code == 200
 
     @patch("core.middleware._user_is_active", return_value=True)
-    @patch("core.middleware._is_admin_role", return_value=True)
+    @patch("core.rbac_enforcer.resolve_authorization_context", side_effect=lambda uid, cur=None: _super_ctx(uid))
     @patch("routes.admin.review_achievement")
-    def test_admin_review_achievement(self, mock_review, mock_admin, mock_active, client):
+    def test_admin_review_achievement(self, mock_review, mock_authz, mock_active, client):
         mock_review.return_value = {"status": "published"}
         resp = client.post(
             "/api/tech-transfer/v1/admin/achievements/1/approve", json={"version": 1}, headers=_auth(roles=["admin"])
@@ -137,9 +150,9 @@ class TestAdminRoutes:
         assert resp.status_code == 200
 
     @patch("core.middleware._user_is_active", return_value=True)
-    @patch("core.middleware._is_admin_role", return_value=True)
+    @patch("core.rbac_enforcer.resolve_authorization_context", side_effect=lambda uid, cur=None: _super_ctx(uid))
     @patch("routes.admin.review_demand")
-    def test_admin_review_demand(self, mock_review, mock_admin, mock_active, client):
+    def test_admin_review_demand(self, mock_review, mock_authz, mock_active, client):
         mock_review.return_value = {"status": "published"}
         resp = client.post(
             "/api/tech-transfer/v1/admin/demands/1/approve", json={"version": 1}, headers=_auth(roles=["admin"])
@@ -156,25 +169,25 @@ class TestAdminRoutes:
 
 class TestAdminOpsRoutes:
     @patch("core.middleware._user_is_active", return_value=True)
-    @patch("core.middleware._is_admin_role", return_value=True)
+    @patch("core.rbac_enforcer.resolve_authorization_context", side_effect=lambda uid, cur=None: _super_ctx(uid))
     @patch("routes.admin_ops.dashboard_summary")
-    def test_admin_dashboard(self, mock_dash, mock_admin, mock_active, client):
+    def test_admin_dashboard(self, mock_dash, mock_authz, mock_active, client):
         mock_dash.return_value = {"pendingReviews": 0}
         resp = client.get("/api/tech-transfer/v1/admin/dashboard/summary", headers=_auth(roles=["admin"]))
         assert resp.status_code == 200
 
     @patch("core.middleware._user_is_active", return_value=True)
-    @patch("core.middleware._is_admin_role", return_value=True)
+    @patch("core.rbac_enforcer.resolve_authorization_context", side_effect=lambda uid, cur=None: _super_ctx(uid))
     @patch("routes.admin.list_audit_logs")
-    def test_admin_audit_log(self, mock_list, mock_admin, mock_active, client):
+    def test_admin_audit_log(self, mock_list, mock_authz, mock_active, client):
         mock_list.return_value = {"items": [], "total": 0}
         resp = client.get("/api/tech-transfer/v1/admin/audit-logs", headers=_auth(roles=["admin"]))
         assert resp.status_code == 200
 
     @patch("core.middleware._user_is_active", return_value=True)
-    @patch("core.middleware._is_admin_role", return_value=True)
+    @patch("core.rbac_enforcer.resolve_authorization_context", side_effect=lambda uid, cur=None: _super_ctx(uid))
     @patch("routes.admin_ops.list_institution_registrations")
-    def test_admin_institution_registrations(self, mock_list, mock_admin, mock_active, client):
+    def test_admin_institution_registrations(self, mock_list, mock_authz, mock_active, client):
         mock_list.return_value = {"list": [], "total": 0}
         resp = client.get("/api/tech-transfer/v1/admin/institution-registrations", headers=_auth(roles=["admin"]))
         assert resp.status_code == 200

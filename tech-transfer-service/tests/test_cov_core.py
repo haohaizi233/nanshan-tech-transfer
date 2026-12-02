@@ -965,10 +965,14 @@ class TestMiddlewareDbChecks:
     def test_is_admin_role(self, mock_gc):
         from core import middleware
 
-        _bind_cursor(mock_gc, _cur())
+        cur = _cur()
+        cur.fetchall.return_value = []
+        cur.fetchone.side_effect = [None, {"ok": 1}]
+        _bind_cursor(mock_gc, cur)
         assert middleware._is_admin_role(1) is True
         cur = _cur()
-        cur.fetchone.return_value = None
+        cur.fetchall.return_value = []
+        cur.fetchone.side_effect = [None, None]
         _bind_cursor(mock_gc, cur)
         assert middleware._is_admin_role(1) is False
 

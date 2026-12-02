@@ -299,7 +299,6 @@ def _patch_db(monkeypatch, state):
         yield _SecurityFakeCursor(state)
 
     monkeypatch.setattr("db.get_cursor", fake_cursor)
-    monkeypatch.setattr(rbac_enforcer, "get_cursor", fake_cursor)
     monkeypatch.setattr("modules.system_management.rbac.get_cursor", fake_cursor)
     monkeypatch.setattr("modules.system_management.rbac.audit_record", lambda *a, **kw: None)
     monkeypatch.setattr(

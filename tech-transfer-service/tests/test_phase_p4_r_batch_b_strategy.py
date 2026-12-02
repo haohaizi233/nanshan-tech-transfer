@@ -62,7 +62,7 @@ def test_strategy_snapshot_reads_published_db_and_is_immutable(monkeypatch):
     def fake_cur():
         yield _Cur()
 
-    monkeypatch.setattr(strategy_runtime, "get_cursor", fake_cur)
+    monkeypatch.setattr("db.get_cursor", fake_cur)
     snap1 = strategy_runtime.resolve_active_strategy_snapshot()
     assert snap1["strategyVersion"] == "v2.0.0"
     assert snap1["strategyParams"]["titleWeight"] == 2

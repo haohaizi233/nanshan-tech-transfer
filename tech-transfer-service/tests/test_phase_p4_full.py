@@ -182,7 +182,7 @@ def test_rbac_roles_and_administrators_full_flow(monkeypatch):
 
     cur = _SeqCursor(one_fn=_one, all_fn=_all)
     monkeypatch.setattr(rbac, "get_cursor", _make_cm(cur))
-    monkeypatch.setattr("modules.security.rbac_enforcer.get_cursor", _make_cm(cur))
+    monkeypatch.setattr("db.get_cursor", _make_cm(cur))
     monkeypatch.setattr(rbac, "require_admin_step_up", lambda *a, **kw: {"id": 999})
     monkeypatch.setattr(rbac, "audit_record", lambda *a, **kw: None)
     monkeypatch.setattr(rbac.auth_cache, "invalidate_user", lambda uid: None)
@@ -260,7 +260,7 @@ def test_last_super_admin_protection(monkeypatch):
         all_fn=lambda s, p: [{"user_id": 32}] if "FROM admin_user_role aur" in s else [],
     )
     monkeypatch.setattr(rbac, "get_cursor", _make_cm(cur))
-    monkeypatch.setattr("modules.security.rbac_enforcer.get_cursor", _make_cm(cur))
+    monkeypatch.setattr("db.get_cursor", _make_cm(cur))
     app.dependency_overrides[admin_identity] = _admin_user
     try:
         client = TestClient(app)

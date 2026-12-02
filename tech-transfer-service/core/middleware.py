@@ -105,7 +105,7 @@ _ORIG_SESSION_IS_ACTIVE = _session_is_active
 
 def _is_admin_role(user_id: int) -> bool:
     """实时授权判定（优先 admin_user_role，仅无新授权记录时兼容旧 user_role='admin'）。"""
-    from modules.security.rbac_enforcer import resolve_authorization_context
+    from core.rbac_enforcer import resolve_authorization_context
 
     return resolve_authorization_context(user_id) is not None
 
@@ -272,7 +272,7 @@ async def json_body(request: Request) -> dict[str, Any]:
 def admin_identity(request: Request) -> dict[str, Any]:
     """管理端依赖：登录 + 统一 RBAC 授权上下文 + 全量路由权限门禁。"""
     from core.errors import TT_ADMIN_40301
-    from modules.security.rbac_enforcer import enforce_route_permission, resolve_authorization_context
+    from core.rbac_enforcer import enforce_route_permission, resolve_authorization_context
 
     user = identity(request)
     ctx = resolve_authorization_context(user["userId"])
@@ -320,7 +320,7 @@ def org_admin_identity(request: Request) -> dict[str, Any]:
 def backend_identity(request: Request) -> dict[str, Any]:
     """后台内容管理访问身份（admin 路由 scope 契约 + RBAC 权限门禁）。"""
     from core.errors import TT_ADMIN_40301
-    from modules.security.rbac_enforcer import enforce_route_permission, resolve_authorization_context
+    from core.rbac_enforcer import enforce_route_permission, resolve_authorization_context
 
     user = identity(request)
     ctx = resolve_authorization_context(user["userId"])
