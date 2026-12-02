@@ -217,10 +217,14 @@ class SendCloudSmsProvider(SmsProvider):
         sms_key: str,
         template_id: int | str,
         timeout: int = 5,
+        sign_id: int | str | None = None,
     ):
         self.sms_user = str(sms_user or "").strip()
         self.sms_key = str(sms_key or "").strip()
         self.template_id = str(template_id or "").strip()
+        # SendCloud /smsapi/send binds the signature on the template side;
+        # sign_id is kept for configuration/ops traceability and is not sent.
+        self.sign_id = str(sign_id or "").strip()
         self.timeout = timeout
         self.max_attempts = min(3, max(1, int(getattr(settings, "SENDCLOUD_SMS_MAX_ATTEMPTS", 3))))
         if not (self.sms_user and self.sms_key):
@@ -266,7 +270,7 @@ class SendCloudSmsProvider(SmsProvider):
             raise ProviderError("验证码须为六位数字字符串")
         if type(expires_in_seconds) is not int or not 1 <= expires_in_seconds <= 3600:
             raise ProviderError("验证码有效期须为 1 至 3600 秒的整数")
-        # Template 942819 has a fixed five-minute message and only %code%.
+        # Template 943090 has a fixed five-minute message and only %code%.
         # Challenge Service remains authoritative for actual expiration.
         vars_payload = json.dumps({"%code%": code}, ensure_ascii=False, separators=(",", ":"))
         payload = {
@@ -503,6 +507,7 @@ def get_sms_provider() -> SmsProvider:
             sms_user=settings.SENDCLOUD_SMS_USER or settings.SMS_USER,
             sms_key=settings.SENDCLOUD_SMS_KEY or settings.SMS_KEY,
             template_id=settings.SENDCLOUD_SMS_TEMPLATE_ID,
+            sign_id=settings.SENDCLOUD_SMS_SIGN_ID,
         )
     elif provider_type == "tencent":
         _sms_provider_instance = TencentSmsProvider(

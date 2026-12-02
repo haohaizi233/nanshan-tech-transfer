@@ -54,7 +54,14 @@ def config_check():
         "settings": {k: getattr(settings, k) for k in fields},
         "configured": {
             k: bool(getattr(settings, k))
-            for k in ["SENDCLOUD_SMS_USER", "SENDCLOUD_SMS_KEY", "SENDCLOUD_SMS_TEMPLATE_ID", "SMS_USER", "SMS_KEY"]
+            for k in [
+                "SENDCLOUD_SMS_USER",
+                "SENDCLOUD_SMS_KEY",
+                "SENDCLOUD_SMS_TEMPLATE_ID",
+                "SENDCLOUD_SMS_SIGN_ID",
+                "SMS_USER",
+                "SMS_KEY",
+            ]
         },
         "running_process_reload": "BLOCKED_EXTERNAL",
     }

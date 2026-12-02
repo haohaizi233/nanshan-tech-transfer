@@ -37,7 +37,8 @@ class SmsProvider(abc.ABC):
 - `SMS_PROVIDER=sendcloud`
 - `SMS_USER` / `SENDCLOUD_SMS_USER`：SendCloud 短信发信账号（如 `nanshan`）
 - `SMS_KEY` / `SENDCLOUD_SMS_KEY`：SendCloud API Key（通过 SHA256 签名校验，传输使用 HTTPS）
-- `SENDCLOUD_SMS_TEMPLATE_ID`：SendCloud 审核通过的短信模板 ID（当前 `942819`，正文仅包含 `%code%`，有效期文案固定为 5 分钟）
+- `SENDCLOUD_SMS_TEMPLATE_ID`：SendCloud 审核通过的短信模板 ID（当前 `943090`，正文仅包含 `%code%`，有效期文案固定为 5 分钟）
+- `SENDCLOUD_SMS_SIGN_ID`：SendCloud 短信签名 ID（当前 `14952`）。`/smsapi/send` 按模板发送时，签名在模板侧绑定，该 ID 用于配置留档与运维诊断，不作为发送接口参数提交。
 
 ---
 
