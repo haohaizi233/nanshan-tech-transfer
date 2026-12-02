@@ -3,35 +3,23 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getSavedUser } from '../../api/client'
 
-import iconOverview from '../../assets/admin-icons/overview.png'
-import iconAchievement from '../../assets/admin-icons/achievement.png'
-import iconRequirement from '../../assets/admin-icons/requirement.png'
-import iconCooperation from '../../assets/admin-icons/cooperation.png'
-import iconCapital from '../../assets/admin-icons/capital.png'
-import iconInstitution from '../../assets/admin-icons/institution.png'
-import iconReview from '../../assets/admin-icons/review.png'
-import iconUser from '../../assets/admin-icons/user.png'
-import iconAi from '../../assets/admin-icons/ai.png'
-import iconContent from '../../assets/admin-icons/content.png'
-import iconSystem from '../../assets/admin-icons/system.png'
-import iconLog from '../../assets/admin-icons/log.png'
-
 const MENU_ICONS = {
-  overview: iconOverview,
-  achievement: iconAchievement,
-  requirement: iconRequirement,
-  cooperation: iconCooperation,
-  capital: iconCapital,
-  institution: iconInstitution,
-  review: iconReview,
-  user: iconUser,
-  ai: iconAi,
-  content: iconContent,
-  system: iconSystem,
-  log: iconLog,
+  overview: 0,
+  achievement: 1,
+  requirement: 2,
+  cooperation: 3,
+  capital: 4,
+  institution: 5,
+  review: 6,
+  user: 7,
+  ai: 8,
+  content: 9,
+  system: 10,
+  log: 11,
+  security: 12,
 }
 
-defineProps({
+const props = defineProps({
   collapsed: {
     type: Boolean,
     default: false
@@ -119,7 +107,7 @@ const menuList = [
   {
     name: '安全中心',
     path: '/admin/security',
-    icon: 'system'
+    icon: 'security'
   }
 ]
 
@@ -128,6 +116,17 @@ const visibleMenuList = computed(() => (
     ? menuList.filter(item => orgAdminPaths.has(item.path))
     : menuList
 ))
+
+const badgeCounts = computed(() => {
+  const categories = props.notification?.categories ?? {}
+  const review = props.notification?.reviewBreakdown ?? {}
+  return {
+    '/admin/achievements': review.achievement ?? 0,
+    '/admin/requirements': review.demand ?? 0,
+    '/admin/cooperation': categories.cooperation ?? 0,
+    '/admin/membership-review': (categories.membership ?? 0) + (categories.organization ?? 0),
+  }
+})
 
 const goPage = (path) => {
   router.push(path)
@@ -158,7 +157,7 @@ const isActive = (path) => {
         </div>
 
         <div class="brand-subtitle">
-          | 后台管理系统
+          后台管理系统
         </div>
       </div>
     </div>
@@ -173,13 +172,7 @@ const isActive = (path) => {
         :title="collapsed ? item.name : ''"
         @click="goPage(item.path)"
       >
-        <span class="menu-icon">
-          <img
-            class="menu-icon-img"
-            :src="MENU_ICONS[item.icon]"
-            :alt="item.name"
-          >
-        </span>
+        <span class="menu-icon" :style="{ '--menu-art-index': MENU_ICONS[item.icon] }" aria-hidden="true"></span>
 
         <span
           v-if="!collapsed"
@@ -187,8 +180,8 @@ const isActive = (path) => {
         >
           {{ item.name }}
         </span>
-        <span v-if="!collapsed && notification.categories && ((item.path === '/admin/cooperation' && notification.categories.cooperation) || (item.path === '/admin/membership-review' && (notification.categories.membership || notification.categories.organization)) || ((item.path === '/admin/achievements' || item.path === '/admin/requirements') && notification.categories.review))" class="menu-badge">
-          {{ item.path === '/admin/cooperation' ? notification.categories.cooperation : (item.path === '/admin/membership-review' ? notification.categories.membership + notification.categories.organization : notification.categories.review) }}
+        <span v-if="!collapsed && badgeCounts[item.path] > 0" class="menu-badge">
+          {{ badgeCounts[item.path] }}
         </span>
       </button>
     </nav>
@@ -384,13 +377,6 @@ const isActive = (path) => {
   height: 24px;
 }
 
-.menu-icon-img {
-  width: 22px;
-  height: 22px;
-  object-fit: contain;
-  display: block;
-}
-
 .menu-text {
   margin-left: 14px;
   white-space: nowrap;
@@ -453,5 +439,105 @@ const isActive = (path) => {
 
 .sidebar.collapsed .collapse-icon {
   margin-right: 0;
+}
+
+:global(.admin-layout .sidebar) {
+  padding: 0 13px 11px 16px;
+  background: url('../../assets/integrations/sidebar-waves.png') center bottom 55px / 240px 78px no-repeat,
+    radial-gradient(ellipse at 13% 3%, #173b68, transparent 44%),
+    linear-gradient(155deg, #092951, #061f47 78%, #072857);
+}
+
+:global(.admin-layout .sidebar:not(.collapsed)) {
+  width: 239px;
+}
+
+:global(.admin-layout .brand) {
+  position: relative;
+  flex: 0 0 104px;
+  align-items: flex-start;
+  padding: 17px 0 0 13px;
+}
+
+:global(.admin-layout .brand::after) {
+  position: absolute;
+  right: -13px;
+  bottom: -6px;
+  left: -16px;
+  height: 43px;
+  background: url('../../assets/integrations/sidebar-waves.png') center / 240px 53px no-repeat;
+  opacity: .28;
+  content: '';
+  pointer-events: none;
+}
+
+:global(.admin-layout .brand-logo) {
+  width: 48px;
+  height: 45px;
+  background: url('../../assets/integrations/sidebar-brand.png') center / contain no-repeat;
+}
+
+:global(.admin-layout .logo-piece) {
+  display: none;
+}
+
+:global(.admin-layout .brand-subtitle) {
+  margin-top: 2px;
+  color: #d4e1f7;
+  letter-spacing: .5px;
+}
+
+:global(.admin-layout .sidebar.collapsed .brand) {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+:global(.admin-layout .sidebar.collapsed .brand-logo) {
+  margin-right: 0;
+}
+
+:global(.admin-layout .menu) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 12px -7px 0;
+  padding: 0 7px 8px;
+  scrollbar-width: thin;
+}
+
+:global(.admin-layout .menu-item) {
+  height: 48px;
+  margin: 0 0 3.3px;
+  padding-inline: 21px 11px;
+  border-radius: 11px;
+  color: #f6f9ff;
+}
+
+:global(.admin-layout .sidebar.collapsed .menu-item) {
+  padding-inline: 0;
+}
+
+:global(.admin-layout .menu-item.active) {
+  background: linear-gradient(135deg, #1a9bff, #0353ee);
+  box-shadow: 0 5px 14px #006bff40;
+  font-weight: 700;
+}
+
+:global(.admin-layout .menu-icon) {
+  background: url('../../assets/integrations/sidebar-icons.png') calc(var(--menu-art-index) * -24px) 0 / 312px 24px no-repeat;
+}
+
+:global(.admin-layout .menu-text) {
+  margin-left: 16px;
+}
+
+:global(.admin-layout .collapse-button) {
+  flex: 0 0 52px;
+  border-top: 0;
+  padding: 0 0 0 22px;
+}
+
+:global(.admin-layout .sidebar.collapsed .collapse-button) {
+  padding-inline: 0;
 }
 </style>

@@ -190,7 +190,10 @@ const savePassword = async () => {
       </button>
 
       <div class="breadcrumb">
-        <span class="breadcrumb-main">
+        <RouterLink v-if="route.name === 'system-integrations'" class="breadcrumb-main" to="/admin/system/overview">
+          {{ breadcrumb.parent }}
+        </RouterLink>
+        <span v-else class="breadcrumb-main">
           {{ breadcrumb.parent }}
         </span>
 
@@ -715,4 +718,61 @@ const savePassword = async () => {
 .primary-btn:disabled {
   opacity: 0.6;
 }
+:global(.admin-layout .admin-header) {
+  height: 55px;
+  border-bottom-color: #f0f5fe;
+  background: radial-gradient(ellipse at 82% 0%, #cee3fd, transparent 45%),
+    linear-gradient(100deg, #fafbff, #edf4ff);
+  color: #12254d;
+}
+
+:global(.admin-layout .breadcrumb-main),
+:global(.admin-layout .username) {
+  color: #102047;
+}
+
+:global(.admin-layout .breadcrumb-sub) {
+  color: #3d5278;
+}
+
+:global(.admin-layout .separator) {
+  color: #8e9eb9;
+}
+
+:global(.admin-layout .hamburger-button) {
+  height: 20px;
+  margin-right: 38px;
+}
+
+:global(.admin-layout .hamburger-button span) {
+  background: #142344;
+}
+
+:global(.admin-layout .hamburger-button span:nth-child(2)) {
+  width: 14px;
+}
+
+:global(.admin-layout .notification-button) {
+  color: #101f3f;
+}
+
+:global(.admin-layout .avatar) {
+  width: 40px;
+  height: 40px;
+  border: 1px solid #8abbfd;
+  background: linear-gradient(#dfefff, #b7d6f9);
+}
+
+:global(.admin-layout .avatar-head),
+:global(.admin-layout .avatar-body) {
+  background: #425b80;
+}
+
+:global(.admin-layout .avatar-body) {
+  bottom: -1px;
+  left: 7px;
+  width: 24px;
+  height: 16px;
+}
+
 </style>

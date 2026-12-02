@@ -1,11 +1,27 @@
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { api } from '../api/client'
 
 import AdminSidebar from '../components/layout/AdminSidebar.vue'
 import AdminHeader from '../components/layout/AdminHeader.vue'
+import AdminPageHeading from '../components/layout/AdminPageHeading.vue'
+import './admin-theme.css'
 
 const collapsed = ref(false)
+const route = useRoute()
+const pageHeadings = {
+  overview: { icon: 0, title: '数据概览', description: '查看平台核心指标和业务趋势' },
+  achievements: { icon: 1, title: '成果管理', description: '检索、审核和维护平台科技成果' },
+  requirements: { icon: 2, title: '需求管理', description: '查询和审核企业技术需求' },
+  cooperation: { icon: 3, title: '合作对接管理', description: '处理对接申请和查看合作进度' },
+  capital: { icon: 4, title: '资本对接管理', description: '维护资本资源和对接信息' },
+  institutions: { icon: 5, title: '机构管理', description: '查看平台机构档案和运营状态' },
+  'membership-review': { icon: 6, title: '机构认证审核', description: '查看和处理机构认证申请' },
+  users: { icon: 7, title: '用户管理', description: '查找用户和管理账号状态' },
+  logs: { icon: 11, title: '操作日志', description: '按时间、人员和操作类型查询审计记录' },
+}
+const heading = computed(() => pageHeadings[route.name])
 const notification = ref({ total: 0, categories: {} })
 let notificationTimer = null
 let notificationInFlight = false
@@ -41,7 +57,7 @@ const toggleSidebar = () => {
 </script>
 
 <template>
-  <div class="admin-layout">
+  <div class="admin-layout" :class="{ 'integrations-layout': route.name === 'system-integrations' }">
     <AdminSidebar
       :collapsed="collapsed"
       :notification="notification"
@@ -59,6 +75,7 @@ const toggleSidebar = () => {
       />
 
       <main class="admin-content">
+        <AdminPageHeading v-if="heading" v-bind="heading" />
         <RouterView />
       </main>
     </div>
@@ -74,7 +91,7 @@ const toggleSidebar = () => {
 
 .admin-main {
   min-height: 100vh;
-  margin-left: 244px;
+  margin-left: 239px;
   transition: margin-left 0.25s ease;
 }
 
@@ -83,7 +100,18 @@ const toggleSidebar = () => {
 }
 
 .admin-content {
-  min-height: calc(100vh - 74px);
-  padding: 20px 22px 28px;
+  min-height: calc(100vh - 55px);
+  padding: 22px 22px 28px 30px;
+  background: radial-gradient(ellipse at 91% 2%, #bed8fb 0%, transparent 55%),
+    radial-gradient(ellipse at 66% 92%, #cfe2ff 0%, transparent 64%),
+    linear-gradient(135deg, #edf4fe, #e4edfc);
+}
+
+.integrations-layout .admin-content {
+  padding: 0;
+}
+
+:global(html:has(.admin-layout)) {
+  scrollbar-gutter: auto;
 }
 </style>

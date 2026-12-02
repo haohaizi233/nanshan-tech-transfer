@@ -1,0 +1,90 @@
+.admin-layout {
+  --admin-ink: #101d3b;
+  --admin-muted: #3b5279;
+  --admin-border: #dce8fb;
+  --admin-surface: linear-gradient(125deg, #fffffff2, #f4f8fff7);
+  --admin-table-heading: #f1f6fe;
+  --admin-primary: linear-gradient(145deg, #1594ff, #0868f5 55%, #0645e6);
+  --admin-shadow: 0 10px 20px -12px #729ce17d, inset 0 1px 0 #fff;
+}
+
+.admin-layout .admin-content :is(
+  .filter-card, .table-card, .panel, .lab-panel, .security-card,
+  .perm-panel, .role-list, .probe-box, .metric-card, .kpi-card,
+  .stat-card, .summary-card, .info-card, .progress-card, .description-card,
+  .detail-card, .side-card, .test-card, .page > .layout > .card, .cfg-page > .top-bar
+) {
+  border-color: var(--admin-border);
+  border-radius: 16px;
+  background: var(--admin-surface);
+  box-shadow: var(--admin-shadow);
+}
+
+.admin-layout .admin-content .table-card {
+  border-radius: 15px;
+}
+
+.admin-layout .admin-content :is(.panel-title, .card-title, .detail-card h2, .side-card h2) {
+  color: var(--admin-ink);
+}
+
+.admin-layout .admin-content :is(.table-card, .panel, .data-table, .security-view) thead th {
+  border-bottom-color: var(--admin-border);
+  background: var(--smart-table-heading-cell, var(--admin-table-heading));
+  color: #304a73;
+}
+
+/* Tables that begin a card share its top edge. Tables below a title or alert keep their inset. */
+.admin-layout .admin-content .table-card:has(> .smart-table-wrap:first-child, > .table-wrapper:first-child > .smart-table-wrap:first-child) {
+  padding-top: 0;
+}
+
+.admin-layout .admin-content :is(
+  .table-card > .smart-table-wrap:first-child,
+  .table-card > .table-wrapper:first-child > .smart-table-wrap:first-child
+) {
+  --smart-table-gutter: 0px;
+  --smart-table-edge-padding: 28px;
+  --smart-table-heading-band: linear-gradient(105deg, #f6f9ff, #eaf2fe);
+  --smart-table-heading-cell: transparent;
+  border-radius: 14px 14px 0 0;
+}
+
+.admin-layout .admin-content .table-card .smart-table-wrap thead {
+  background: var(--smart-table-heading-band, transparent);
+}
+
+.admin-layout .admin-content :is(.table-card, .panel, .data-table) tbody tr:hover > td {
+  background-color: #eef5ff;
+}
+
+.admin-layout .admin-content button:is(.primary-btn, .primary-button, .btn-primary) {
+  border-color: #1878fd;
+  border-radius: 9px;
+  background: var(--admin-primary);
+  box-shadow: 0 5px 12px #175ed52c;
+  color: #fff;
+}
+
+.admin-layout .admin-content button:is(.default-btn, .default-button, .btn-ghost, .outline-btn) {
+  border-color: #bfd4f2;
+  border-radius: 9px;
+  background: linear-gradient(#fff, #f0f6ff);
+  color: #255385;
+}
+
+.admin-layout .admin-content button:is(.primary-btn, .primary-button, .btn-primary):hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.admin-layout .admin-content :is(.filter-card, .search-bar, .filters, .page-header)
+  :is(input:not([type='checkbox'], [type='radio']), select) {
+  border-color: #cddcf2;
+  border-radius: 8px;
+  background-color: #fbfdff;
+}
+
+.admin-layout :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid #3188ff;
+  outline-offset: 2px;
+}
