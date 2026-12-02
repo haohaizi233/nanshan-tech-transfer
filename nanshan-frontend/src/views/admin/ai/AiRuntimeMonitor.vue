@@ -2,7 +2,17 @@
 import { computed, onMounted, ref } from 'vue'
 import { useAbortable } from '../../../api/useAbortable'
 
-const { run: runApi } = useAbortable()
+const { runBatch } = useAbortable()
+
+const STATUS_META = {
+  healthy: { label: '正常', cls: 'healthy' },
+  degraded: { label: '降级运行', cls: 'degraded' },
+  unavailable: { label: '不可用', cls: 'unavailable' },
+  disabled: { label: '已停用', cls: 'disabled' },
+  not_configured: { label: '未配置', cls: 'not-configured' },
+  unknown: { label: '未知', cls: 'unknown' }
+}
+const statusMeta = (s) => STATUS_META[s] || STATUS_META.unknown
 
 const sysOverview = ref(null)
 const aiOverview = ref(null)
@@ -14,14 +24,17 @@ const loadRuntime = async () => {
   loading.value = true
   errorMsg.value = ''
   try {
-    const [sys, ai, usg] = await Promise.all([
-      runApi('/admin/system/overview'),
-      runApi('/admin/ai/overview', { params: { days: 7 } }),
-      runApi('/admin/ai/usage', { params: { days: 7 } })
-    ])
-    if (sys !== null) sysOverview.value = sys
-    if (ai !== null) aiOverview.value = ai
-    if (usg !== null) usage.value = usg
+    await runBatch(async (req) => {
+      const [sys, ai, usg] = await Promise.all([
+        req('/admin/system/overview'),
+        req('/admin/ai/overview', { params: { days: 7 } }),
+        req('/admin/ai/usage', { params: { days: 7 } })
+      ])
+      if (sys === null || ai === null || usg === null) return
+      sysOverview.value = sys
+      aiOverview.value = ai
+      usage.value = usg
+    })
   } catch (err) {
     errorMsg.value = err.message || 'AI 运行监控加载失败'
   } finally {
@@ -54,7 +67,9 @@ onMounted(loadRuntime)
     <section class="cards-grid">
       <div class="card">
         <div class="k">AI 对话就绪</div>
-        <div class="v">{{ runtime.readiness?.aiChatReady ? '就绪' : '未就绪' }}</div>
+        <div class="v" :class="runtime.readiness?.aiChatReady ? 'ok' : 'warn'">
+          {{ aiOverview ? (runtime.readiness?.aiChatReady ? '就绪' : '未就绪') : '检测中' }}
+        </div>
       </div>
       <div class="card">
         <div class="k">Worker 容量 / 空闲槽位</div>
@@ -87,13 +102,17 @@ onMounted(loadRuntime)
           </thead>
           <tbody>
             <tr v-if="!aiServices.length">
-              <td colspan="5" class="empty">暂无运行监控数据</td>
+              <td colspan="5" class="empty">{{ loading ? '加载中…' : '暂无运行监控数据' }}</td>
             </tr>
             <tr v-for="svc in aiServices" :key="svc.id">
               <td><strong>{{ svc.name }}</strong></td>
               <td>{{ svc.type }}</td>
-              <td>{{ svc.status }}</td>
-              <td>{{ String(svc.lastCheckedAt || '').replace('T', ' ').slice(0, 19) }}</td>
+              <td>
+                <span class="status-pill" :class="statusMeta(svc.status).cls">
+                  {{ statusMeta(svc.status).label }}
+                </span>
+              </td>
+              <td>{{ String(svc.lastCheckedAt || '').replace('T', ' ').slice(0, 19) || '未检测' }}</td>
               <td>{{ svc.reason || '—' }}</td>
             </tr>
           </tbody>
@@ -113,9 +132,16 @@ onMounted(loadRuntime)
 .card { padding: 16px 18px; border: 1px solid #e5ebf3; border-radius: 10px; background: #fff; }
 .k { color: #64748b; font-size: 13px; margin-bottom: 8px; }
 .v { color: #0f172a; font-size: 20px; font-weight: 700; }
+.v.ok { color: #059669; }
+.v.warn { color: #d97706; }
 .v.muted { color: #64748b; font-size: 16px; }
 .panel { padding: 16px 0 8px; border: 1px solid #e5ebf3; border-radius: 10px; background: #fff; }
 .panel h2 { margin: 0 20px 12px; font-size: 15px; color: #1e293b; }
+.status-pill { display: inline-flex; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.status-pill.healthy { background: #ecfdf5; color: #059669; }
+.status-pill.degraded { background: #fffbeb; color: #d97706; }
+.status-pill.unavailable { background: #fff1f2; color: #e11d48; }
+.status-pill.disabled, .status-pill.not-configured, .status-pill.unknown { background: #f1f5f9; color: #64748b; }
 table th, table td { height: 46px; padding: 0 12px; border-bottom: 1px solid #edf1f5; font-size: 13px; text-align: left; }
 table th { background: #f8fafc; font-weight: 600; }
 .empty { text-align: center !important; color: #94a3b8 !important; padding: 24px 0 !important; }

@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { api } from '../../../api/client'
 import { useAbortable } from '../../../api/useAbortable'
 import { alertDialog } from '../../../utils/appDialog.js'
+import { formatDetailKey, formatDetailValue } from '../../../utils/opsLabels.js'
 
 const { run: runApi } = useAbortable()
 
@@ -57,8 +58,8 @@ onMounted(loadList)
         <p class="summary">{{ item.summary }}</p>
         <div class="kv-list">
           <div v-for="(val, key) in item.details" :key="key" class="kv">
-            <span>{{ key }}</span>
-            <strong>{{ val === true ? '是' : val === false ? '否' : val }}</strong>
+            <span>{{ formatDetailKey(key) }}</span>
+            <strong>{{ formatDetailValue(val) }}</strong>
           </div>
         </div>
         <div class="svc-foot">

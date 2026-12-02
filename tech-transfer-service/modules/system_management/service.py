@@ -120,6 +120,13 @@ def _read_version_payload() -> dict[str, Any]:
             compatible = int(actual) >= int(schema_gate.REQUIRED_APPLICATION_SCHEMA_VERSION)
         except ValueError:
             compatible = False
+    else:
+        try:
+            sec_ok = bool(schema_gate.check_required_security_schema().get("ok"))
+            app_ok = bool(schema_gate.check_required_application_schema().get("ok"))
+            compatible = sec_ok and app_ok
+        except Exception:
+            compatible = False
 
     commit = os.getenv("BUILD_COMMIT", "").strip() or os.getenv("GIT_COMMIT", "").strip() or "unreported"
     build_time = os.getenv("BUILD_TIME", "").strip() or "unreported"
@@ -142,9 +149,9 @@ def _read_version_payload() -> dict[str, Any]:
     }
 
 
-def _build_services_list() -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any]]:
+def _build_services_list(force_refresh: bool = False) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any]]:
     checked_at = _iso_now()
-    diag = health_diagnostics.collect_ai_chat_health()
+    diag = health_diagnostics.collect_ai_chat_health_cached(force_refresh=force_refresh)
     extra = _probe_db_latency_and_extra()
     storage_ok = _probe_storage_writable()
 
@@ -400,8 +407,8 @@ def _build_services_list() -> tuple[list[dict[str, Any]], dict[str, Any], dict[s
     return services, diag, extra
 
 
-def get_system_overview() -> dict[str, Any]:
-    services, diag, extra = _build_services_list()
+def get_system_overview(force_refresh: bool = False) -> dict[str, Any]:
+    services, diag, extra = _build_services_list(force_refresh=force_refresh)
     versions = _read_version_payload()
 
     healthy_count = sum(1 for s in services if s["status"] == "healthy")

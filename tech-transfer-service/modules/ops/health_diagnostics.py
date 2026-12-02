@@ -16,6 +16,8 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import threading
+import time
 import urllib.request
 from collections.abc import Callable
 from typing import Any
@@ -304,6 +306,35 @@ def collect_ai_chat_health(
             "securityDeliveryReady": security_delivery_ready,
         },
     }
+
+
+_HEALTH_CACHE_LOCK = threading.Lock()
+_HEALTH_CACHE_AT = 0.0
+_HEALTH_CACHE_DATA: dict[str, Any] | None = None
+_HEALTH_CACHE_FN: Any = None
+
+
+def collect_ai_chat_health_cached(force_refresh: bool = False, ttl_seconds: float = 5.0) -> dict[str, Any]:
+    """带短 TTL 缓存的 AI Chat 健康诊断，避免并发或高频切换页面时重复探测。"""
+    global _HEALTH_CACHE_AT, _HEALTH_CACHE_DATA, _HEALTH_CACHE_FN
+
+    now = time.monotonic()
+    current_fn = collect_ai_chat_health
+    with _HEALTH_CACHE_LOCK:
+        if (
+            not force_refresh
+            and _HEALTH_CACHE_DATA is not None
+            and _HEALTH_CACHE_FN is current_fn
+            and (now - _HEALTH_CACHE_AT) < ttl_seconds
+        ):
+            return _HEALTH_CACHE_DATA
+
+    fresh = current_fn()
+    with _HEALTH_CACHE_LOCK:
+        _HEALTH_CACHE_DATA = fresh
+        _HEALTH_CACHE_AT = time.monotonic()
+        _HEALTH_CACHE_FN = current_fn
+    return fresh
 
 
 def _within_window(iso_ts: Any, window_seconds: float) -> bool:

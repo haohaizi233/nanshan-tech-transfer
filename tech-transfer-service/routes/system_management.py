@@ -45,8 +45,8 @@ router = APIRouter(prefix="/api/tech-transfer/v1")
 
 
 @router.get("/admin/system/overview", tags=["admin-system"])
-def admin_system_overview(admin: dict = Depends(admin_identity)):
-    return success(get_system_overview())
+def admin_system_overview(forceRefresh: bool = False, admin: dict = Depends(admin_identity)):
+    return success(get_system_overview(force_refresh=forceRefresh))
 
 
 @router.get("/admin/system/services", tags=["admin-system"])

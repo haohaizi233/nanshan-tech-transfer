@@ -4,7 +4,7 @@ import { api } from '../../../api/client'
 import { useAbortable } from '../../../api/useAbortable'
 import { alertDialog } from '../../../utils/appDialog.js'
 
-const { run: runApi } = useAbortable()
+const { runBatch } = useAbortable()
 
 const roles = ref([])
 const permGroups = ref([])
@@ -31,18 +31,21 @@ const selectRole = (role) => {
 const loadAll = async () => {
   loading.value = true
   try {
-    const [r, p] = await Promise.all([
-      runApi('/admin/system/roles'),
-      runApi('/admin/system/permissions')
-    ])
-    if (r !== null) roles.value = r.list || []
-    if (p !== null) permGroups.value = p.groups || []
-    if (roles.value.length && !selectedCode.value) {
-      selectRole(roles.value[0])
-    } else if (selectedCode.value) {
-      const found = roles.value.find((x) => x.code === selectedCode.value)
-      if (found) selectRole(found)
-    }
+    await runBatch(async (req) => {
+      const [r, p] = await Promise.all([
+        req('/admin/system/roles'),
+        req('/admin/system/permissions')
+      ])
+      if (r === null || p === null) return
+      roles.value = r.list || []
+      permGroups.value = p.groups || []
+      if (roles.value.length && !selectedCode.value) {
+        selectRole(roles.value[0])
+      } else if (selectedCode.value) {
+        const found = roles.value.find((x) => x.code === selectedCode.value)
+        if (found) selectRole(found)
+      }
+    })
   } finally {
     loading.value = false
   }

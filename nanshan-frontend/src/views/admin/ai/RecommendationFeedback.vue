@@ -4,7 +4,7 @@ import { api } from '../../../api/client'
 import { useAbortable } from '../../../api/useAbortable'
 import { alertDialog } from '../../../utils/appDialog.js'
 
-const { run: runApi } = useAbortable()
+const { runBatch } = useAbortable()
 
 const filters = reactive({ status: '', feedbackType: '' })
 const rows = ref([])
@@ -19,15 +19,16 @@ const handleForm = reactive({ status: 'resolved', rootCause: 'data_quality', res
 const loadAll = async () => {
   loading.value = true
   try {
-    const [fb, sp] = await Promise.all([
-      runApi('/admin/ai/feedback', { params: { status: filters.status, feedbackType: filters.feedbackType } }),
-      runApi('/admin/ai/samples')
-    ])
-    if (fb !== null) {
+    await runBatch(async (req) => {
+      const [fb, sp] = await Promise.all([
+        req('/admin/ai/feedback', { params: { status: filters.status, feedbackType: filters.feedbackType } }),
+        req('/admin/ai/samples')
+      ])
+      if (fb === null || sp === null) return
       rows.value = fb.list || []
       summary.value = fb.summary || summary.value
-    }
-    if (sp !== null) samples.value = sp.list || []
+      samples.value = sp.list || []
+    })
   } finally {
     loading.value = false
   }

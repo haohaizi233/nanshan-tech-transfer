@@ -4,7 +4,7 @@ import { api } from '../../../api/client'
 import { useAbortable } from '../../../api/useAbortable'
 import { alertDialog, confirmDialog } from '../../../utils/appDialog.js'
 
-const { run: runApi } = useAbortable()
+const { runBatch } = useAbortable()
 const subTab = ref('strategies')
 
 // ── 策略版本 ──
@@ -47,11 +47,12 @@ const selectStrategy = (s) => {
 }
 
 const loadAll = async () => {
-  const [st, tx] = await Promise.all([
-    runApi('/admin/ai/strategies'),
-    runApi('/admin/ai/taxonomy', { params: { keyword: taxKeyword.value.trim() } })
-  ])
-  if (st !== null) {
+  await runBatch(async (req) => {
+    const [st, tx] = await Promise.all([
+      req('/admin/ai/strategies'),
+      req('/admin/ai/taxonomy', { params: { keyword: taxKeyword.value.trim() } })
+    ])
+    if (st === null || tx === null) return
     schema.value = st.schema || []
     strategies.value = st.list || []
     if (strategies.value.length && !selectedId.value) {
@@ -60,8 +61,8 @@ const loadAll = async () => {
       const found = strategies.value.find((x) => x.id === selectedId.value)
       if (found) selectStrategy(found)
     }
-  }
-  if (tx !== null) taxonomy.value = tx.list || []
+    taxonomy.value = tx.list || []
+  })
 }
 
 const createDraft = async () => {

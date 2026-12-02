@@ -149,7 +149,7 @@ def get_ai_overview(days: Any = 7) -> dict[str, Any]:
         op_metrics = {}
 
     try:
-        runtime = health_diagnostics.collect_ai_chat_health()
+        runtime = health_diagnostics.collect_ai_chat_health_cached()
     except Exception:
         runtime = {}
 
