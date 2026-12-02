@@ -49,6 +49,15 @@ const statusOptions = [
   { value: 'rejected', label: '已驳回' },
 ]
 
+const MATURITY_LABELS = {
+  '01_idea': '概念阶段',
+  '02_lab': '实验室验证',
+  '03_pilot_ready': '可中试',
+  '04_pilot_done': '中试完成',
+  '05_mass_ready': '量产准备',
+}
+const maturityLabel = (v) => MATURITY_LABELS[v] || v || '-'
+
 const filters = reactive({
   keyword: '',
   categoryCode: '',
@@ -1360,21 +1369,46 @@ onMounted(() => {
           <template v-else>
             <section class="form-section">
               <h4>基本信息</h4>
-              <template v-if="!isPlatformAdmin">
-                <label>所属机构</label>
-                <select v-if="organizations.length > 1" v-model="achievementForm.orgId">
-                  <option v-for="item in organizations" :key="item.id" :value="item.id">{{ item.name }}</option>
-                </select>
-                <input v-else :value="adminOrgLabel" disabled />
-                <label>归属用户</label><input :value="authStore.user?.displayName || authStore.user?.userNo || '当前登录账号'" disabled />
-              </template>
-              <label>成果名称 *</label><input v-model="achievementForm.title" />
-              <label>分类 *</label><select v-model="achievementForm.categoryId"><option value="">请选择分类</option><option v-for="item in categories" :key="item.id" :value="item.id">{{ item.name }}</option></select>
-              <template v-if="isPlatformAdmin">
-                <label>所属机构 *</label><select v-model="achievementForm.orgId" @change="achievementForm.ownerUserId = ''"><option value="">请选择机构</option><option v-for="item in organizations" :key="item.id" :value="item.id">{{ item.name }}</option></select>
-                <label>归属用户 *</label><select v-model="achievementForm.ownerUserId" :disabled="!achievementForm.orgId"><option value="">请先选择机构</option><option v-for="item in usersForSelectedOrg" :key="item.userId" :value="item.userId">{{ item.displayName || item.userNo }}</option></select>
-              </template>
-              <label>来源单位</label><input v-model="achievementForm.sourceOrgName" />
+              <label>成果名称 *</label><input v-model="achievementForm.title" placeholder="请输入成果名称" />
+              <div v-if="!isPlatformAdmin" class="form-grid">
+                <div>
+                  <label>所属机构</label>
+                  <select v-if="organizations.length > 1" v-model="achievementForm.orgId">
+                    <option v-for="item in organizations" :key="item.id" :value="item.id">{{ item.name }}</option>
+                  </select>
+                  <input v-else :value="adminOrgLabel" disabled />
+                </div>
+                <div>
+                  <label>归属用户</label>
+                  <input :value="authStore.user?.displayName || authStore.user?.userNo || '当前登录账号'" disabled />
+                </div>
+                <div>
+                  <label>分类 *</label>
+                  <select v-model="achievementForm.categoryId"><option value="">请选择分类</option><option v-for="item in categories" :key="item.id" :value="item.id">{{ item.name }}</option></select>
+                </div>
+                <div>
+                  <label>来源单位</label>
+                  <input v-model="achievementForm.sourceOrgName" placeholder="选填" />
+                </div>
+              </div>
+              <div v-else class="form-grid">
+                <div>
+                  <label>分类 *</label>
+                  <select v-model="achievementForm.categoryId"><option value="">请选择分类</option><option v-for="item in categories" :key="item.id" :value="item.id">{{ item.name }}</option></select>
+                </div>
+                <div>
+                  <label>所属机构 *</label>
+                  <select v-model="achievementForm.orgId" @change="achievementForm.ownerUserId = ''"><option value="">请选择机构</option><option v-for="item in organizations" :key="item.id" :value="item.id">{{ item.name }}</option></select>
+                </div>
+                <div>
+                  <label>归属用户 *</label>
+                  <select v-model="achievementForm.ownerUserId" :disabled="!achievementForm.orgId"><option value="">请先选择机构</option><option v-for="item in usersForSelectedOrg" :key="item.userId" :value="item.userId">{{ item.displayName || item.userNo }}</option></select>
+                </div>
+                <div>
+                  <label>来源单位</label>
+                  <input v-model="achievementForm.sourceOrgName" placeholder="选填" />
+                </div>
+              </div>
             </section>
 
             <section class="form-section">
@@ -1498,88 +1532,42 @@ onMounted(() => {
           </div>
 
           <template v-else-if="viewDetail">
-
-            <div>
-              <label>成果编号</label>
-              <p>
-                {{ viewDetail.id }}
-              </p>
+            <div class="detail-hero">
+              <h4 class="detail-hero-title">{{ viewDetail.title }}</h4>
+              <div class="detail-hero-badges">
+                <span class="detail-chip">编号 #{{ viewDetail.id }}</span>
+                <span v-if="viewDetail.categoryName" class="detail-chip">{{ viewDetail.categoryName }}</span>
+                <span v-if="viewDetail.statusLabel" class="detail-chip status">{{ viewDetail.statusLabel }}</span>
+                <span class="detail-chip">浏览 {{ fmtCount(viewDetail.viewCount) }}</span>
+              </div>
             </div>
 
-            <div>
-              <label>成果名称</label>
-              <p>
-                {{ viewDetail.title }}
-              </p>
+            <div class="detail-meta-card">
+              <div>
+                <label>发布单位</label>
+                <p>{{ viewDetail.orgName || '-' }}</p>
+              </div>
+              <div>
+                <label>提交人</label>
+                <p>{{ viewDetail.submitterName || viewDetail.submitterUserNo || '-' }}</p>
+              </div>
+              <div>
+                <label>成熟度</label>
+                <p>{{ maturityLabel(viewDetail.maturityLevel) }}</p>
+              </div>
+              <div>
+                <label>发明人</label>
+                <p>{{ inventorNames }}</p>
+              </div>
+              <div class="full">
+                <label>联系方式</label>
+                <p>{{ contactText }}</p>
+              </div>
             </div>
 
-            <div>
-              <label>所属分类</label>
-              <p>
-                {{ viewDetail.categoryName || '-' }}
-              </p>
-            </div>
-
-            <div>
-              <label>发布单位</label>
-              <p>
-                {{ viewDetail.orgName || '-' }}
-              </p>
-            </div>
-
-            <div>
-              <label>提交人</label>
-              <p>
-                {{
-                  viewDetail.submitterName ||
-                    viewDetail.submitterUserNo ||
-                    '-'
-                }}
-              </p>
-            </div>
-
-            <div>
-              <label>状态</label>
-              <p>
-                {{ viewDetail.statusLabel || '-' }}
-              </p>
-            </div>
-
-            <div>
-              <label>成熟度</label>
-              <p>
-                {{ viewDetail.maturityLevel || '-' }}
-              </p>
-            </div>
-
-            <div>
-              <label>浏览量</label>
-              <p>
-                {{ fmtCount(viewDetail.viewCount) }}
-              </p>
-            </div>
-
-            <div>
-              <label>发明人</label>
-              <p>
-                {{ inventorNames }}
-              </p>
-            </div>
-
-            <div>
-              <label>联系方式</label>
-              <p>
-                {{ contactText }}
-              </p>
-            </div>
-
-            <div class="full">
-              <label>创新点</label>
-
-              <ul
-                v-if="innovationPoints.length"
-                class="point-list"
-              >
+            <div class="detail-section">
+              <h4 class="detail-section-title">创新点</h4>
+              <ul v-if="innovationPoints.length" class="point-list">
                 <li
                   v-for="(point, index) in innovationPoints"
                   :key="point?.id ?? `pt-${index}`"
@@ -1587,19 +1575,21 @@ onMounted(() => {
                   {{ fmtPoint(point) }}
                 </li>
               </ul>
-
-              <p v-else>-</p>
+              <p v-else class="detail-empty">-</p>
             </div>
 
-            <div class="full">
-              <label>成果简介</label>
-              <p>
-                {{ viewDetail.techIntro || '-' }}
-              </p>
+            <div class="detail-section">
+              <h4 class="detail-section-title">成果简介</h4>
+              <p class="detail-prose">{{ viewDetail.techIntro || '-' }}</p>
             </div>
 
-            <div v-if="viewDetail.media && viewDetail.media.length" class="full">
-              <label>成果图片</label>
+            <div v-if="viewDetail.techRoute" class="detail-section">
+              <h4 class="detail-section-title">技术路线</h4>
+              <p class="detail-prose">{{ viewDetail.techRoute }}</p>
+            </div>
+
+            <div v-if="viewDetail.media && viewDetail.media.length" class="detail-section">
+              <h4 class="detail-section-title">成果图片</h4>
               <div class="media-grid">
                 <figure v-for="item in viewDetail.media" :key="item.fileId" class="media-card">
                   <img v-if="mediaSrc(item)" :src="mediaSrc(item)" :alt="item.name || '成果图片'" width="148" height="110" loading="lazy" />
@@ -1607,7 +1597,6 @@ onMounted(() => {
                 </figure>
               </div>
             </div>
-
           </template>
         </div>
 
@@ -2095,22 +2084,27 @@ tbody tr:hover {
 }
 
 .modal {
-  width: 650px;
-  max-height: 82vh;
-  overflow-y: auto;
-  border-radius: 10px;
+  width: 780px;
+  max-width: calc(100vw - 48px);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 12px;
   background: white;
   box-shadow:
-    0 25px 80px rgba(20, 40, 70, 0.2);
+    0 25px 80px rgba(20, 40, 70, 0.22);
 }
 
 .modal-header {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 64px;
+  height: 60px;
   padding: 0 24px;
   border-bottom: 1px solid #edf1f5;
+  background: #ffffff;
 }
 
 .modal-header h3 {
@@ -2145,24 +2139,105 @@ tbody tr:hover {
 }
 
 .detail-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 24px;
+}
+
+.detail-hero {
+  padding: 16px 20px;
+  border: 1px solid #e2ebf8;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #f8fbff 0%, #f3f7fd 100%);
+}
+
+.detail-hero-title {
+  margin: 0 0 10px;
+  color: #0f172a;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.detail-hero-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.detail-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px solid #dce5f2;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.detail-chip.status {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.detail-meta-card {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 22px;
-  padding: 26px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 20px;
+  padding: 16px 20px;
+  border: 1px solid #e8eef5;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.detail-section {
+  padding: 16px 20px;
+  border: 1px solid #e8eef5;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.detail-section-title {
+  margin: 0 0 10px;
+  padding-left: 10px;
+  border-left: 3px solid #1677ff;
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.detail-prose {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.8 !important;
+}
+
+.detail-empty {
+  color: #94a3b8;
 }
 
 .detail-content label,
 .modal-form-item label {
   display: block;
-  margin-bottom: 8px;
-  color: #8590a0;
+  margin-bottom: 4px;
+  color: #64748b;
   font-size: 12px;
+  font-weight: 500;
 }
 
 .detail-content p {
   margin: 0;
-  color: #344153;
-  line-height: 1.7;
+  color: #1e293b;
+  font-size: 13.5px;
+  line-height: 1.65;
 }
 
 .full {
@@ -2199,7 +2274,10 @@ tbody tr:hover {
 }
 
 .audit-content {
-  padding: 35px 30px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 28px 26px;
 }
 
 .audit-name {
@@ -2224,11 +2302,13 @@ tbody tr:hover {
 }
 
 .modal-footer {
+  flex-shrink: 0;
   display: flex;
   justify-content: flex-end;
   gap: 12px;
-  padding: 16px 24px;
+  padding: 14px 24px;
   border-top: 1px solid #edf1f5;
+  background: #ffffff;
 }
 
 @media (max-width: 1500px) {
@@ -2243,17 +2323,22 @@ tbody tr:hover {
     gap: 18px 20px;
   }
 }
-.form-modal { width: 880px; max-width: calc(100vw - 48px); max-height: 90vh; display: flex; flex-direction: column; }
-.form-content { overflow-y: auto; padding: 20px 24px; }
-.form-content label { display: block; margin: 12px 0 6px; color: #283447; font-size: 13px; font-weight: 600; }
-.form-content input, .form-content select, .form-content textarea { box-sizing: border-box; width: 100%; padding: 9px 11px; border: 1px solid #dce4ee; border-radius: 5px; font: inherit; }
-.form-content textarea { resize: vertical; }
-.form-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
-.form-section { margin-bottom: 18px; padding-bottom: 8px; border-bottom: 1px solid #edf1f5; }
-.form-section:last-of-type { border-bottom: 0; }
-.form-section h4 { margin: 0 0 8px; color: #1d2b3e; font-size: 14px; }
-.form-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.form-hint { margin: 0 0 10px; color: #7a879a; font-size: 12px; }
+.form-modal { width: 880px; max-width: calc(100vw - 48px); max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
+.form-content { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px; }
+.form-content label { display: block; margin: 12px 0 6px; color: #334155; font-size: 13px; font-weight: 600; }
+.form-content input, .form-content select, .form-content textarea { box-sizing: border-box; width: 100%; padding: 9px 12px; border: 1px solid #d5dfe9; border-radius: 6px; background: #ffffff; color: #1e293b; font: inherit; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+.form-content input:focus, .form-content select:focus, .form-content textarea:focus { outline: none; border-color: #1677ff; box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.12); }
+.form-content input:disabled, .form-content select:disabled { background: #f1f5f9; color: #64748b; cursor: not-allowed; }
+.form-content textarea { resize: vertical; line-height: 1.65; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; }
+.form-section { margin-bottom: 16px; padding: 16px 20px; border: 1px solid #e8eef5; border-radius: 10px; background: #f8fafc; }
+.form-section:last-of-type { margin-bottom: 4px; }
+.form-section h4 { margin: 0 0 6px; padding-left: 10px; border-left: 3px solid #1677ff; color: #0f172a; font-size: 14px; font-weight: 600; }
+.form-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.form-section-head h4 { margin-bottom: 0; }
+.form-section-head .text-button { padding: 4px 10px; border: 1px solid #bfdbfe; border-radius: 6px; background: #eff6ff; font-size: 12px; font-weight: 500; }
+.form-section-head .text-button:hover { background: #dbeafe; }
+.form-hint { margin: 6px 0 10px; color: #7a879a; font-size: 12px; }
 .text-button { border: 0; background: transparent; color: #1677ff; font: inherit; font-size: 13px; cursor: pointer; }
 .text-button.danger { color: #d64545; }
 .upload-btn { position: relative; overflow: hidden; margin: 0; color: #1677ff; font-size: 13px; cursor: pointer; }

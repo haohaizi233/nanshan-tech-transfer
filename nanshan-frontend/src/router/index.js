@@ -215,9 +215,47 @@ const routes = [
 
       {
         path: 'ai',
-        name: 'ai',
         component: AiConfigView,
-        meta: { parent: 'AI 管理', title: 'AI 配置' }
+        redirect: '/admin/ai/overview',
+        meta: { parent: 'AI推荐管理', title: 'AI 推荐运营' },
+        children: [
+          {
+            path: 'overview',
+            name: 'ai-overview',
+            component: () => import('../views/admin/ai/RecommendationOverview.vue'),
+            meta: { parent: 'AI推荐管理', title: '推荐概览' }
+          },
+          {
+            path: 'records',
+            name: 'ai-records',
+            component: () => import('../views/admin/ai/RecommendationRecords.vue'),
+            meta: { parent: 'AI推荐管理', title: '推荐记录' }
+          },
+          {
+            path: 'strategy',
+            name: 'ai-strategy',
+            component: () => import('../views/admin/ai/RecommendationStrategy.vue'),
+            meta: { parent: 'AI推荐管理', title: '推荐策略' }
+          },
+          {
+            path: 'lab',
+            name: 'ai-lab',
+            component: () => import('../views/admin/ai/RecommendationLab.vue'),
+            meta: { parent: 'AI推荐管理', title: '推荐实验室' }
+          },
+          {
+            path: 'feedback',
+            name: 'ai-feedback',
+            component: () => import('../views/admin/ai/RecommendationFeedback.vue'),
+            meta: { parent: 'AI推荐管理', title: '反馈与纠错' }
+          },
+          {
+            path: 'runtime',
+            name: 'ai-runtime',
+            component: () => import('../views/admin/ai/AiRuntimeMonitor.vue'),
+            meta: { parent: 'AI推荐管理', title: '运行监控' }
+          }
+        ]
       },
 
       {
@@ -229,9 +267,47 @@ const routes = [
 
       {
         path: 'system',
-        name: 'system',
         component: SystemView,
-        meta: { parent: '系统管理', title: '系统配置' }
+        redirect: '/admin/system/overview',
+        meta: { parent: '系统管理', title: '系统管理中心' },
+        children: [
+          {
+            path: 'overview',
+            name: 'system-overview',
+            component: () => import('../views/admin/system/SystemOverview.vue'),
+            meta: { parent: '系统管理', title: '系统概况' }
+          },
+          {
+            path: 'administrators',
+            name: 'system-administrators',
+            component: () => import('../views/admin/system/AdministratorManagement.vue'),
+            meta: { parent: '系统管理', title: '管理员管理' }
+          },
+          {
+            path: 'roles',
+            name: 'system-roles',
+            component: () => import('../views/admin/system/RolePermissionManagement.vue'),
+            meta: { parent: '系统管理', title: '角色权限' }
+          },
+          {
+            path: 'config',
+            name: 'system-config',
+            component: () => import('../views/admin/system/PlatformConfiguration.vue'),
+            meta: { parent: '系统管理', title: '平台配置' }
+          },
+          {
+            path: 'integrations',
+            name: 'system-integrations',
+            component: () => import('../views/admin/system/IntegrationManagement.vue'),
+            meta: { parent: '系统管理', title: '第三方服务' }
+          },
+          {
+            path: 'maintenance',
+            name: 'system-maintenance',
+            component: () => import('../views/admin/system/MaintenanceVersion.vue'),
+            meta: { parent: '系统管理', title: '维护与版本' }
+          }
+        ]
       },
 
       {
