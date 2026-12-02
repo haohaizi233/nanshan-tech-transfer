@@ -802,14 +802,24 @@ def submit_recommendation_feedback(user: dict, turn_id: str, body: dict) -> dict
 
         cur.execute(
             """INSERT INTO ai_recommendation_feedback
-               (turn_id, recommendation_id, user_id, result_id, feedback_type, reason_code, comment, status)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, 'pending')
+               (turn_id, recommendation_id, user_id, result_id, feedback_type, reason_code, comment, status, revision, history)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, 'pending', 1, '[]'::jsonb)
                ON CONFLICT (user_id, turn_id) DO UPDATE SET
                  recommendation_id = EXCLUDED.recommendation_id,
                  result_id = EXCLUDED.result_id,
                  feedback_type = EXCLUDED.feedback_type,
                  reason_code = EXCLUDED.reason_code,
                  comment = EXCLUDED.comment,
+                 history = COALESCE(ai_recommendation_feedback.history, '[]'::jsonb) || jsonb_build_array(
+                     jsonb_build_object(
+                         'revision', COALESCE(ai_recommendation_feedback.revision, 1),
+                         'status', ai_recommendation_feedback.status,
+                         'rootCause', ai_recommendation_feedback.root_cause,
+                         'resolutionNote', ai_recommendation_feedback.resolution_note,
+                         'feedbackType', ai_recommendation_feedback.feedback_type,
+                         'reasonCode', ai_recommendation_feedback.reason_code
+                     )
+                 ),
                  revision = COALESCE(ai_recommendation_feedback.revision, 1) + 1,
                  status = 'pending',
                  updated_at = NOW()
@@ -998,7 +1008,8 @@ def list_eval_samples() -> dict[str, Any]:
 def get_ai_funnel(days: int = 7) -> dict[str, Any]:
     window_days = max(1, min(90, int(days or 7)))
     since = datetime.now(UTC) - timedelta(days=window_days)
-    requested = completed = with_results = impressions = clicks = 0
+    requested = completed = with_results = impressions = clicks = cooperations = 0
+    data_status = "ok"
     try:
         with get_cursor() as cur:
             cur.execute(
@@ -1013,7 +1024,7 @@ def get_ai_funnel(days: int = 7) -> dict[str, Any]:
                     if isinstance(cards, list) and len(cards) > 0:
                         with_results += 1
             cur.execute(
-                """SELECT event_name, COUNT(DISTINCT metadata->>'turnId') AS cnt
+                """SELECT event_name, COUNT(DISTINCT COALESCE(metadata->>'recommendationId', metadata->>'turnId')) AS cnt
                    FROM product_event
                    WHERE created_at >= %s AND event_name IN ('recommendation_impression', 'ai_result_clicked')
                    GROUP BY event_name""",
@@ -1024,15 +1035,24 @@ def get_ai_funnel(days: int = 7) -> dict[str, Any]:
                     impressions = int(r["cnt"] or 0)
                 elif r["event_name"] == "ai_result_clicked":
                     clicks = int(r["cnt"] or 0)
+            cur.execute("SELECT to_regclass('ai_cooperation_attribution') AS rel")
+            if (cur.fetchone() or {}).get("rel"):
+                cur.execute(
+                    "SELECT COUNT(DISTINCT cooperation_id) AS cnt FROM ai_cooperation_attribution WHERE attributed_at >= %s",
+                    (since,),
+                )
+                cooperations = int((cur.fetchone() or {}).get("cnt") or 0)
     except Exception:
-        pass
+        data_status = "degraded"
 
     return {
         "windowDays": window_days,
+        "cohortWindowDays": window_days,
+        "dataStatus": data_status,
         "stages": [
-            {"key": "requested", "label": "发起推荐", "count": requested, "collected": True},
-            {"key": "completed", "label": "成功获得推荐", "count": completed, "collected": True},
-            {"key": "with_results", "label": "返回有效卡片", "count": with_results, "collected": True},
+            {"key": "requested", "label": "发起推荐", "count": requested, "collected": data_status == "ok"},
+            {"key": "completed", "label": "成功获得推荐", "count": completed, "collected": data_status == "ok"},
+            {"key": "with_results", "label": "返回有效卡片", "count": with_results, "collected": data_status == "ok"},
             {
                 "key": "impression",
                 "label": "实际曝光",
@@ -1040,6 +1060,12 @@ def get_ai_funnel(days: int = 7) -> dict[str, Any]:
                 "collected": impressions > 0,
             },
             {"key": "clicked", "label": "点击推荐", "count": clicks if clicks > 0 else None, "collected": clicks > 0},
+            {
+                "key": "cooperation",
+                "label": "发起合作归因",
+                "count": cooperations if cooperations > 0 else None,
+                "collected": cooperations > 0,
+            },
         ],
     }
 

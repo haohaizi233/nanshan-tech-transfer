@@ -5,6 +5,7 @@ import hashlib
 import ipaddress
 import json
 import uuid
+from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 from psycopg2.extras import Json
@@ -360,13 +361,21 @@ def renew_run(run):
 
 
 def update_stage(run, stage, sequence):
+    trace_entry = json.dumps(
+        [{"stage": stage, "seq": int(sequence) + 1, "at": datetime.now(UTC).isoformat()}],
+        ensure_ascii=False,
+    )
     with get_cursor(commit=True) as cur:
         if not _owned_run(cur, run):
             return False
         cur.execute(
-            """UPDATE ai_chat_turn SET stage = %s, stage_seq = %s, updated_at = clock_timestamp()
+            """UPDATE ai_chat_turn
+                       SET stage = %s,
+                           stage_seq = %s,
+                           stage_traces = COALESCE(stage_traces, '[]'::jsonb) || %s::jsonb,
+                           updated_at = clock_timestamp()
                        WHERE id = %s AND stage_seq < %s""",
-            (stage, sequence + 1, run["id"], sequence + 1),
+            (stage, sequence + 1, trace_entry, run["id"], sequence + 1),
         )
         return True
 

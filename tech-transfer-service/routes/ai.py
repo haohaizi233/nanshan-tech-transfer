@@ -91,11 +91,35 @@ def card_view_counts(body: AiCardViewCountsRequest, user: dict = Depends(identit
 
 @router.post("/ai/cards/click")
 def ai_card_clicked(body: AiCardClickRequest, user: dict = Depends(identity)):
-    """R9.1 AI 推荐结果点击采集（R9.4 归因分母的分子来源）。
-
-    仅接收/落库结构化归因字段；自由文本在 schema 层即被拒绝，元数据白名单二次收敛。
-    """
+    """R9.1 AI 推荐结果点击采集（R9.4 归因分母的分子来源，校验用户归属与推荐卡片一致性）。"""
+    from core.errors import bad_request, not_found
+    from db import get_cursor
     from modules.analytics.service import record_product_event
+
+    rec_id = None
+    if body.turnId and not str(body.turnId).startswith("match-"):
+        with get_cursor() as cur:
+            cur.execute(
+                """SELECT id, recommendation_id, cards
+                   FROM ai_chat_turn
+                   WHERE user_id = %s AND (turn_id = %s OR recommendation_id = %s)
+                   LIMIT 1""",
+                (user["userId"], body.turnId, body.turnId),
+            )
+            turn = cur.fetchone()
+            if not turn:
+                raise not_found("推荐记录不存在或无权归因")
+            rec_id = turn.get("recommendation_id") or f"rec-{turn['id']}"
+            cards = turn.get("cards") if isinstance(turn.get("cards"), list) else []
+            if cards:
+                matched = any(
+                    isinstance(c, dict)
+                    and str(c.get("id")) == str(body.targetId)
+                    and (not c.get("card_type") or c.get("card_type") == body.targetType)
+                    for c in cards
+                )
+                if not matched:
+                    raise bad_request("点击目标不属于当前推荐结果")
 
     record_product_event(
         "ai_result_clicked",
@@ -105,11 +129,12 @@ def ai_card_clicked(body: AiCardClickRequest, user: dict = Depends(identity)):
         metadata={
             "source": "api",
             "turnId": body.turnId,
+            "recommendationId": rec_id or body.turnId,
             "position": body.position,
             "targetType": body.targetType,
         },
     )
-    return success({"ok": True})
+    return success({"ok": True, "recommendationId": rec_id or body.turnId})
 
 
 # ── 成果评估（异步任务）──────────────────────────────────────
