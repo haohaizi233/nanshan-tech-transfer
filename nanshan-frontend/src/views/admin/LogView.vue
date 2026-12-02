@@ -2,19 +2,9 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 
 import { api } from '../../api/client'
-import { actionLabel } from '../../utils/auditLabels.js'
+import { actionLabel, resourceTypeLabel } from '../../utils/auditLabels.js'
 
 const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 16) : '-')
-
-const RESOURCE_TYPE_LABELS = {
-  achievement: '成果',
-  demand: '需求',
-  institution: '机构',
-  cooperation_intent: '合作意向',
-  user: '用户',
-  content_sensitive_word: '过滤关键词',
-  content_report: '举报单'
-}
 
 const targetTypeOptions = [
   { value: 'achievement', label: '成果' },
@@ -162,7 +152,7 @@ const pages = computed(() => {
 
 const actionText = (action) => actionLabel(action)
 
-const resourceTypeText = (type) => RESOURCE_TYPE_LABELS[type] || type || '-'
+const resourceTypeText = (type) => resourceTypeLabel(type)
 
 const displayText = (value) => {
   if (value === null || value === undefined || value === '') {
