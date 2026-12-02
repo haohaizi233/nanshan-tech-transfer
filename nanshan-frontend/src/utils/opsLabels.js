@@ -10,7 +10,17 @@ export const DETAIL_KEY_LABELS = {
   tlsMode: '加密方式',
   fromName: '发件人名称',
   miniappConfigured: '小程序认证已配置',
-  webConfigured: '网页认证已配置',
+  miniappEnabled: '小程序登录',
+  appidConfigured: 'AppID 已配置',
+  appidMasked: '小程序 AppID',
+  secretConfigured: 'AppSecret',
+  webConfigured: '网页扫码登录',
+  webEnabled: '网页扫码启用',
+  wechatHealthStatus: '凭证验证',
+  loginToday: '今日登录',
+  loginSuccessToday: '登录成功',
+  loginFailedToday: '登录失败',
+  boundUsers: '已绑定用户',
   agentConfigured: 'Agent 已配置',
   featureEnabled: 'AI 功能已启用',
   chatRunsEnabled: '持久化对话已启用',
@@ -63,4 +73,40 @@ export function formatDetailValue(val) {
     return VALUE_MAP[val]
   }
   return String(val)
+}
+
+export function formatMetricValue(val) {
+  if (val === null || val === undefined) return '暂无统计数据'
+  return String(val)
+}
+
+export function formatCheckTime(iso) {
+  if (!iso) return '尚未检测'
+  return String(iso).replace('T', ' ').slice(0, 19)
+}
+
+export function resolveWechatCardState(item, checkResult = null, isChecking = false) {
+  const health = checkResult || item?.health || {}
+  const status = health.status || (!item?.configured ? 'not_configured' : !item?.enabled ? 'disabled' : 'unverified')
+  const errCode = health.errorCode || null
+
+  if (isChecking) {
+    return { tone: 'info', label: '检测中…', verifyLabel: '检测中…' }
+  }
+  if (!item?.configured || status === 'not_configured') {
+    return { tone: 'neutral', label: '未配置', verifyLabel: '未配置' }
+  }
+  if (!item?.enabled || status === 'disabled') {
+    return { tone: 'neutral', label: '已配置未启用', verifyLabel: '未启用' }
+  }
+  if (status === 'healthy') {
+    return { tone: 'success', label: '已启用 · 正常', verifyLabel: '正常' }
+  }
+  if (status === 'unverified') {
+    return { tone: 'info', label: '已启用 · 待检测', verifyLabel: '待检测' }
+  }
+  if (errCode === 'INVALID_APPID' || errCode === 'INVALID_SECRET') {
+    return { tone: 'danger', label: '凭证无效', verifyLabel: '凭证无效' }
+  }
+  return { tone: 'warning', label: '网络/服务异常', verifyLabel: health.message || '异常' }
 }
