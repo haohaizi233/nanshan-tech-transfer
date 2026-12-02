@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import time
 from datetime import UTC, datetime, timedelta
@@ -19,16 +18,103 @@ from modules.analytics.service import record_product_event
 from modules.audit.service import record as audit_record
 
 STRATEGY_PARAM_SPECS: list[dict[str, Any]] = [
-    {"key": "titleWeight", "group": "召回策略", "label": "标题命中权重", "type": "int", "min": 1, "max": 20, "default": 5, "desc": "成果/需求标题命中词条的加权分值"},
-    {"key": "bodyWeight", "group": "召回策略", "label": "正文命中权重", "type": "int", "min": 1, "max": 15, "default": 3, "desc": "摘要/技术简介命中词条的加权分值"},
-    {"key": "originalTermMultiplier", "group": "召回策略", "label": "原始词乘数", "type": "int", "min": 1, "max": 5, "default": 2, "desc": "用户原始技术词的权重乘数"},
-    {"key": "expandedTermMultiplier", "group": "召回策略", "label": "扩展词乘数", "type": "int", "min": 1, "max": 5, "default": 1, "desc": "同义词/行业扩展词的权重乘数"},
-    {"key": "maxExpandedTerms", "group": "召回策略", "label": "最大扩展词数量", "type": "int", "min": 0, "max": 12, "default": 4, "desc": "单次查询最多注入的扩展词数量"},
-    {"key": "candidateLimit", "group": "召回策略", "label": "候选池规模", "type": "int", "min": 5, "max": 50, "default": 20, "desc": "PostgreSQL 召回阶段进入重排的候选上限"},
-    {"key": "defaultTopK", "group": "推荐输出", "label": "默认返回数量", "type": "int", "min": 1, "max": 10, "default": 5, "desc": "单轮默认返回的推荐卡片数量"},
-    {"key": "maxTopK", "group": "推荐输出", "label": "最大返回数量", "type": "int", "min": 1, "max": 20, "default": 10, "desc": "单轮允许返回的最大推荐卡片数量"},
-    {"key": "enableLlmRerank", "group": "降级与重排", "label": "启用 LLM 语义重排", "type": "bool", "default": True, "desc": "关闭或预算不足时自动走确定性规则排序"},
-    {"key": "fallbackMode", "group": "降级与重排", "label": "降级排序策略", "type": "enum", "options": ["deterministic_score", "latest_published"], "default": "deterministic_score", "desc": "模型不可用时的确定性降级方式"},
+    {
+        "key": "titleWeight",
+        "group": "召回策略",
+        "label": "标题命中权重",
+        "type": "int",
+        "min": 1,
+        "max": 20,
+        "default": 5,
+        "desc": "成果/需求标题命中词条的加权分值",
+    },
+    {
+        "key": "bodyWeight",
+        "group": "召回策略",
+        "label": "正文命中权重",
+        "type": "int",
+        "min": 1,
+        "max": 15,
+        "default": 3,
+        "desc": "摘要/技术简介命中词条的加权分值",
+    },
+    {
+        "key": "originalTermMultiplier",
+        "group": "召回策略",
+        "label": "原始词乘数",
+        "type": "int",
+        "min": 1,
+        "max": 5,
+        "default": 2,
+        "desc": "用户原始技术词的权重乘数",
+    },
+    {
+        "key": "expandedTermMultiplier",
+        "group": "召回策略",
+        "label": "扩展词乘数",
+        "type": "int",
+        "min": 1,
+        "max": 5,
+        "default": 1,
+        "desc": "同义词/行业扩展词的权重乘数",
+    },
+    {
+        "key": "maxExpandedTerms",
+        "group": "召回策略",
+        "label": "最大扩展词数量",
+        "type": "int",
+        "min": 0,
+        "max": 12,
+        "default": 4,
+        "desc": "单次查询最多注入的扩展词数量",
+    },
+    {
+        "key": "candidateLimit",
+        "group": "召回策略",
+        "label": "候选池规模",
+        "type": "int",
+        "min": 5,
+        "max": 50,
+        "default": 20,
+        "desc": "PostgreSQL 召回阶段进入重排的候选上限",
+    },
+    {
+        "key": "defaultTopK",
+        "group": "推荐输出",
+        "label": "默认返回数量",
+        "type": "int",
+        "min": 1,
+        "max": 10,
+        "default": 5,
+        "desc": "单轮默认返回的推荐卡片数量",
+    },
+    {
+        "key": "maxTopK",
+        "group": "推荐输出",
+        "label": "最大返回数量",
+        "type": "int",
+        "min": 1,
+        "max": 20,
+        "default": 10,
+        "desc": "单轮允许返回的最大推荐卡片数量",
+    },
+    {
+        "key": "enableLlmRerank",
+        "group": "降级与重排",
+        "label": "启用 LLM 语义重排",
+        "type": "bool",
+        "default": True,
+        "desc": "关闭或预算不足时自动走确定性规则排序",
+    },
+    {
+        "key": "fallbackMode",
+        "group": "降级与重排",
+        "label": "降级排序策略",
+        "type": "enum",
+        "options": ["deterministic_score", "latest_published"],
+        "default": "deterministic_score",
+        "desc": "模型不可用时的确定性降级方式",
+    },
 ]
 
 STRATEGY_PARAM_MAP = {p["key"]: p for p in STRATEGY_PARAM_SPECS}
@@ -135,7 +221,9 @@ def update_strategy_draft(actor: dict, strategy_id: int, body: dict, request_id:
         if row["status"] not in ("draft", "testing"):
             raise conflict("仅草稿或测试中的策略允许修改参数")
         name = str(body.get("name") or row["name"]).strip()[:120]
-        reason = str(body.get("changeReason") if "changeReason" in body else row.get("change_reason") or "").strip()[:255]
+        reason = str(body.get("changeReason") if "changeReason" in body else row.get("change_reason") or "").strip()[
+            :255
+        ]
         ok, errs, cleaned = validate_strategy_params(body.get("params") or row.get("params"))
         if not ok:
             raise bad_request("；".join(errs))
@@ -318,7 +406,9 @@ def update_taxonomy(actor: dict, term_id: int, body: dict, request_id: str | Non
         category = str(body.get("category") or row["category"]).strip()[:64]
         rel = str(body.get("relationType") or row["relation_type"]).strip()
         synonyms = _norm_terms(body["synonyms"]) if "synonyms" in body else (row.get("synonyms") or [])
-        related_terms = _norm_terms(body["relatedTerms"]) if "relatedTerms" in body else (row.get("related_terms") or [])
+        related_terms = (
+            _norm_terms(body["relatedTerms"]) if "relatedTerms" in body else (row.get("related_terms") or [])
+        )
         en_abbr = str(body.get("enAbbr") if "enAbbr" in body else row.get("en_abbr") or "").strip()[:64]
         en_name = str(body.get("enName") if "enName" in body else row.get("en_name") or "").strip()[:160]
         enabled = bool(body["enabled"]) if "enabled" in body else bool(row.get("enabled"))
@@ -381,7 +471,12 @@ def _expand_query_terms(query: str, max_expanded: int = 4) -> dict[str, Any]:
                 cand_pool.append(t["en_abbr"])
             if any(c.lower() in q_lower for c in cand_pool if c):
                 matched_rules.append(f"{t['standard_term']} ({t['category']})")
-                for ext in [t["standard_term"], *(t.get("synonyms") or []), *(t.get("related_terms") or []), t.get("en_abbr") or ""]:
+                for ext in [
+                    t["standard_term"],
+                    *(t.get("synonyms") or []),
+                    *(t.get("related_terms") or []),
+                    t.get("en_abbr") or "",
+                ]:
                     ext_s = str(ext).strip()
                     if ext_s and ext_s.lower() not in seen and len(expanded) < max_expanded:
                         seen.add(ext_s.lower())
@@ -540,7 +635,15 @@ def run_lab_comparison(actor: dict, body: dict, request_id: str | None = None) -
         cur.execute(
             """INSERT INTO ai_lab_run (run_type, query_text, scene, strategy_a_id, strategy_b_id, result_payload, latency_ms, created_by)
                VALUES ('comparison', %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-            (query, scene, strat_a["id"], strat_b["id"], Json(payload), res_a["latencyMs"] + res_b["latencyMs"], actor["userId"]),
+            (
+                query,
+                scene,
+                strat_a["id"],
+                strat_b["id"],
+                Json(payload),
+                res_a["latencyMs"] + res_b["latencyMs"],
+                actor["userId"],
+            ),
         )
         run_row = cur.fetchone()
     return {
@@ -747,7 +850,9 @@ def handle_feedback(actor: dict, fb_id: int, body: dict, request_id: str | None 
     return {"id": updated["id"], "status": updated["status"], "rootCause": updated["root_cause"]}
 
 
-def create_eval_sample_from_feedback(actor: dict, fb_id: int, body: dict, request_id: str | None = None) -> dict[str, Any]:
+def create_eval_sample_from_feedback(
+    actor: dict, fb_id: int, body: dict, request_id: str | None = None
+) -> dict[str, Any]:
     grade = int(body.get("relevanceGrade", 2))
     if grade < 0 or grade > 3:
         raise bad_request("相关性等级须为 0~3")
@@ -839,7 +944,12 @@ def get_ai_funnel(days: int = 7) -> dict[str, Any]:
             {"key": "requested", "label": "发起推荐", "count": requested, "collected": True},
             {"key": "completed", "label": "成功获得推荐", "count": completed, "collected": True},
             {"key": "with_results", "label": "返回有效卡片", "count": with_results, "collected": True},
-            {"key": "impression", "label": "实际曝光", "count": impressions if impressions > 0 else None, "collected": impressions > 0},
+            {
+                "key": "impression",
+                "label": "实际曝光",
+                "count": impressions if impressions > 0 else None,
+                "collected": impressions > 0,
+            },
             {"key": "clicked", "label": "点击推荐", "count": clicks if clicks > 0 else None, "collected": clicks > 0},
         ],
     }

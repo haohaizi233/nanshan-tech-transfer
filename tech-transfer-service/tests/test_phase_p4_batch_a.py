@@ -121,7 +121,9 @@ def test_ai_overview_honest_nulls_and_records(monkeypatch):
     from modules.recommendation_ops import service as rec_svc
 
     monkeypatch.setattr(rec_svc, "get_cursor", _fake_cursor)
-    monkeypatch.setattr(rec_svc, "get_operational_metrics", lambda days: {"requestClickRate": None, "impressionClickRate": None})
+    monkeypatch.setattr(
+        rec_svc, "get_operational_metrics", lambda days: {"requestClickRate": None, "impressionClickRate": None}
+    )
     monkeypatch.setattr(health_diagnostics, "collect_ai_chat_health", lambda: {"readiness": {"aiChatReady": False}})
 
     app.dependency_overrides[admin_identity] = _admin_user

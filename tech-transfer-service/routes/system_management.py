@@ -154,17 +154,23 @@ def admin_system_config_draft_create(body: dict = Depends(json_body), admin: dic
 
 
 @router.patch("/admin/system/config/drafts/{draft_id}", tags=["admin-system"])
-def admin_system_config_draft_update(draft_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
+def admin_system_config_draft_update(
+    draft_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+):
     return success(update_config_draft(admin, draft_id, body, request_id=get_request_id()))
 
 
 @router.post("/admin/system/config/drafts/{draft_id}/publish", tags=["admin-system"])
-def admin_system_config_draft_publish(draft_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
+def admin_system_config_draft_publish(
+    draft_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+):
     return success(publish_config_draft(admin, draft_id, body, request_id=get_request_id()))
 
 
 @router.post("/admin/system/config/versions/{version_id}/rollback", tags=["admin-system"])
-def admin_system_config_rollback(version_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
+def admin_system_config_rollback(
+    version_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+):
     return success(rollback_config_version(admin, version_id, body.get("reason") or "", request_id=get_request_id()))
 
 
@@ -189,5 +195,7 @@ def admin_system_maintenance_create(body: dict = Depends(json_body), admin: dict
 
 
 @router.patch("/admin/system/maintenance/{notice_id}", tags=["admin-system"])
-def admin_system_maintenance_update(notice_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
+def admin_system_maintenance_update(
+    notice_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+):
     return success(update_maintenance_notice(admin, notice_id, body, request_id=get_request_id()))

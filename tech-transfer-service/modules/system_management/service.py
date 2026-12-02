@@ -67,9 +67,7 @@ def _probe_db_latency_and_extra() -> dict[str, Any]:
                 pass
 
             try:
-                cur.execute(
-                    "SELECT to_regclass('content_sensitive_word') AS w, to_regclass('content_report') AS r"
-                )
+                cur.execute("SELECT to_regclass('content_sensitive_word') AS w, to_regclass('content_report') AS r")
                 mod_row = cur.fetchone() or {}
                 info["contentModerationReady"] = bool(mod_row.get("w") and mod_row.get("r"))
             except Exception:
@@ -123,11 +121,7 @@ def _read_version_payload() -> dict[str, Any]:
         except ValueError:
             compatible = False
 
-    commit = (
-        os.getenv("BUILD_COMMIT", "").strip()
-        or os.getenv("GIT_COMMIT", "").strip()
-        or "unreported"
-    )
+    commit = os.getenv("BUILD_COMMIT", "").strip() or os.getenv("GIT_COMMIT", "").strip() or "unreported"
     build_time = os.getenv("BUILD_TIME", "").strip() or "unreported"
     return {
         "backend": {

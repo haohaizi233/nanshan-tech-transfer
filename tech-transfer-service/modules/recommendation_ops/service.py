@@ -85,10 +85,10 @@ def get_ai_overview(days: Any = 7) -> dict[str, Any]:
 
     labels = [(start_date + timedelta(days=i)).strftime("%m-%d") for i in range(window_days)]
     date_keys = [(start_date + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(window_days)]
-    daily_requests = {k: 0 for k in date_keys}
-    daily_completed = {k: 0 for k in date_keys}
-    daily_with_results = {k: 0 for k in date_keys}
-    daily_failed = {k: 0 for k in date_keys}
+    daily_requests = dict.fromkeys(date_keys, 0)
+    daily_completed = dict.fromkeys(date_keys, 0)
+    daily_with_results = dict.fromkeys(date_keys, 0)
+    daily_failed = dict.fromkeys(date_keys, 0)
 
     request_count = 0
     completed_count = 0
@@ -132,7 +132,11 @@ def get_ai_overview(days: Any = 7) -> dict[str, Any]:
                         if day_key in daily_failed:
                             daily_failed[day_key] += 1
 
-                    if hasattr(created, "timestamp") and hasattr(updated, "timestamp") and norm in ("completed", "no_results"):
+                    if (
+                        hasattr(created, "timestamp")
+                        and hasattr(updated, "timestamp")
+                        and norm in ("completed", "no_results")
+                    ):
                         delta_ms = max(0.0, (updated - created).total_seconds() * 1000.0)
                         if delta_ms > 0:
                             latencies_ms.append(delta_ms)
@@ -244,7 +248,11 @@ def list_ai_recommendations(
                 created = r.get("created_at")
                 updated = r.get("updated_at")
                 latency_ms = None
-                if hasattr(created, "timestamp") and hasattr(updated, "timestamp") and norm_status in ("completed", "no_results"):
+                if (
+                    hasattr(created, "timestamp")
+                    and hasattr(updated, "timestamp")
+                    and norm_status in ("completed", "no_results")
+                ):
                     delta = round(max(0.0, (updated - created).total_seconds() * 1000.0), 1)
                     if delta > 0:
                         latency_ms = delta
