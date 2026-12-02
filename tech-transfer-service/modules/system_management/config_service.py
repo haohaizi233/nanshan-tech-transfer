@@ -15,6 +15,7 @@ from threading import Lock
 from typing import Any
 from urllib.parse import urlparse
 
+from fastapi import Request
 from psycopg2.extras import Json
 
 from config import settings
@@ -27,6 +28,7 @@ from modules.identity.wechat import (
     get_wechat_miniapp_config_status,
     get_wechat_web_config_status,
 )
+from modules.security.step_up import require_admin_step_up
 
 CONFIG_SCHEMA: list[dict[str, Any]] = [
     {
@@ -242,7 +244,13 @@ def update_config_draft(actor: dict, draft_id: int, body: dict, request_id: str 
     return _format_cfg_row(updated)
 
 
-def publish_config_draft(actor: dict, draft_id: int, body: dict, request_id: str | None = None) -> dict[str, Any]:
+def publish_config_draft(
+    actor: dict,
+    draft_id: int,
+    body: dict,
+    request_id: str | None = None,
+    request: Request | None = None,
+) -> dict[str, Any]:
     reason = str(body.get("changeReason") or "").strip()[:255]
     with get_cursor(commit=True) as cur:
         cur.execute("SELECT * FROM platform_config_version WHERE id = %s FOR UPDATE", (draft_id,))
@@ -251,6 +259,15 @@ def publish_config_draft(actor: dict, draft_id: int, body: dict, request_id: str
             raise not_found("配置草稿不存在")
         if draft["status"] != "draft":
             raise conflict("仅草稿状态的配置可发布")
+
+        step_up_row = require_admin_step_up(
+            cur,
+            request,
+            actor,
+            purpose="admin_config_publish",
+            target_resource=draft_id,
+            body=body,
+        )
 
         cur.execute(
             "UPDATE platform_config_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'"
@@ -271,7 +288,7 @@ def publish_config_draft(actor: dict, draft_id: int, body: dict, request_id: str
             resource_id=draft_id,
             actor_user_id=actor["userId"],
             actor_user_no=actor.get("userNo", ""),
-            details={"versionNo": pub_ver, "reason": reason},
+            details={"versionNo": pub_ver, "reason": reason, "stepUpGrantId": step_up_row.get("id")},
             request_id=request_id,
             cur=cur,
         )
@@ -279,7 +296,12 @@ def publish_config_draft(actor: dict, draft_id: int, body: dict, request_id: str
 
 
 def rollback_config_version(
-    actor: dict, version_id: int, reason: str = "", request_id: str | None = None
+    actor: dict,
+    version_id: int,
+    reason: str = "",
+    request_id: str | None = None,
+    request: Request | None = None,
+    body: dict | None = None,
 ) -> dict[str, Any]:
     with get_cursor(commit=True) as cur:
         cur.execute("SELECT * FROM platform_config_version WHERE id = %s FOR UPDATE", (version_id,))
@@ -288,6 +310,15 @@ def rollback_config_version(
             raise not_found("目标配置版本不存在")
         if target["status"] == "draft":
             raise bad_request("不能直接回滚到草稿状态")
+
+        step_up_row = require_admin_step_up(
+            cur,
+            request,
+            actor,
+            purpose="admin_config_rollback",
+            target_resource=version_id,
+            body=body,
+        )
 
         cur.execute(
             "UPDATE platform_config_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'"
@@ -305,7 +336,11 @@ def rollback_config_version(
             resource_id=version_id,
             actor_user_id=actor["userId"],
             actor_user_no=actor.get("userNo", ""),
-            details={"versionNo": restored["version_no"], "reason": reason[:200]},
+            details={
+                "versionNo": restored["version_no"],
+                "reason": reason[:200],
+                "stepUpGrantId": step_up_row.get("id"),
+            },
             request_id=request_id,
             cur=cur,
         )

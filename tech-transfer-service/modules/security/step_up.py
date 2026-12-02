@@ -110,6 +110,76 @@ SECURITY_OPERATION_POLICIES: dict[str, SecurityOperationPolicy] = {
         allowed_methods=("password",),
         max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
     ),
+    "admin_grant": SecurityOperationPolicy(
+        purpose="admin_grant",
+        requires_step_up=True,
+        requires_target_binding=True,
+        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
+        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
+    ),
+    "admin_update": SecurityOperationPolicy(
+        purpose="admin_update",
+        requires_step_up=True,
+        requires_target_binding=True,
+        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
+        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
+    ),
+    "admin_disable": SecurityOperationPolicy(
+        purpose="admin_disable",
+        requires_step_up=True,
+        requires_target_binding=True,
+        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
+        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
+    ),
+    "admin_enable": SecurityOperationPolicy(
+        purpose="admin_enable",
+        requires_step_up=True,
+        requires_target_binding=True,
+        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
+        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
+    ),
+    "admin_revoke_sessions": SecurityOperationPolicy(
+        purpose="admin_revoke_sessions",
+        requires_step_up=True,
+        requires_target_binding=True,
+        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
+        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
+    ),
+    "admin_role_update": SecurityOperationPolicy(
+        purpose="admin_role_update",
+        requires_step_up=True,
+        requires_target_binding=True,
+        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
+        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
+    ),
+    "admin_config_publish": SecurityOperationPolicy(
+        purpose="admin_config_publish",
+        requires_step_up=True,
+        requires_target_binding=True,
+        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
+        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
+    ),
+    "admin_config_rollback": SecurityOperationPolicy(
+        purpose="admin_config_rollback",
+        requires_step_up=True,
+        requires_target_binding=True,
+        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
+        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
+    ),
+    "admin_ai_strategy_publish": SecurityOperationPolicy(
+        purpose="admin_ai_strategy_publish",
+        requires_step_up=True,
+        requires_target_binding=True,
+        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
+        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
+    ),
+    "admin_ai_strategy_rollback": SecurityOperationPolicy(
+        purpose="admin_ai_strategy_rollback",
+        requires_step_up=True,
+        requires_target_binding=True,
+        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
+        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
+    ),
 }
 
 
@@ -329,13 +399,19 @@ def _get_verified_contact_for_step_up(cur: Any, user_id: int, contact_type: str)
 
 
 def _target_label(purpose: str) -> str:
-    return "目标手机号" if purpose in {"bind_phone", "rebind_phone"} else "目标邮箱地址"
+    if purpose in {"bind_phone", "rebind_phone"}:
+        return "目标手机号"
+    if purpose.startswith("admin_"):
+        return "目标操作对象"
+    return "目标邮箱地址"
 
 
 def _normalize_target_contact(purpose: str, target_contact: str | None) -> str | None:
     raw = (target_contact or "").strip()
     if not raw:
         return None
+    if purpose.startswith("admin_"):
+        return f"target:{purpose}:{raw.lower()}"
     if purpose in {"bind_email", "rebind_email"} or (purpose not in {"bind_phone", "rebind_phone"} and "@" in raw):
         return str(normalize_email(raw))
     if purpose in {"bind_phone", "rebind_phone"}:
@@ -1125,3 +1201,31 @@ def validate_step_up_grant(
             raise BizError("TT_COMMON_40301", "二次身份认证凭证已被使用", 403)
 
     return dict(row)
+
+
+def require_admin_step_up(
+    cur: Any,
+    request: Request | None,
+    actor: dict[str, Any],
+    *,
+    purpose: str,
+    target_resource: Any,
+    body: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """管理端高危操作强制二次身份认证与一次性消费。"""
+    grant_token = ""
+    if request is not None:
+        grant_token = str(request.headers.get("X-Step-Up-Grant") or "").strip()
+    if not grant_token and isinstance(body, dict):
+        grant_token = str(body.get("stepUpGrant") or "").strip()
+
+    session_ctx = session_context_from_request(request, int(actor["userId"])) if request is not None else None
+    return validate_step_up_grant(
+        cur,
+        user_id=int(actor["userId"]),
+        grant_token=grant_token,
+        purpose=purpose,
+        session_ctx=session_ctx,
+        target_contact=str(target_resource),
+        consume=True,
+    )

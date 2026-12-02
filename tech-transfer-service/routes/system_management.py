@@ -44,6 +44,22 @@ router = APIRouter(prefix="/api/tech-transfer/v1")
 # ── 系统概况 & 版本迁移（Batch A）────────────────────────────
 
 
+@router.get("/admin/me/permissions", tags=["admin-system"])
+def admin_me_permissions(admin: dict = Depends(admin_identity)):
+    return success(
+        {
+            "userId": admin["userId"],
+            "userNo": admin.get("userNo", ""),
+            "roleCode": admin.get("roleCode", "super_admin"),
+            "permissions": admin.get("permissions", ["*"]),
+            "dataScope": admin.get("dataScope", "all"),
+            "isSuperAdmin": bool(admin.get("isSuperAdmin", False)),
+            "authorizationVersion": int(admin.get("authorizationVersion", 1)),
+            "organizationIds": admin.get("organizationIds", []),
+        }
+    )
+
+
 @router.get("/admin/system/overview", tags=["admin-system"])
 def admin_system_overview(forceRefresh: bool = False, admin: dict = Depends(admin_identity)):
     return success(get_system_overview(force_refresh=forceRefresh))
@@ -88,8 +104,10 @@ def admin_system_roles_create(body: dict = Depends(json_body), admin: dict = Dep
 
 
 @router.patch("/admin/system/roles/{role_code}", tags=["admin-system"])
-def admin_system_roles_update(role_code: str, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
-    return success(update_role(admin, role_code, body, request_id=get_request_id()))
+def admin_system_roles_update(
+    role_code: str, request: Request, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+):
+    return success(update_role(admin, role_code, body, request_id=get_request_id(), request=request))
 
 
 @router.get("/admin/system/administrators", tags=["admin-system"])
@@ -106,8 +124,8 @@ def admin_system_admins_list(request: Request, admin: dict = Depends(admin_ident
 
 
 @router.post("/admin/system/administrators", status_code=201, tags=["admin-system"])
-def admin_system_admins_grant(body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
-    return success(grant_administrator(admin, body, request_id=get_request_id()))
+def admin_system_admins_grant(request: Request, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
+    return success(grant_administrator(admin, body, request_id=get_request_id(), request=request))
 
 
 @router.get("/admin/system/administrators/{user_id}", tags=["admin-system"])
@@ -116,23 +134,37 @@ def admin_system_admins_detail(user_id: int, admin: dict = Depends(admin_identit
 
 
 @router.patch("/admin/system/administrators/{user_id}", tags=["admin-system"])
-def admin_system_admins_update(user_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
-    return success(update_administrator(admin, user_id, body, request_id=get_request_id()))
+def admin_system_admins_update(
+    user_id: int, request: Request, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+):
+    return success(update_administrator(admin, user_id, body, request_id=get_request_id(), request=request))
 
 
 @router.post("/admin/system/administrators/{user_id}/disable", tags=["admin-system"])
-def admin_system_admins_disable(user_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
-    return success(disable_administrator(admin, user_id, body.get("reason") or "", request_id=get_request_id()))
+def admin_system_admins_disable(
+    user_id: int, request: Request, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+):
+    return success(
+        disable_administrator(
+            admin, user_id, body.get("reason") or "", request_id=get_request_id(), request=request, body=body
+        )
+    )
 
 
 @router.post("/admin/system/administrators/{user_id}/enable", tags=["admin-system"])
-def admin_system_admins_enable(user_id: int, admin: dict = Depends(admin_identity)):
-    return success(enable_administrator(admin, user_id, request_id=get_request_id()))
+def admin_system_admins_enable(
+    user_id: int, request: Request, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+):
+    return success(enable_administrator(admin, user_id, request_id=get_request_id(), request=request, body=body))
 
 
 @router.post("/admin/system/administrators/{user_id}/revoke-sessions", tags=["admin-system"])
-def admin_system_admins_revoke_sessions(user_id: int, admin: dict = Depends(admin_identity)):
-    return success(revoke_administrator_sessions(admin, user_id, request_id=get_request_id()))
+def admin_system_admins_revoke_sessions(
+    user_id: int, request: Request, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+):
+    return success(
+        revoke_administrator_sessions(admin, user_id, request_id=get_request_id(), request=request, body=body)
+    )
 
 
 # ── 平台配置、第三方服务与维护公告（Batch D）─────────────────
@@ -162,16 +194,20 @@ def admin_system_config_draft_update(
 
 @router.post("/admin/system/config/drafts/{draft_id}/publish", tags=["admin-system"])
 def admin_system_config_draft_publish(
-    draft_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+    draft_id: int, request: Request, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
 ):
-    return success(publish_config_draft(admin, draft_id, body, request_id=get_request_id()))
+    return success(publish_config_draft(admin, draft_id, body, request_id=get_request_id(), request=request))
 
 
 @router.post("/admin/system/config/versions/{version_id}/rollback", tags=["admin-system"])
 def admin_system_config_rollback(
-    version_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+    version_id: int, request: Request, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
 ):
-    return success(rollback_config_version(admin, version_id, body.get("reason") or "", request_id=get_request_id()))
+    return success(
+        rollback_config_version(
+            admin, version_id, body.get("reason") or "", request_id=get_request_id(), request=request, body=body
+        )
+    )
 
 
 @router.get("/admin/system/integrations", tags=["admin-system"])

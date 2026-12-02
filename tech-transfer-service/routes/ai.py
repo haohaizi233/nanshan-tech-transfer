@@ -748,20 +748,23 @@ def ai_match(body: AiMatchRequest, user: dict = Depends(identity)):
     except Exception:
         logger.exception("[ai/match] 聊天记录入库失败 user_id=%s", user["userId"])
 
-    # R9.1 真实业务事件：AI 匹配请求（R9.4 点击率分母）。turnId 用 generation 归因，
-    # 与前端卡片点击上报的 turnId 对齐，支持请求级去重归因。
+    # R9.1 真实业务事件：AI 匹配请求（R9.4 点击率分母），使用全局唯一 recommendationId。
+    import uuid
+
     from modules.analytics.service import record_product_event
 
+    rec_id = f"match-{uuid.uuid4().hex}"
     record_product_event(
         "ai_match_requested",
         actor_user_id=user["userId"],
         target_type="demand",
         target_id=demand["id"],
-        metadata={"source": "api", "turnId": f"match-{generation}", "resultCount": len(cards)},
+        metadata={"source": "api", "turnId": rec_id, "recommendationId": rec_id, "resultCount": len(cards)},
     )
 
     return success(
         {
+            "recommendationId": rec_id,
             "demandId": demand["id"],
             "demandTitle": title,
             "intent": (result or {}).get("intent"),

@@ -129,16 +129,24 @@ def admin_ai_strategies_validate(strategy_id: int, admin: dict = Depends(admin_i
 
 @router.post("/admin/ai/strategies/{strategy_id}/publish", tags=["admin-ai"])
 def admin_ai_strategies_publish(
-    strategy_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+    strategy_id: int, request: Request, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
 ):
-    return success(publish_strategy(admin, strategy_id, body.get("reason") or "", request_id=get_request_id()))
+    return success(
+        publish_strategy(
+            admin, strategy_id, body.get("reason") or "", request_id=get_request_id(), request=request, body=body
+        )
+    )
 
 
 @router.post("/admin/ai/strategies/{strategy_id}/rollback", tags=["admin-ai"])
 def admin_ai_strategies_rollback(
-    strategy_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+    strategy_id: int, request: Request, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
 ):
-    return success(rollback_strategy(admin, strategy_id, body.get("reason") or "", request_id=get_request_id()))
+    return success(
+        rollback_strategy(
+            admin, strategy_id, body.get("reason") or "", request_id=get_request_id(), request=request, body=body
+        )
+    )
 
 
 @router.get("/admin/ai/taxonomy", tags=["admin-ai"])

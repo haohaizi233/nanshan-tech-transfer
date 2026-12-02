@@ -13,7 +13,7 @@ import math
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from core.errors import not_found
+from core.errors import conflict, not_found
 from db import get_cursor
 from modules.ai.privacy_sanitize import sanitize_cards, sanitize_text
 from modules.analytics.service import get_operational_metrics
@@ -233,8 +233,8 @@ def list_ai_recommendations(
             cur.execute("SELECT COUNT(*) AS c FROM ai_chat_turn" + where_sql, params)
             total = int((cur.fetchone() or {}).get("c") or 0)
             cur.execute(
-                """SELECT turn_id, status, user_message, cards, error_code, error_message,
-                          execution_mode, stage, created_at, updated_at
+                """SELECT id, recommendation_id, turn_id, status, user_message, cards, error_code, error_message,
+                          execution_mode, stage, strategy_version, created_at, updated_at
                    FROM ai_chat_turn"""
                 + where_sql
                 + " ORDER BY created_at DESC LIMIT %s OFFSET %s",
@@ -257,13 +257,18 @@ def list_ai_recommendations(
                     if delta > 0:
                         latency_ms = delta
 
+                rec_id = r.get("recommendation_id") or (
+                    f"rec-{r['id']}" if r.get("id") is not None else r.get("turn_id")
+                )
                 items.append(
                     {
+                        "recommendationId": rec_id,
                         "turnId": r.get("turn_id"),
                         "querySummary": _summarize_query(r.get("user_message")),
                         "scene": "AI 对话推荐",
                         "resultCount": res_cnt,
                         "status": norm_status,
+                        "strategyVersion": r.get("strategy_version") or "uncollected",
                         "latencyMs": latency_ms,
                         "errorCode": r.get("error_code"),
                         "errorMessage": (r.get("error_message") or "")[:120] if r.get("error_message") else None,
@@ -285,7 +290,7 @@ def list_ai_recommendations(
         return {"list": [], "total": 0, "page": safe_page, "pageSize": safe_size, "totalPages": 1}
 
 
-def get_ai_recommendation_detail(turn_id: str) -> dict[str, Any]:
+def get_ai_recommendation_detail(identifier: str) -> dict[str, Any]:
     with get_cursor() as cur:
         cur.execute("SELECT to_regclass('ai_chat_turn') AS rel")
         rel = cur.fetchone() or {}
@@ -293,14 +298,44 @@ def get_ai_recommendation_detail(turn_id: str) -> dict[str, Any]:
             raise not_found("推荐记录不存在")
 
         cur.execute(
-            """SELECT turn_id, status, user_message, reply, cards, error_code, error_message,
-                      error_status, execution_mode, stage, created_at, updated_at
+            """SELECT id, recommendation_id, turn_id, user_id, status, user_message, reply, cards,
+                      query_plan, strategy_version, stage_traces,
+                      error_code, error_message, error_status, execution_mode, stage,
+                      created_at, updated_at
                FROM ai_chat_turn
-               WHERE turn_id = %s
+               WHERE recommendation_id = %s
                LIMIT 1""",
-            (turn_id,),
+            (identifier,),
         )
         row = cur.fetchone()
+        if not row and identifier.startswith("rec-") and identifier[4:].isdigit():
+            cur.execute(
+                """SELECT id, recommendation_id, turn_id, user_id, status, user_message, reply, cards,
+                          query_plan, strategy_version, stage_traces,
+                          error_code, error_message, error_status, execution_mode, stage,
+                          created_at, updated_at
+                   FROM ai_chat_turn
+                   WHERE id = %s
+                   LIMIT 1""",
+                (int(identifier[4:]),),
+            )
+            row = cur.fetchone()
+        if not row:
+            cur.execute(
+                """SELECT id, recommendation_id, turn_id, user_id, status, user_message, reply, cards,
+                          query_plan, strategy_version, stage_traces,
+                          error_code, error_message, error_status, execution_mode, stage,
+                          created_at, updated_at
+                   FROM ai_chat_turn
+                   WHERE turn_id = %s
+                   ORDER BY id DESC
+                   LIMIT 2""",
+                (identifier,),
+            )
+            matches = cur.fetchall() or []
+            if len(matches) > 1:
+                raise conflict("存在多用户同 turnId 记录，请使用全局唯一 recommendationId 查询")
+            row = matches[0] if matches else None
         if not row:
             raise not_found("推荐记录不存在")
 
@@ -314,15 +349,21 @@ def get_ai_recommendation_detail(turn_id: str) -> dict[str, Any]:
         if delta > 0:
             latency_ms = delta
 
+    qplan = row.get("query_plan")
+    traces = row.get("stage_traces") if isinstance(row.get("stage_traces"), list) else []
+    rec_id = row.get("recommendation_id") or (f"rec-{row['id']}" if row.get("id") is not None else row.get("turn_id"))
     return {
+        "recommendationId": rec_id,
         "turnId": row.get("turn_id"),
         "scene": "AI 对话推荐",
         "status": norm_status,
         "executionMode": row.get("execution_mode") or "sync",
         "stage": row.get("stage") or "uncollected",
-        "stageTraceStatus": "uncollected",
-        "queryPlanStatus": "uncollected",
-        "strategyVersion": "uncollected",
+        "stageTraceStatus": "collected" if traces else "uncollected",
+        "stageTraces": traces,
+        "queryPlanStatus": "collected" if isinstance(qplan, dict) and qplan else "uncollected",
+        "queryPlan": qplan if isinstance(qplan, dict) else None,
+        "strategyVersion": row.get("strategy_version") or "uncollected",
         "querySummary": _summarize_query(row.get("user_message"), max_len=240),
         "replySummary": _summarize_query(row.get("reply"), max_len=400),
         "resultCount": len(cards),
