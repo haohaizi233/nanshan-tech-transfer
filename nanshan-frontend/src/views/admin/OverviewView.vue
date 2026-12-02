@@ -239,23 +239,6 @@ const labelStepX = computed(() =>
   trendLabels.value.length > 1 ? 450 / (trendLabels.value.length - 1) : 0
 )
 
-const createPolylinePoints = (values) => {
-  if (!values.length) {
-    return ''
-  }
-
-  const step = values.length > 1 ? 450 / (values.length - 1) : 0
-
-  return values
-    .map((value, index) => {
-      const x = 52 + step * index
-      const y = 188 - (value / trendMax.value) * 168
-
-      return `${x},${y}`
-    })
-    .join(' ')
-}
-
 const createPointList = (values) => {
   if (!values.length) {
     return []
@@ -270,9 +253,47 @@ const createPointList = (values) => {
   }))
 }
 
-const userPoints = computed(() => createPolylinePoints(trend.value?.users ?? []))
-const achievementPoints = computed(() => createPolylinePoints(trend.value?.achievements ?? []))
-const requirementPoints = computed(() => createPolylinePoints(trend.value?.demands ?? []))
+// 使用单调三次样条插值（Fritsch–Carlson）生成光滑曲线，避免数据陡降时出现下冲过零
+const createSmoothPath = (values) => {
+  const points = createPointList(values)
+  const n = points.length
+  if (n < 2) {
+    return ''
+  }
+
+  const slopes = []
+  for (let i = 0; i < n - 1; i += 1) {
+    const dx = points[i + 1].x - points[i].x
+    slopes.push(dx === 0 ? 0 : (points[i + 1].y - points[i].y) / dx)
+  }
+
+  const tangents = new Array(n).fill(0)
+  tangents[0] = slopes[0]
+  tangents[n - 1] = slopes[n - 2]
+  for (let i = 1; i < n - 1; i += 1) {
+    if (slopes[i - 1] * slopes[i] <= 0) {
+      tangents[i] = 0
+    } else {
+      tangents[i] = (2 * slopes[i - 1] * slopes[i]) / (slopes[i - 1] + slopes[i])
+    }
+  }
+
+  let path = `M ${points[0].x.toFixed(2)},${points[0].y.toFixed(2)}`
+  for (let i = 0; i < n - 1; i += 1) {
+    const dx = (points[i + 1].x - points[i].x) / 3
+    const cp1x = points[i].x + dx
+    const cp1y = points[i].y + tangents[i] * dx
+    const cp2x = points[i + 1].x - dx
+    const cp2y = points[i + 1].y - tangents[i + 1] * dx
+    path += ` C ${cp1x.toFixed(2)},${cp1y.toFixed(2)} ${cp2x.toFixed(2)},${cp2y.toFixed(2)} ${points[i + 1].x.toFixed(2)},${points[i + 1].y.toFixed(2)}`
+  }
+
+  return path
+}
+
+const userPath = computed(() => createSmoothPath(trend.value?.users ?? []))
+const achievementPath = computed(() => createSmoothPath(trend.value?.achievements ?? []))
+const requirementPath = computed(() => createSmoothPath(trend.value?.demands ?? []))
 const userCircles = computed(() => createPointList(trend.value?.users ?? []))
 const achievementCircles = computed(() => createPointList(trend.value?.achievements ?? []))
 const requirementCircles = computed(() => createPointList(trend.value?.demands ?? []))
@@ -601,25 +622,31 @@ onMounted(() => {
               </text>
             </g>
 
-            <polyline
-              :points="userPoints"
+            <path
+              :d="userPath"
               fill="none"
               stroke="#2f80f7"
               stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
             />
 
-            <polyline
-              :points="achievementPoints"
+            <path
+              :d="achievementPath"
               fill="none"
               stroke="#2bc39f"
               stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
             />
 
-            <polyline
-              :points="requirementPoints"
+            <path
+              :d="requirementPath"
               fill="none"
               stroke="#f7a42f"
               stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
             />
 
             <g
