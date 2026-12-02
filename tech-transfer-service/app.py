@@ -47,7 +47,9 @@ from routes.moderation import router as moderation_router
 from routes.notification import router as notification_router
 from routes.patent import router as patent_router
 from routes.perf import router as perf_router
+from routes.recommendation_ops import router as recommendation_ops_router
 from routes.search import router as search_router
+from routes.system_management import router as system_management_router
 
 assert_environment()
 configure_logging()
@@ -204,6 +206,8 @@ app.include_router(admin_ops_router)
 app.include_router(file_router)
 app.include_router(membership_router)
 app.include_router(moderation_router)
+app.include_router(system_management_router)
+app.include_router(recommendation_ops_router)
 # 服务间内部 API（nanshan-ai-agent 调用，X-AI-Service-Key 鉴权，不走用户 JWT）
 app.include_router(internal_ai_router)
 
