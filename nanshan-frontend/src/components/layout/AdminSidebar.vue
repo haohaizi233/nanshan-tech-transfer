@@ -1,7 +1,8 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getSavedUser } from '../../api/client'
+import { api, getSavedUser, getToken } from '../../api/client'
+import { filterMenuByPermissions } from '../../utils/adminPermissions'
 
 const MENU_ICONS = {
   overview: 0,
@@ -111,11 +112,23 @@ const menuList = [
   }
 ]
 
-const visibleMenuList = computed(() => (
-  isOrgAdminOnly.value
-    ? menuList.filter(item => orgAdminPaths.has(item.path))
-    : menuList
-))
+const permCtx = ref(null)
+
+onMounted(async () => {
+  if (!getToken() || isOrgAdminOnly.value) return
+  try {
+    permCtx.value = await api('/admin/me/permissions', { skipErrorToast: true })
+  } catch {
+    permCtx.value = null
+  }
+})
+
+const visibleMenuList = computed(() => {
+  if (isOrgAdminOnly.value) {
+    return menuList.filter(item => orgAdminPaths.has(item.path))
+  }
+  return filterMenuByPermissions(menuList, permCtx.value)
+})
 
 const badgeCounts = computed(() => {
   const categories = props.notification?.categories ?? {}
