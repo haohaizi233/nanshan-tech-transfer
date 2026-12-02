@@ -6,6 +6,7 @@ const { run: runApi } = useAbortable()
 
 const sysOverview = ref(null)
 const aiOverview = ref(null)
+const usage = ref(null)
 const loading = ref(false)
 const errorMsg = ref('')
 
@@ -13,12 +14,14 @@ const loadRuntime = async () => {
   loading.value = true
   errorMsg.value = ''
   try {
-    const [sys, ai] = await Promise.all([
+    const [sys, ai, usg] = await Promise.all([
       runApi('/admin/system/overview'),
-      runApi('/admin/ai/overview', { params: { days: 7 } })
+      runApi('/admin/ai/overview', { params: { days: 7 } }),
+      runApi('/admin/ai/usage', { params: { days: 7 } })
     ])
     if (sys !== null) sysOverview.value = sys
     if (ai !== null) aiOverview.value = ai
+    if (usg !== null) usage.value = usg
   } catch (err) {
     errorMsg.value = err.message || 'AI 运行监控加载失败'
   } finally {
@@ -40,7 +43,7 @@ onMounted(loadRuntime)
 <template>
   <div class="runtime-page">
     <div class="toolbar">
-      <span class="note">实时复用系统健康探针与 AI Chat 16 项诊断基线</span>
+      <span class="note">实时复用系统健康探针、AI Chat 诊断基线及近 7 日模型调用计量</span>
       <button type="button" class="primary-btn" :disabled="loading" @click="loadRuntime">
         {{ loading ? '检测中…' : '刷新监控' }}
       </button>
@@ -54,18 +57,20 @@ onMounted(loadRuntime)
         <div class="v">{{ runtime.readiness?.aiChatReady ? '就绪' : '未就绪' }}</div>
       </div>
       <div class="card">
-        <div class="k">Worker 容量</div>
-        <div class="v">{{ runtime.chatWorkerCapacity ?? 0 }}</div>
+        <div class="k">Worker 容量 / 空闲槽位</div>
+        <div class="v">{{ runtime.chatWorkerCapacity ?? 0 }} / {{ runtime.executionSlotsAvailable ?? 0 }}</div>
       </div>
       <div class="card">
-        <div class="k">可用执行槽位</div>
-        <div class="v">{{ runtime.executionSlotsAvailable ?? 0 }}</div>
+        <div class="k">近 7 日对话 / 评价任务</div>
+        <div class="v">{{ usage?.chatTurns ?? 0 }} / {{ usage?.evaluationTasks ?? 0 }}</div>
       </div>
       <div class="card">
-        <div class="k">最旧排队等待</div>
-        <div class="v">{{ runtime.oldestQueuedTaskAgeSeconds ?? '无排队' }}</div>
+        <div class="k">Token 用量来源</div>
+        <div class="v muted">{{ usage?.usageSource === 'provider_reported' ? '服务商实报' : '未采集' }}</div>
       </div>
     </section>
+
+    <div v-if="usage?.note" class="note-banner">{{ usage.note }}</div>
 
     <section class="panel">
       <h2>AI 核心组件诊断</h2>
@@ -99,19 +104,16 @@ onMounted(loadRuntime)
 </template>
 
 <style scoped>
-.toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 16px;
-}
+.toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
 .note { color: #64748b; font-size: 13px; }
 .primary-btn { padding: 8px 16px; border: 0; border-radius: 7px; background: #1677ff; color: #fff; font-size: 13px; }
 .error-banner { margin-bottom: 16px; padding: 10px 16px; border-radius: 8px; background: #fff1f2; color: #be123c; font-size: 13px; }
+.note-banner { margin-bottom: 16px; padding: 10px 16px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; color: #475569; font-size: 13px; }
 .cards-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
 .card { padding: 16px 18px; border: 1px solid #e5ebf3; border-radius: 10px; background: #fff; }
 .k { color: #64748b; font-size: 13px; margin-bottom: 8px; }
 .v { color: #0f172a; font-size: 20px; font-weight: 700; }
+.v.muted { color: #64748b; font-size: 16px; }
 .panel { padding: 16px 0 8px; border: 1px solid #e5ebf3; border-radius: 10px; background: #fff; }
 .panel h2 { margin: 0 20px 12px; font-size: 15px; color: #1e293b; }
 table th, table td { height: 46px; padding: 0 12px; border-bottom: 1px solid #edf1f5; font-size: 13px; text-align: left; }

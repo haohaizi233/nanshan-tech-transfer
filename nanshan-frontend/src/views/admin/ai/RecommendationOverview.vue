@@ -6,6 +6,7 @@ const { run: runApi } = useAbortable()
 
 const days = ref(7)
 const overview = ref(null)
+const funnel = ref(null)
 const loading = ref(false)
 const errorMsg = ref('')
 
@@ -18,8 +19,12 @@ const loadOverview = async () => {
   loading.value = true
   errorMsg.value = ''
   try {
-    const data = await runApi('/admin/ai/overview', { params: { days: days.value } })
+    const [data, fun] = await Promise.all([
+      runApi('/admin/ai/overview', { params: { days: days.value } }),
+      runApi('/admin/ai/funnel', { params: { days: days.value } })
+    ])
     if (data !== null) overview.value = data
+    if (fun !== null) funnel.value = fun
   } catch (err) {
     errorMsg.value = err.message || 'AI 推荐概览加载失败'
   } finally {
@@ -181,6 +186,18 @@ const failedPath = computed(() => createSmoothPath(trends.value.failed))
           </template>
         </g>
       </svg>
+    </section>
+
+    <section class="panel" v-if="funnel?.stages?.length">
+      <div class="panel-head">
+        <h2>推荐转化漏斗（同口径请求群体）</h2>
+      </div>
+      <div class="funnel-row">
+        <div v-for="st in funnel.stages" :key="st.key" class="funnel-step">
+          <span class="f-label">{{ st.label }}</span>
+          <strong class="f-val">{{ st.collected ? fmtNum(st.count) : '尚未采集' }}</strong>
+        </div>
+      </div>
     </section>
 
     <section class="panel runtime-bar">
@@ -361,6 +378,20 @@ const failedPath = computed(() => createSmoothPath(trends.value.failed))
 
 .r-chip.ok { background: #ecfdf5; color: #059669; }
 .r-chip.warn { background: #fffbeb; color: #d97706; }
+
+.funnel-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.funnel-step {
+  padding: 12px 14px;
+  border: 1px solid #e8eef5;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+.f-label { display: block; color: #64748b; font-size: 12px; margin-bottom: 6px; }
+.f-val { color: #0f172a; font-size: 18px; }
 
 @media (max-width: 1180px) {
   .kpi-grid {

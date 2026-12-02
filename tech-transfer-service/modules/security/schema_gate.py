@@ -12,7 +12,7 @@ from typing import Any
 logger = logging.getLogger("nanshan.security.schema_gate")
 
 REQUIRED_SECURITY_SCHEMA_VERSION = "040"
-REQUIRED_APPLICATION_SCHEMA_VERSION = "044"
+REQUIRED_APPLICATION_SCHEMA_VERSION = "045"
 
 REQUIRED_SECURITY_COLUMNS: dict[str, tuple[str, ...]] = {
     "app_user": ("session_version",),
@@ -112,6 +112,16 @@ REQUIRED_APPLICATION_COLUMNS: dict[str, tuple[str, ...]] = {
         "created_at",
     ),
     "content_report": ("id", "target_type", "target_id", "reporter_user_id", "reason", "status", "created_at"),
+    # 045_phase_p4_system_and_ai_ops（系统管理与 AI 推荐运营中心）
+    "admin_role": ("code", "name", "permissions", "status"),
+    "admin_user_role": ("user_id", "role_code", "data_scope", "status"),
+    "platform_config_version": ("id", "version_no", "status", "config_data"),
+    "system_maintenance_notice": ("id", "title", "status"),
+    "ai_strategy_version": ("id", "version_no", "name", "status", "params"),
+    "ai_taxonomy_term": ("id", "standard_term", "category", "relation_type", "enabled"),
+    "ai_recommendation_feedback": ("id", "turn_id", "user_id", "feedback_type", "status"),
+    "ai_eval_sample": ("id", "dataset_version", "query_summary", "relevance_grade"),
+    "ai_lab_run": ("id", "run_type", "query_text", "created_at"),
 }
 
 # 应用层关键约束：(约束名, 约束类型 p=主键/u=唯一/c=检查, 检查定义须包含的词元)

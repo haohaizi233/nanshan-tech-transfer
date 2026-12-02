@@ -63,7 +63,7 @@ def test_migration_chain_replays_cleanly_on_fresh_database(fresh_db):
     chain = discover_migrations(MIGRATION_DIR)
     assert len(results) == len(chain)
     assert all("smoke" not in name.lower() for _, name in ((r["version"], r["name"]) for r in results))
-    assert actual_schema_version(fresh_db) == "044"
+    assert actual_schema_version(fresh_db) == "045"
 
 
 def test_migration_ledger_records_real_versions(fresh_db):
@@ -75,14 +75,14 @@ def test_migration_ledger_records_real_versions(fresh_db):
         cur.execute("SELECT version, name, checksum, ok FROM public.schema_migrations ORDER BY version")
         rows = cur.fetchall()
     assert rows, "台账必须有记录"
-    assert [r[0] for r in rows][-1] == "044"
+    assert [r[0] for r in rows][-1] == "045"
     assert all(len(r[2]) == 64 and r[3] for r in rows), "每个迁移必须有 checksum 且成功"
     # 幂等：重放跳过已应用迁移
     from tools.apply_pg_migrations import apply_migrations as again
 
     results = again(fresh_db, MIGRATION_DIR, log=lambda *_: None)
     assert all(r["status"] == "skipped" for r in results)
-    assert actual_schema_version(fresh_db) == "044"
+    assert actual_schema_version(fresh_db) == "045"
 
 
 # ---------------------------------------------------------------------------
@@ -110,7 +110,7 @@ def test_schema_gate_passes_on_fully_migrated_fresh_database(migrated_db):
     """全新库重放 001..044 后，应用 Schema Gate（044）必须真实通过（零缺失/零无效）。"""
     res = _gate(migrated_db)
     assert res["ok"] is True, res
-    assert res["required_version"] == "044"
+    assert res["required_version"] == "045"
     for key in ("missing_columns", "missing_constraints", "invalid_constraints", "missing_indexes", "invalid_indexes"):
         assert res[key] == [], f"{key}={res[key]}"
 
@@ -165,7 +165,7 @@ def test_read_actual_schema_version_never_fabricates(fresh_db):
 
     apply_migrations(fresh_db, MIGRATION_DIR, log=lambda *_: None)
     with fresh_db.cursor() as cur:
-        assert read_actual_schema_version(cur) == "044"
+        assert read_actual_schema_version(cur) == "045"
 
 
 # ---------------------------------------------------------------------------
@@ -185,7 +185,7 @@ def test_health_version_reports_real_ledger_and_compat(monkeypatch):
     """有真实台账且结构兼容 → 各字段如实映射，requiredSchemaVersion=044，不伪造。"""
     import modules.security.schema_gate as sg
 
-    monkeypatch.setattr(sg, "read_actual_schema_version", lambda cur=None: "044")
+    monkeypatch.setattr(sg, "read_actual_schema_version", lambda cur=None: "045")
     monkeypatch.setattr(sg, "check_required_application_schema", lambda cur=None: {"ok": True})
     from fastapi.testclient import TestClient
 
@@ -197,8 +197,8 @@ def test_health_version_reports_real_ledger_and_compat(monkeypatch):
     assert body["code"] == 0
     data = body["data"]
     assert set(data.keys()) == _EXPECTED_VERSION_KEYS
-    assert data["requiredSchemaVersion"] == "044"
-    assert data["actualSchemaVersion"] == "044"
+    assert data["requiredSchemaVersion"] == "045"
+    assert data["actualSchemaVersion"] == "045"
     assert data["schemaCompatible"] is True
     import os
 
@@ -217,7 +217,7 @@ def test_health_version_never_fabricates_actual_version(monkeypatch):
 
     data = TestClient(app).get("/health/version").json()["data"]
     assert data["actualSchemaVersion"] == "unverified"
-    assert data["requiredSchemaVersion"] == "044"
+    assert data["requiredSchemaVersion"] == "045"
     # 无台账但结构已实测兼容 → 可如实声明兼容
     assert data["schemaCompatible"] is True
 

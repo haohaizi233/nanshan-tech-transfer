@@ -1,0 +1,870 @@
+"""AI 推荐运营中心扩展服务（Phase P4 Batch C/E/F）：
+曝光与反馈采集、转化漏斗、策略版本治理、行业词库、推荐实验室（真实 PG 检索）、反馈复核与评测样本。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from psycopg2.extras import Json
+
+from core.errors import bad_request, conflict, forbidden, not_found
+from db import get_cursor
+from modules.ai.privacy_sanitize import sanitize_text
+from modules.analytics.service import record_product_event
+from modules.audit.service import record as audit_record
+
+STRATEGY_PARAM_SPECS: list[dict[str, Any]] = [
+    {"key": "titleWeight", "group": "召回策略", "label": "标题命中权重", "type": "int", "min": 1, "max": 20, "default": 5, "desc": "成果/需求标题命中词条的加权分值"},
+    {"key": "bodyWeight", "group": "召回策略", "label": "正文命中权重", "type": "int", "min": 1, "max": 15, "default": 3, "desc": "摘要/技术简介命中词条的加权分值"},
+    {"key": "originalTermMultiplier", "group": "召回策略", "label": "原始词乘数", "type": "int", "min": 1, "max": 5, "default": 2, "desc": "用户原始技术词的权重乘数"},
+    {"key": "expandedTermMultiplier", "group": "召回策略", "label": "扩展词乘数", "type": "int", "min": 1, "max": 5, "default": 1, "desc": "同义词/行业扩展词的权重乘数"},
+    {"key": "maxExpandedTerms", "group": "召回策略", "label": "最大扩展词数量", "type": "int", "min": 0, "max": 12, "default": 4, "desc": "单次查询最多注入的扩展词数量"},
+    {"key": "candidateLimit", "group": "召回策略", "label": "候选池规模", "type": "int", "min": 5, "max": 50, "default": 20, "desc": "PostgreSQL 召回阶段进入重排的候选上限"},
+    {"key": "defaultTopK", "group": "推荐输出", "label": "默认返回数量", "type": "int", "min": 1, "max": 10, "default": 5, "desc": "单轮默认返回的推荐卡片数量"},
+    {"key": "maxTopK", "group": "推荐输出", "label": "最大返回数量", "type": "int", "min": 1, "max": 20, "default": 10, "desc": "单轮允许返回的最大推荐卡片数量"},
+    {"key": "enableLlmRerank", "group": "降级与重排", "label": "启用 LLM 语义重排", "type": "bool", "default": True, "desc": "关闭或预算不足时自动走确定性规则排序"},
+    {"key": "fallbackMode", "group": "降级与重排", "label": "降级排序策略", "type": "enum", "options": ["deterministic_score", "latest_published"], "default": "deterministic_score", "desc": "模型不可用时的确定性降级方式"},
+]
+
+STRATEGY_PARAM_MAP = {p["key"]: p for p in STRATEGY_PARAM_SPECS}
+
+FEEDBACK_REASONS = {
+    "irrelevant": "推荐结果不相关",
+    "budget_mismatch": "预算不符合要求",
+    "maturity_mismatch": "技术成熟度不符合要求",
+    "region_or_org_mismatch": "地区或机构不符合要求",
+    "info_error": "推荐信息错误",
+    "duplicate": "重复推荐",
+    "outdated": "推荐内容已过时",
+    "other": "其他",
+}
+
+
+def validate_strategy_params(raw: Any) -> tuple[bool, list[str], dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return False, ["策略参数必须为 JSON 对象"], {}
+    errors: list[str] = []
+    cleaned: dict[str, Any] = {}
+    for key, spec in STRATEGY_PARAM_MAP.items():
+        val = raw.get(key, spec["default"])
+        t = spec["type"]
+        if t == "int":
+            try:
+                num = int(val)
+            except (TypeError, ValueError):
+                errors.append(f"{spec['label']}必须为整数")
+                continue
+            if num < spec["min"] or num > spec["max"]:
+                errors.append(f"{spec['label']}须在 {spec['min']}~{spec['max']} 之间")
+                continue
+            cleaned[key] = num
+        elif t == "bool":
+            cleaned[key] = bool(val)
+        elif t == "enum":
+            s = str(val or spec["default"]).strip()
+            if s not in spec["options"]:
+                errors.append(f"{spec['label']}不支持 {s}")
+                continue
+            cleaned[key] = s
+    if cleaned.get("defaultTopK", 5) > cleaned.get("maxTopK", 10):
+        errors.append("默认返回数量不能大于最大返回数量")
+    return len(errors) == 0, errors, cleaned
+
+
+def _format_strategy(r: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": r["id"],
+        "versionNo": r["version_no"],
+        "name": r["name"],
+        "status": r["status"],
+        "params": r.get("params") or {},
+        "changeReason": r.get("change_reason") or "",
+        "publishedAt": r["published_at"].isoformat() if hasattr(r.get("published_at"), "isoformat") else None,
+        "createdAt": r["created_at"].isoformat() if hasattr(r.get("created_at"), "isoformat") else "",
+    }
+
+
+def list_strategies() -> dict[str, Any]:
+    with get_cursor() as cur:
+        cur.execute("SELECT * FROM ai_strategy_version ORDER BY id DESC")
+        rows = [_format_strategy(r) for r in (cur.fetchall() or [])]
+    return {"schema": STRATEGY_PARAM_SPECS, "list": rows, "total": len(rows)}
+
+
+def create_strategy_draft(actor: dict, body: dict, request_id: str | None = None) -> dict[str, Any]:
+    name = str(body.get("name") or "").strip()[:120]
+    reason = str(body.get("changeReason") or "").strip()[:255]
+    if not name:
+        raise bad_request("策略名称不能为空")
+    ok, errs, cleaned = validate_strategy_params(body.get("params") or {})
+    if not ok:
+        raise bad_request("；".join(errs))
+
+    ver = f"v1.{datetime.now(UTC).strftime('%Y%m%d.%H%M%S')}"
+    with get_cursor(commit=True) as cur:
+        cur.execute(
+            """INSERT INTO ai_strategy_version (version_no, name, status, params, change_reason, created_by)
+               VALUES (%s, %s, 'draft', %s, %s, %s) RETURNING *""",
+            (ver, name, Json(cleaned), reason, actor["userId"]),
+        )
+        r = cur.fetchone()
+        audit_record(
+            "ai.strategy.create",
+            "ai_strategy_version",
+            resource_id=r["id"],
+            actor_user_id=actor["userId"],
+            actor_user_no=actor.get("userNo", ""),
+            details={"versionNo": ver, "name": name},
+            request_id=request_id,
+            cur=cur,
+        )
+    return _format_strategy(r)
+
+
+def update_strategy_draft(actor: dict, strategy_id: int, body: dict, request_id: str | None = None) -> dict[str, Any]:
+    with get_cursor(commit=True) as cur:
+        cur.execute("SELECT * FROM ai_strategy_version WHERE id = %s FOR UPDATE", (strategy_id,))
+        row = cur.fetchone()
+        if not row:
+            raise not_found("策略版本不存在")
+        if row["status"] not in ("draft", "testing"):
+            raise conflict("仅草稿或测试中的策略允许修改参数")
+        name = str(body.get("name") or row["name"]).strip()[:120]
+        reason = str(body.get("changeReason") if "changeReason" in body else row.get("change_reason") or "").strip()[:255]
+        ok, errs, cleaned = validate_strategy_params(body.get("params") or row.get("params"))
+        if not ok:
+            raise bad_request("；".join(errs))
+        cur.execute(
+            """UPDATE ai_strategy_version
+               SET name = %s, params = %s, change_reason = %s, updated_at = NOW()
+               WHERE id = %s RETURNING *""",
+            (name, Json(cleaned), reason, strategy_id),
+        )
+        updated = cur.fetchone()
+    return _format_strategy(updated)
+
+
+def validate_strategy(strategy_id: int) -> dict[str, Any]:
+    with get_cursor() as cur:
+        cur.execute("SELECT * FROM ai_strategy_version WHERE id = %s", (strategy_id,))
+        row = cur.fetchone()
+        if not row:
+            raise not_found("策略版本不存在")
+    ok, errs, cleaned = validate_strategy_params(row.get("params") or {})
+    return {"id": strategy_id, "valid": ok, "errors": errs, "normalizedParams": cleaned}
+
+
+def publish_strategy(actor: dict, strategy_id: int, reason: str = "", request_id: str | None = None) -> dict[str, Any]:
+    with get_cursor(commit=True) as cur:
+        cur.execute("SELECT * FROM ai_strategy_version WHERE id = %s FOR UPDATE", (strategy_id,))
+        target = cur.fetchone()
+        if not target:
+            raise not_found("策略版本不存在")
+        if target["status"] == "published":
+            return _format_strategy(target)
+        ok, errs, _ = validate_strategy_params(target.get("params") or {})
+        if not ok:
+            raise bad_request("策略参数校验未通过：" + "；".join(errs))
+
+        cur.execute("UPDATE ai_strategy_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")
+        cur.execute(
+            """UPDATE ai_strategy_version
+               SET status = 'published',
+                   change_reason = COALESCE(NULLIF(%s, ''), change_reason),
+                   published_by = %s, published_at = NOW(), updated_at = NOW()
+               WHERE id = %s RETURNING *""",
+            (reason[:255], actor["userId"], strategy_id),
+        )
+        published = cur.fetchone()
+        audit_record(
+            "ai.strategy.publish",
+            "ai_strategy_version",
+            resource_id=strategy_id,
+            actor_user_id=actor["userId"],
+            actor_user_no=actor.get("userNo", ""),
+            details={"versionNo": published["version_no"], "reason": reason[:200]},
+            request_id=request_id,
+            cur=cur,
+        )
+    return _format_strategy(published)
+
+
+def rollback_strategy(actor: dict, strategy_id: int, reason: str = "", request_id: str | None = None) -> dict[str, Any]:
+    with get_cursor(commit=True) as cur:
+        cur.execute("SELECT * FROM ai_strategy_version WHERE id = %s FOR UPDATE", (strategy_id,))
+        target = cur.fetchone()
+        if not target:
+            raise not_found("历史策略版本不存在")
+        if target["status"] in ("draft", "rejected"):
+            raise bad_request("不能回滚到草稿或已驳回的策略")
+
+        cur.execute("UPDATE ai_strategy_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")
+        cur.execute(
+            """UPDATE ai_strategy_version
+               SET status = 'published', published_by = %s, published_at = NOW(), updated_at = NOW()
+               WHERE id = %s RETURNING *""",
+            (actor["userId"], strategy_id),
+        )
+        restored = cur.fetchone()
+        audit_record(
+            "ai.strategy.rollback",
+            "ai_strategy_version",
+            resource_id=strategy_id,
+            actor_user_id=actor["userId"],
+            actor_user_no=actor.get("userNo", ""),
+            details={"versionNo": restored["version_no"], "reason": reason[:200]},
+            request_id=request_id,
+            cur=cur,
+        )
+    return _format_strategy(restored)
+
+
+# ── 行业术语词库 ──────────────────────────────────────────────
+
+
+def _norm_terms(raw: Any) -> list[str]:
+    if isinstance(raw, str):
+        parts = [x.strip() for x in re.split(r"[,，、;；\n]+", raw) if x.strip()]
+    elif isinstance(raw, list):
+        parts = [str(x).strip() for x in raw if str(x).strip()]
+    else:
+        parts = []
+    seen: set[str] = set()
+    out: list[str] = []
+    for p in parts:
+        key = p.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(p[:64])
+    return out[:20]
+
+
+def _format_tax(r: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": r["id"],
+        "standardTerm": r["standard_term"],
+        "category": r["category"],
+        "relationType": r["relation_type"],
+        "synonyms": r.get("synonyms") or [],
+        "relatedTerms": r.get("related_terms") or [],
+        "enAbbr": r.get("en_abbr") or "",
+        "enName": r.get("en_name") or "",
+        "enabled": bool(r.get("enabled")),
+        "updatedAt": r["updated_at"].isoformat() if hasattr(r.get("updated_at"), "isoformat") else "",
+    }
+
+
+def list_taxonomy(keyword: str = "") -> dict[str, Any]:
+    kw = (keyword or "").strip()
+    where = " WHERE (standard_term ILIKE %s OR category ILIKE %s OR en_abbr ILIKE %s)" if kw else ""
+    params = [f"%{kw}%", f"%{kw}%", f"%{kw}%"] if kw else []
+    with get_cursor() as cur:
+        cur.execute("SELECT * FROM ai_taxonomy_term" + where + " ORDER BY id DESC LIMIT 200", params)
+        rows = [_format_tax(r) for r in (cur.fetchall() or [])]
+    return {"list": rows, "total": len(rows)}
+
+
+def create_taxonomy(actor: dict, body: dict, request_id: str | None = None) -> dict[str, Any]:
+    term = str(body.get("standardTerm") or "").strip()[:120]
+    category = str(body.get("category") or "通用技术").strip()[:64]
+    rel = str(body.get("relationType") or "synonym").strip()
+    if not term:
+        raise bad_request("标准术语不能为空")
+    if rel not in ("synonym", "related", "hypernym", "hyponym", "abbr"):
+        raise bad_request("关系类型不合法")
+
+    synonyms = _norm_terms(body.get("synonyms"))
+    related_terms = _norm_terms(body.get("relatedTerms"))
+    en_abbr = str(body.get("enAbbr") or "").strip()[:64]
+    en_name = str(body.get("enName") or "").strip()[:160]
+    enabled = bool(body.get("enabled", True))
+
+    with get_cursor(commit=True) as cur:
+        cur.execute("SELECT 1 FROM ai_taxonomy_term WHERE standard_term = %s AND category = %s", (term, category))
+        if cur.fetchone():
+            raise conflict("同行业分类下已存在相同标准术语")
+        cur.execute(
+            """INSERT INTO ai_taxonomy_term
+               (standard_term, category, relation_type, synonyms, related_terms, en_abbr, en_name, enabled, created_by)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *""",
+            (term, category, rel, Json(synonyms), Json(related_terms), en_abbr, en_name, enabled, actor["userId"]),
+        )
+        r = cur.fetchone()
+        audit_record(
+            "ai.taxonomy.create",
+            "ai_taxonomy_term",
+            resource_id=r["id"],
+            actor_user_id=actor["userId"],
+            actor_user_no=actor.get("userNo", ""),
+            details={"standardTerm": term, "category": category},
+            request_id=request_id,
+            cur=cur,
+        )
+    return _format_tax(r)
+
+
+def update_taxonomy(actor: dict, term_id: int, body: dict, request_id: str | None = None) -> dict[str, Any]:
+    with get_cursor(commit=True) as cur:
+        cur.execute("SELECT * FROM ai_taxonomy_term WHERE id = %s FOR UPDATE", (term_id,))
+        row = cur.fetchone()
+        if not row:
+            raise not_found("术语不存在")
+        term = str(body.get("standardTerm") or row["standard_term"]).strip()[:120]
+        category = str(body.get("category") or row["category"]).strip()[:64]
+        rel = str(body.get("relationType") or row["relation_type"]).strip()
+        synonyms = _norm_terms(body["synonyms"]) if "synonyms" in body else (row.get("synonyms") or [])
+        related_terms = _norm_terms(body["relatedTerms"]) if "relatedTerms" in body else (row.get("related_terms") or [])
+        en_abbr = str(body.get("enAbbr") if "enAbbr" in body else row.get("en_abbr") or "").strip()[:64]
+        en_name = str(body.get("enName") if "enName" in body else row.get("en_name") or "").strip()[:160]
+        enabled = bool(body["enabled"]) if "enabled" in body else bool(row.get("enabled"))
+
+        cur.execute(
+            """UPDATE ai_taxonomy_term
+               SET standard_term = %s, category = %s, relation_type = %s,
+                   synonyms = %s, related_terms = %s, en_abbr = %s, en_name = %s,
+                   enabled = %s, updated_at = NOW()
+               WHERE id = %s RETURNING *""",
+            (term, category, rel, Json(synonyms), Json(related_terms), en_abbr, en_name, enabled, term_id),
+        )
+        updated = cur.fetchone()
+        audit_record(
+            "ai.taxonomy.update",
+            "ai_taxonomy_term",
+            resource_id=term_id,
+            actor_user_id=actor["userId"],
+            actor_user_no=actor.get("userNo", ""),
+            details={"standardTerm": term, "enabled": enabled},
+            request_id=request_id,
+            cur=cur,
+        )
+    return _format_tax(updated)
+
+
+def delete_taxonomy(actor: dict, term_id: int, request_id: str | None = None) -> dict[str, Any]:
+    with get_cursor(commit=True) as cur:
+        cur.execute("DELETE FROM ai_taxonomy_term WHERE id = %s RETURNING id, standard_term", (term_id,))
+        r = cur.fetchone()
+        if not r:
+            raise not_found("术语不存在")
+        audit_record(
+            "ai.taxonomy.delete",
+            "ai_taxonomy_term",
+            resource_id=term_id,
+            actor_user_id=actor["userId"],
+            actor_user_no=actor.get("userNo", ""),
+            details={"standardTerm": r["standard_term"]},
+            request_id=request_id,
+            cur=cur,
+        )
+    return {"id": term_id, "deleted": True}
+
+
+def _expand_query_terms(query: str, max_expanded: int = 4) -> dict[str, Any]:
+    raw_tokens = [t.strip() for t in re.split(r"[\s,，、;；/]+", query or "") if len(t.strip()) >= 2][:6]
+    expanded: list[dict[str, Any]] = []
+    seen = {t.lower() for t in raw_tokens}
+    matched_rules: list[str] = []
+
+    try:
+        with get_cursor() as cur:
+            cur.execute("SELECT * FROM ai_taxonomy_term WHERE enabled = TRUE")
+            terms = cur.fetchall() or []
+        q_lower = (query or "").lower()
+        for t in terms:
+            cand_pool = [t["standard_term"], *(t.get("synonyms") or [])]
+            if t.get("en_abbr"):
+                cand_pool.append(t["en_abbr"])
+            if any(c.lower() in q_lower for c in cand_pool if c):
+                matched_rules.append(f"{t['standard_term']} ({t['category']})")
+                for ext in [t["standard_term"], *(t.get("synonyms") or []), *(t.get("related_terms") or []), t.get("en_abbr") or ""]:
+                    ext_s = str(ext).strip()
+                    if ext_s and ext_s.lower() not in seen and len(expanded) < max_expanded:
+                        seen.add(ext_s.lower())
+                        expanded.append({"term": ext_s, "type": t["relation_type"]})
+    except Exception:
+        pass
+
+    return {"original": raw_tokens, "expanded": expanded, "matchedRules": matched_rules}
+
+
+def test_taxonomy_expansion(query: str, max_expanded: int = 4) -> dict[str, Any]:
+    if not (query or "").strip():
+        raise bad_request("请输入测试查询词")
+    return _expand_query_terms(query, max_expanded=max(0, min(12, int(max_expanded or 4))))
+
+
+# ── 推荐实验室（真实 PG 加权检索与 A/B 对比，与普通会话完全隔离）─────
+
+
+def _execute_retrieval(cur: Any, query: str, scene: str, params: dict[str, Any]) -> dict[str, Any]:
+    t0 = time.perf_counter()
+    title_w = int(params.get("titleWeight", 5))
+    body_w = int(params.get("bodyWeight", 3))
+    orig_mul = int(params.get("originalTermMultiplier", 2))
+    exp_mul = int(params.get("expandedTermMultiplier", 1))
+    max_exp = int(params.get("maxExpandedTerms", 4))
+    top_k = int(params.get("defaultTopK", 5))
+    cand_limit = int(params.get("candidateLimit", 20))
+
+    exp_info = _expand_query_terms(query, max_expanded=max_exp)
+    weighted_terms: list[tuple[str, int]] = [(t, orig_mul) for t in exp_info["original"]] + [
+        (e["term"], exp_mul) for e in exp_info["expanded"]
+    ]
+    if not weighted_terms and query.strip():
+        weighted_terms = [(query.strip()[:30], orig_mul)]
+
+    table = "demand" if scene == "demand" else "achievement"
+    body_col = "description" if scene == "demand" else "tech_intro"
+
+    score_parts: list[str] = []
+    sql_params: list[Any] = []
+    like_clauses: list[str] = []
+    for term, mul in weighted_terms:
+        pat = f"%{term}%"
+        score_parts.append(
+            f"((CASE WHEN t.title ILIKE %s THEN {title_w} ELSE 0 END) + (CASE WHEN COALESCE(t.{body_col}, '') ILIKE %s THEN {body_w} ELSE 0 END)) * %s"
+        )
+        sql_params.extend([pat, pat, mul])
+        like_clauses.append(f"(t.title ILIKE %s OR COALESCE(t.{body_col}, '') ILIKE %s)")
+
+    if not score_parts:
+        return {"items": [], "candidateCount": 0, "latencyMs": 0.0, "expansion": exp_info}
+
+    score_expr = " + ".join(score_parts)
+    where_like = " OR ".join(like_clauses)
+    like_params = [p for term, _ in weighted_terms for p in (f"%{term}%", f"%{term}%")]
+
+    sql = f"""
+        SELECT t.id, t.title, COALESCE(i.name, '-') AS org_name, t.status, ({score_expr}) AS score
+        FROM {table} t
+        LEFT JOIN institution i ON i.id = t.org_id
+        WHERE t.status = 'published' AND t.deleted_at IS NULL AND ({where_like})
+        ORDER BY score DESC, t.id DESC
+        LIMIT %s
+    """
+    cur.execute(sql, [*sql_params, *like_params, cand_limit])
+    rows = cur.fetchall() or []
+    items = [
+        {
+            "rank": idx + 1,
+            "id": r["id"],
+            "title": r["title"],
+            "orgName": r["org_name"],
+            "score": int(r["score"] or 0),
+            "targetType": table,
+        }
+        for idx, r in enumerate(rows[:top_k])
+    ]
+    latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+    return {"items": items, "candidateCount": len(rows), "latencyMs": latency_ms, "expansion": exp_info}
+
+
+def run_lab_single(actor: dict, body: dict, request_id: str | None = None) -> dict[str, Any]:
+    query = str(body.get("query") or "").strip()[:500]
+    scene = "demand" if body.get("scene") == "demand" else "achievement"
+    strategy_id = body.get("strategyId")
+    if not query:
+        raise bad_request("请输入测试需求")
+
+    with get_cursor(commit=True) as cur:
+        if strategy_id:
+            cur.execute("SELECT * FROM ai_strategy_version WHERE id = %s", (int(strategy_id),))
+        else:
+            cur.execute("SELECT * FROM ai_strategy_version WHERE status = 'published' LIMIT 1")
+        strat = cur.fetchone()
+        if not strat:
+            raise not_found("未找到指定推荐策略")
+
+        res = _execute_retrieval(cur, query, scene, strat.get("params") or {})
+        cur.execute(
+            """INSERT INTO ai_lab_run (run_type, query_text, scene, strategy_a_id, result_payload, latency_ms, created_by)
+               VALUES ('single', %s, %s, %s, %s, %s, %s) RETURNING id, created_at""",
+            (query, scene, strat["id"], Json(res), res["latencyMs"], actor["userId"]),
+        )
+        run_row = cur.fetchone()
+        audit_record(
+            "ai.lab.run",
+            "ai_lab_run",
+            resource_id=run_row["id"],
+            actor_user_id=actor["userId"],
+            actor_user_no=actor.get("userNo", ""),
+            details={"scene": scene, "strategy": strat["version_no"], "resultCount": len(res["items"])},
+            request_id=request_id,
+            cur=cur,
+        )
+    return {
+        "runId": run_row["id"],
+        "strategy": _format_strategy(strat),
+        **res,
+    }
+
+
+def run_lab_comparison(actor: dict, body: dict, request_id: str | None = None) -> dict[str, Any]:
+    query = str(body.get("query") or "").strip()[:500]
+    scene = "demand" if body.get("scene") == "demand" else "achievement"
+    strat_a_id = body.get("strategyAId")
+    strat_b_id = body.get("strategyBId")
+    if not query or not strat_a_id or not strat_b_id:
+        raise bad_request("请填写测试需求并选择对比策略 A 与策略 B")
+
+    with get_cursor(commit=True) as cur:
+        cur.execute("SELECT * FROM ai_strategy_version WHERE id = %s", (int(strat_a_id),))
+        strat_a = cur.fetchone()
+        cur.execute("SELECT * FROM ai_strategy_version WHERE id = %s", (int(strat_b_id),))
+        strat_b = cur.fetchone()
+        if not strat_a or not strat_b:
+            raise not_found("对比策略不存在")
+
+        res_a = _execute_retrieval(cur, query, scene, strat_a.get("params") or {})
+        res_b = _execute_retrieval(cur, query, scene, strat_b.get("params") or {})
+
+        ids_a = {x["id"]: x["rank"] for x in res_a["items"]}
+        ids_b = {x["id"]: x["rank"] for x in res_b["items"]}
+        common = set(ids_a) & set(ids_b)
+
+        summary = {
+            "commonCount": len(common),
+            "onlyACount": len(set(ids_a) - set(ids_b)),
+            "onlyBCount": len(set(ids_b) - set(ids_a)),
+            "rankChanges": [
+                {"id": rid, "rankA": ids_a[rid], "rankB": ids_b[rid], "delta": ids_a[rid] - ids_b[rid]}
+                for rid in sorted(common)
+            ],
+        }
+        payload = {"a": res_a, "b": res_b, "summary": summary}
+        cur.execute(
+            """INSERT INTO ai_lab_run (run_type, query_text, scene, strategy_a_id, strategy_b_id, result_payload, latency_ms, created_by)
+               VALUES ('comparison', %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+            (query, scene, strat_a["id"], strat_b["id"], Json(payload), res_a["latencyMs"] + res_b["latencyMs"], actor["userId"]),
+        )
+        run_row = cur.fetchone()
+    return {
+        "runId": run_row["id"],
+        "strategyA": _format_strategy(strat_a),
+        "strategyB": _format_strategy(strat_b),
+        **payload,
+    }
+
+
+def list_lab_runs() -> dict[str, Any]:
+    with get_cursor() as cur:
+        cur.execute(
+            """SELECT r.id, r.run_type, r.query_text, r.scene, r.latency_ms, r.created_at,
+                      sa.version_no AS ver_a, sb.version_no AS ver_b
+               FROM ai_lab_run r
+               LEFT JOIN ai_strategy_version sa ON sa.id = r.strategy_a_id
+               LEFT JOIN ai_strategy_version sb ON sb.id = r.strategy_b_id
+               ORDER BY r.id DESC LIMIT 20"""
+        )
+        items = [
+            {
+                "id": x["id"],
+                "runType": x["run_type"],
+                "queryText": x["query_text"],
+                "scene": x["scene"],
+                "strategyA": x.get("ver_a") or "-",
+                "strategyB": x.get("ver_b") or "-",
+                "latencyMs": float(x["latency_ms"]) if x.get("latency_ms") is not None else None,
+                "createdAt": x["created_at"].isoformat() if hasattr(x.get("created_at"), "isoformat") else "",
+            }
+            for x in (cur.fetchall() or [])
+        ]
+    return {"list": items, "total": len(items)}
+
+
+# ── 用户端曝光/反馈 & 后台反馈复核/样本/漏斗/用量 ─────────────
+
+
+def record_recommendation_impression(user: dict, turn_id: str, body: dict) -> dict[str, Any]:
+    uid = int(user["userId"])
+    with get_cursor() as cur:
+        cur.execute("SELECT user_id, cards FROM ai_chat_turn WHERE turn_id = %s LIMIT 1", (turn_id,))
+        row = cur.fetchone()
+        if not row:
+            raise not_found("推荐记录不存在")
+        if int(row["user_id"]) != uid:
+            raise forbidden("无权上报他人推荐曝光")
+        cnt = len(row.get("cards") or []) if isinstance(row.get("cards"), list) else int(body.get("resultCount") or 0)
+    record_product_event(
+        "recommendation_impression",
+        actor_user_id=uid,
+        target_type="ai_chat_turn",
+        metadata={"source": "ai_match", "turnId": turn_id, "resultCount": cnt},
+    )
+    return {"recorded": True, "turnId": turn_id}
+
+
+def submit_recommendation_feedback(user: dict, turn_id: str, body: dict) -> dict[str, Any]:
+    uid = int(user["userId"])
+    fb_type = str(body.get("feedbackType") or "").strip()
+    reason_code = str(body.get("reasonCode") or "").strip()[:64]
+    comment = sanitize_text(str(body.get("comment") or "").strip())[:500]
+    result_id = str(body.get("resultId") or "").strip()[:64] or None
+
+    if fb_type not in ("helpful", "unhelpful"):
+        raise bad_request("feedbackType 必须为 helpful 或 unhelpful")
+    if fb_type == "unhelpful" and reason_code and reason_code not in FEEDBACK_REASONS:
+        raise bad_request("不支持的反馈原因编码")
+
+    with get_cursor(commit=True) as cur:
+        cur.execute("SELECT user_id FROM ai_chat_turn WHERE turn_id = %s LIMIT 1", (turn_id,))
+        turn = cur.fetchone()
+        if not turn:
+            raise not_found("推荐记录不存在")
+        if int(turn["user_id"]) != uid:
+            raise forbidden("无权对他人推荐提交反馈")
+
+        cur.execute(
+            """INSERT INTO ai_recommendation_feedback
+               (turn_id, user_id, result_id, feedback_type, reason_code, comment, status)
+               VALUES (%s, %s, %s, %s, %s, %s, 'pending')
+               ON CONFLICT (user_id, turn_id) DO UPDATE SET
+                 result_id = EXCLUDED.result_id,
+                 feedback_type = EXCLUDED.feedback_type,
+                 reason_code = EXCLUDED.reason_code,
+                 comment = EXCLUDED.comment,
+                 status = 'pending',
+                 updated_at = NOW()
+               RETURNING id, status""",
+            (turn_id, uid, result_id, fb_type, reason_code, comment),
+        )
+        fb = cur.fetchone()
+    record_product_event(
+        "recommendation_feedback",
+        actor_user_id=uid,
+        target_type="ai_chat_turn",
+        metadata={"source": "ai_match", "turnId": turn_id, "feedbackType": fb_type, "reasonCode": reason_code},
+    )
+    return {"id": fb["id"], "status": fb["status"], "turnId": turn_id}
+
+
+def list_feedback(status: str = "", feedback_type: str = "") -> dict[str, Any]:
+    where = ["1=1"]
+    params: list[Any] = []
+    if status in ("pending", "processing", "resolved", "rejected"):
+        where.append("f.status = %s")
+        params.append(status)
+    if feedback_type in ("helpful", "unhelpful"):
+        where.append("f.feedback_type = %s")
+        params.append(feedback_type)
+    where_sql = " WHERE " + " AND ".join(where)
+
+    with get_cursor() as cur:
+        cur.execute(
+            """SELECT f.*, t.user_message,
+                      (SELECT COUNT(*) FROM ai_eval_sample s WHERE s.source_fb_id = f.id) AS sample_cnt
+               FROM ai_recommendation_feedback f
+               LEFT JOIN ai_chat_turn t ON t.turn_id = f.turn_id"""
+            + where_sql
+            + " ORDER BY f.created_at DESC LIMIT 100",
+            params,
+        )
+        rows = cur.fetchall() or []
+        cur.execute(
+            """SELECT COUNT(*) FILTER (WHERE status = 'pending') AS pending_cnt,
+                      COUNT(*) FILTER (WHERE status = 'processing') AS processing_cnt,
+                      COUNT(*) FILTER (WHERE status = 'resolved') AS resolved_cnt,
+                      COUNT(*) FILTER (WHERE status = 'rejected') AS rejected_cnt
+               FROM ai_recommendation_feedback"""
+        )
+        summary = cur.fetchone() or {}
+
+    items = [
+        {
+            "id": r["id"],
+            "turnId": r["turn_id"],
+            "querySummary": sanitize_text(r.get("user_message") or "")[:100],
+            "feedbackType": r["feedback_type"],
+            "reasonCode": r.get("reason_code") or "",
+            "reasonLabel": FEEDBACK_REASONS.get(r.get("reason_code") or "", r.get("reason_code") or "-"),
+            "comment": r.get("comment") or "",
+            "resultId": r.get("result_id"),
+            "status": r["status"],
+            "rootCause": r.get("root_cause") or "",
+            "resolutionNote": r.get("resolution_note") or "",
+            "convertedSample": int(r.get("sample_cnt") or 0) > 0,
+            "createdAt": r["created_at"].isoformat() if hasattr(r.get("created_at"), "isoformat") else "",
+        }
+        for r in rows
+    ]
+    return {
+        "list": items,
+        "total": len(items),
+        "summary": {
+            "pending": int(summary.get("pending_cnt") or 0),
+            "processing": int(summary.get("processing_cnt") or 0),
+            "resolved": int(summary.get("resolved_cnt") or 0),
+            "rejected": int(summary.get("rejected_cnt") or 0),
+        },
+    }
+
+
+def handle_feedback(actor: dict, fb_id: int, body: dict, request_id: str | None = None) -> dict[str, Any]:
+    target_status = str(body.get("status") or "").strip()
+    root_cause = str(body.get("rootCause") or "").strip()[:64]
+    note = str(body.get("resolutionNote") or "").strip()[:500]
+    if target_status not in ("processing", "resolved", "rejected"):
+        raise bad_request("目标状态必须为 processing / resolved / rejected")
+
+    with get_cursor(commit=True) as cur:
+        cur.execute("SELECT * FROM ai_recommendation_feedback WHERE id = %s FOR UPDATE", (fb_id,))
+        row = cur.fetchone()
+        if not row:
+            raise not_found("反馈记录不存在")
+        cur_status = row["status"]
+        allowed = {
+            "pending": {"processing", "resolved", "rejected"},
+            "processing": {"resolved", "rejected"},
+            "resolved": set(),
+            "rejected": set(),
+        }
+        if target_status not in allowed.get(cur_status, set()):
+            raise conflict(f"当前状态 {cur_status} 不允许流转至 {target_status}")
+
+        cur.execute(
+            """UPDATE ai_recommendation_feedback
+               SET status = %s, root_cause = %s, resolution_note = %s,
+                   handled_by = %s, handled_at = NOW(), updated_at = NOW()
+               WHERE id = %s RETURNING *""",
+            (target_status, root_cause, note, actor["userId"], fb_id),
+        )
+        updated = cur.fetchone()
+        audit_record(
+            "ai.feedback.handle",
+            "ai_recommendation_feedback",
+            resource_id=fb_id,
+            actor_user_id=actor["userId"],
+            actor_user_no=actor.get("userNo", ""),
+            details={"from": cur_status, "to": target_status, "rootCause": root_cause},
+            request_id=request_id,
+            cur=cur,
+        )
+    return {"id": updated["id"], "status": updated["status"], "rootCause": updated["root_cause"]}
+
+
+def create_eval_sample_from_feedback(actor: dict, fb_id: int, body: dict, request_id: str | None = None) -> dict[str, Any]:
+    grade = int(body.get("relevanceGrade", 2))
+    if grade < 0 or grade > 3:
+        raise bad_request("相关性等级须为 0~3")
+    with get_cursor(commit=True) as cur:
+        cur.execute(
+            """SELECT f.id, f.result_id, t.user_message
+               FROM ai_recommendation_feedback f
+               LEFT JOIN ai_chat_turn t ON t.turn_id = f.turn_id
+               WHERE f.id = %s""",
+            (fb_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise not_found("反馈记录不存在")
+        query_summary = sanitize_text(row.get("user_message") or "")[:500] or "脱敏评测样本"
+        rel_ids = [row["result_id"]] if (grade >= 2 and row.get("result_id")) else []
+        irrel_ids = [row["result_id"]] if (grade <= 1 and row.get("result_id")) else []
+        cur.execute(
+            """INSERT INTO ai_eval_sample (dataset_version, query_summary, relevant_ids, irrelevant_ids, relevance_grade, source_fb_id, created_by)
+               VALUES ('v1', %s, %s, %s, %s, %s, %s) RETURNING *""",
+            (query_summary, Json(rel_ids), Json(irrel_ids), grade, fb_id, actor["userId"]),
+        )
+        sample = cur.fetchone()
+        audit_record(
+            "ai.eval_sample.create",
+            "ai_eval_sample",
+            resource_id=sample["id"],
+            actor_user_id=actor["userId"],
+            actor_user_no=actor.get("userNo", ""),
+            details={"sourceFeedbackId": fb_id, "grade": grade},
+            request_id=request_id,
+            cur=cur,
+        )
+    return {"id": sample["id"], "querySummary": sample["query_summary"], "relevanceGrade": sample["relevance_grade"]}
+
+
+def list_eval_samples() -> dict[str, Any]:
+    with get_cursor() as cur:
+        cur.execute("SELECT * FROM ai_eval_sample ORDER BY id DESC LIMIT 50")
+        items = [
+            {
+                "id": r["id"],
+                "datasetVersion": r["dataset_version"],
+                "querySummary": r["query_summary"],
+                "relevanceGrade": r["relevance_grade"],
+                "sourceFeedbackId": r.get("source_fb_id"),
+                "createdAt": r["created_at"].isoformat() if hasattr(r.get("created_at"), "isoformat") else "",
+            }
+            for r in (cur.fetchall() or [])
+        ]
+    return {"list": items, "total": len(items)}
+
+
+def get_ai_funnel(days: int = 7) -> dict[str, Any]:
+    window_days = max(1, min(90, int(days or 7)))
+    since = datetime.now(UTC) - timedelta(days=window_days)
+    requested = completed = with_results = impressions = clicks = 0
+    try:
+        with get_cursor() as cur:
+            cur.execute(
+                """SELECT status, cards FROM ai_chat_turn WHERE created_at >= %s""",
+                (since,),
+            )
+            for r in cur.fetchall() or []:
+                requested += 1
+                if str(r.get("status") or "").lower() in ("completed", "done", "succeeded", "success"):
+                    completed += 1
+                    cards = r.get("cards")
+                    if isinstance(cards, list) and len(cards) > 0:
+                        with_results += 1
+            cur.execute(
+                """SELECT event_name, COUNT(DISTINCT metadata->>'turnId') AS cnt
+                   FROM product_event
+                   WHERE created_at >= %s AND event_name IN ('recommendation_impression', 'ai_result_clicked')
+                   GROUP BY event_name""",
+                (since,),
+            )
+            for r in cur.fetchall() or []:
+                if r["event_name"] == "recommendation_impression":
+                    impressions = int(r["cnt"] or 0)
+                elif r["event_name"] == "ai_result_clicked":
+                    clicks = int(r["cnt"] or 0)
+    except Exception:
+        pass
+
+    return {
+        "windowDays": window_days,
+        "stages": [
+            {"key": "requested", "label": "发起推荐", "count": requested, "collected": True},
+            {"key": "completed", "label": "成功获得推荐", "count": completed, "collected": True},
+            {"key": "with_results", "label": "返回有效卡片", "count": with_results, "collected": True},
+            {"key": "impression", "label": "实际曝光", "count": impressions if impressions > 0 else None, "collected": impressions > 0},
+            {"key": "clicked", "label": "点击推荐", "count": clicks if clicks > 0 else None, "collected": clicks > 0},
+        ],
+    }
+
+
+def get_ai_usage(days: int = 7) -> dict[str, Any]:
+    window_days = max(1, min(90, int(days or 7)))
+    since = datetime.now(UTC) - timedelta(days=window_days)
+    chat_turns = eval_tasks = 0
+    try:
+        with get_cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS c FROM ai_chat_turn WHERE created_at >= %s", (since,))
+            chat_turns = int((cur.fetchone() or {}).get("c") or 0)
+            cur.execute("SELECT COUNT(*) AS c FROM ai_task WHERE created_at >= %s", (since,))
+            eval_tasks = int((cur.fetchone() or {}).get("c") or 0)
+    except Exception:
+        pass
+    return {
+        "windowDays": window_days,
+        "usageSource": "unavailable",
+        "note": "当前模型网关尚未落库 provider_reported Token 账本，如实标注未采集，不估算或虚构金额。",
+        "chatTurns": chat_turns,
+        "evaluationTasks": eval_tasks,
+        "promptTokens": None,
+        "completionTokens": None,
+        "totalTokens": None,
+        "estimatedCost": None,
+    }
