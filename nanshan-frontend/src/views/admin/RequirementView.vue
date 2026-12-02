@@ -422,6 +422,7 @@ const submitReject = async () => {
 
     <section class="table-card">
 
+      <SmartTable>
       <table>
 
         <thead>
@@ -499,6 +500,7 @@ const submitReject = async () => {
         </tbody>
 
       </table>
+      </SmartTable>
 
 
       <div class="pagination">

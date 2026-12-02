@@ -332,6 +332,7 @@ const submitHandle = async () => {
       </div>
 
       <div class="table-wrap">
+        <SmartTable>
         <table>
           <thead>
             <tr>
@@ -363,6 +364,7 @@ const submitHandle = async () => {
             </tr>
           </tbody>
         </table>
+        </SmartTable>
       </div>
     </section>
 
@@ -407,6 +409,7 @@ const submitHandle = async () => {
       </div>
 
       <div class="table-wrap">
+        <SmartTable>
         <table>
           <thead>
             <tr>
@@ -437,6 +440,7 @@ const submitHandle = async () => {
             </tr>
           </tbody>
         </table>
+        </SmartTable>
       </div>
 
       <div class="probe-box">
@@ -482,6 +486,7 @@ const submitHandle = async () => {
       </div>
 
       <div class="table-wrap">
+        <SmartTable>
         <table>
           <thead>
             <tr>
@@ -530,6 +535,7 @@ const submitHandle = async () => {
             </tr>
           </tbody>
         </table>
+        </SmartTable>
       </div>
     </section>
   </div>

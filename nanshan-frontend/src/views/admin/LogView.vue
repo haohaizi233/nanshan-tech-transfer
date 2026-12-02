@@ -246,6 +246,7 @@ const cellTitle = (value) => {
     </section>
 
     <section class="table-card">
+      <SmartTable>
       <table>
         <colgroup>
           <col class="col-id">
@@ -346,6 +347,7 @@ const cellTitle = (value) => {
           </template>
         </tbody>
       </table>
+      </SmartTable>
 
       <div class="pagination">
         <span>

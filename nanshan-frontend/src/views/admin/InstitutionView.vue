@@ -596,6 +596,7 @@ const exportData = async () => {
 
     <section class="table-card">
       <div class="table-wrapper">
+        <SmartTable>
         <table>
           <thead>
             <tr>
@@ -738,6 +739,7 @@ const exportData = async () => {
             </tr>
           </tbody>
         </table>
+        </SmartTable>
       </div>
 
       <div
@@ -836,6 +838,7 @@ const exportData = async () => {
         </div>
         <p v-if="registrationError" class="modal-error">{{ registrationError }}</p>
         <div class="registration-table-wrap">
+          <SmartTable>
           <table class="registration-table">
             <thead><tr><th>机构</th><th>类型 / 地区</th><th>申请人</th><th>账号</th><th>申请时间</th><th>状态</th><th>操作</th></tr></thead>
             <tbody>
@@ -858,6 +861,7 @@ const exportData = async () => {
               </tr>
             </tbody>
           </table>
+          </SmartTable>
         </div>
         <div v-if="rejectTarget" class="reject-panel">
           <strong>驳回“{{ rejectTarget.name }}”</strong>

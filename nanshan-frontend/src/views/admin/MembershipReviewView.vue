@@ -330,6 +330,7 @@ const reject = async item => {
     </section>
 
     <section class="table-card">
+      <SmartTable>
       <table :class="`review-table tab-${activeTab}`">
         <thead>
           <tr v-if="activeTab === 'all'">
@@ -569,6 +570,7 @@ const reject = async item => {
           </tr>
         </tbody>
       </table>
+      </SmartTable>
 
       <div class="pagination">
         <span>

@@ -341,6 +341,7 @@ const exportData = async () => {
     </section>
 
     <section class="table-card">
+      <SmartTable>
       <table>
         <thead>
           <tr>
@@ -460,6 +461,7 @@ const exportData = async () => {
           </tr>
         </tbody>
       </table>
+      </SmartTable>
 
       <div class="pagination">
         <span>

@@ -422,12 +422,13 @@ const goPage = page => {
           </label>
         </div>
       </div>
-      <p class="hint">导入 CSV 按 kind + sourcePk/名称幂等更新。平台列：kind / platformTypeKey / platformType / name / serialNo / region / unit / functionText / contact / phone / label / sortOrder。</p>
+      <p class="hint">批量导入说明：请先点击「下载模板」按示例格式填写后再上传 CSV 文件；同类同名记录将自动覆盖更新，不会重复创建。</p>
     </section>
 
     <section class="table-card">
       <p v-if="loadError || actionError" class="error-text">{{ loadError || actionError }}</p>
       <div class="table-wrapper">
+        <SmartTable>
         <table>
           <thead>
             <tr>
@@ -468,6 +469,7 @@ const goPage = page => {
             </tr>
           </tbody>
         </table>
+        </SmartTable>
       </div>
       <div class="pager">
         <span>共 {{ total }} 条</span>

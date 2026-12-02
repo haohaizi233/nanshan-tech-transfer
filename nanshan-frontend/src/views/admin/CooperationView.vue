@@ -216,6 +216,7 @@ const goDetail = item => {
 
     <section class="table-card">
 
+      <SmartTable>
       <table>
 
         <thead>
@@ -372,6 +373,7 @@ const goDetail = item => {
         </tbody>
 
       </table>
+      </SmartTable>
 
 
       <div class="pagination">

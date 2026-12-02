@@ -1097,6 +1097,7 @@ onMounted(() => {
 
       <div class="table-wrapper">
 
+        <SmartTable>
         <table>
           <thead>
             <tr>
@@ -1267,6 +1268,7 @@ onMounted(() => {
 
           </tbody>
         </table>
+        </SmartTable>
 
       </div>
 
