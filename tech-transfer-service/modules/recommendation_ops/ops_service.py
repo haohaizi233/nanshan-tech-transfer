@@ -209,7 +209,7 @@ def create_strategy_draft(actor: dict, body: dict, request_id: str | None = None
     if not ok:
         raise bad_request("；".join(errs))
 
-    ver = f"v1.{datetime.now(UTC).strftime('%Y%m%d.%H%M%S')}"
+    ver = f"v1.{datetime.now(UTC).strftime('%Y%m%d.%H%M%S.%f')}"
     with get_cursor(commit=True) as cur:
         cur.execute(
             """INSERT INTO ai_strategy_version (version_no, name, status, params, change_reason, created_by)
@@ -670,7 +670,7 @@ def publish_taxonomy_version(
             operation_context={"activeVersion": active_ver, "contentHash": content_hash},
         )
 
-        ver_no = f"tax-v{datetime.now(UTC).strftime('%Y%m%d.%H%M%S')}"
+        ver_no = f"tax-v{datetime.now(UTC).strftime('%Y%m%d.%H%M%S.%f')}"
         cur.execute("UPDATE ai_taxonomy_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")
         cur.execute(
             """INSERT INTO ai_taxonomy_version

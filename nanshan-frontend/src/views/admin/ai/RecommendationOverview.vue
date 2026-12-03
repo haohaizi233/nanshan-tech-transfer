@@ -201,6 +201,12 @@ const failedPath = computed(() => createSmoothPath(trends.value.failed))
           <strong class="f-val">{{ st.collected ? fmtNum(st.count) : '尚未采集' }}</strong>
         </div>
       </div>
+      <p v-if="funnel.dataStatus === 'ok'">
+        独立行为量（{{ funnel.attributionWindowDays }} 天归因窗口）
+        · 曝光 {{ fmtNum(funnel.rawCounts.impressions) }}
+        · 点击 {{ fmtNum(funnel.rawCounts.clicks) }}
+        · 合作 {{ fmtNum(funnel.rawCounts.cooperations) }}
+      </p>
     </section>
 
     <section class="panel runtime-bar">

@@ -81,7 +81,8 @@ onMounted(loadRuntime)
       </div>
       <div class="card">
         <div class="k">Token 用量来源</div>
-        <div class="v muted">{{ usage?.usageSource === 'provider_reported' ? '服务商实报' : '未采集' }}</div>
+        <div class="v muted">{{ usage?.dataStatus === 'degraded' ? '暂不可用' : usage?.usageSource === 'provider_reported' ? '服务商实报' : '未采集' }}</div>
+        <div v-if="usage?.dataStatus === 'ok'">Token {{ usage.totalTokens ?? '未知' }} · 实报 {{ usage.reportedCalls }}/{{ usage.totalCalls }} 次</div>
       </div>
     </section>
 

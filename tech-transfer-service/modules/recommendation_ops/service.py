@@ -299,7 +299,7 @@ def get_ai_recommendation_detail(identifier: str) -> dict[str, Any]:
 
         cur.execute(
             """SELECT id, recommendation_id, turn_id, user_id, status, user_message, reply, cards,
-                      query_plan, strategy_version, stage_traces,
+                      query_plan, strategy_version, taxonomy_version, stage_traces,
                       error_code, error_message, error_status, execution_mode, stage,
                       created_at, updated_at
                FROM ai_chat_turn
@@ -311,7 +311,7 @@ def get_ai_recommendation_detail(identifier: str) -> dict[str, Any]:
         if not row and identifier.startswith("rec-") and identifier[4:].isdigit():
             cur.execute(
                 """SELECT id, recommendation_id, turn_id, user_id, status, user_message, reply, cards,
-                          query_plan, strategy_version, stage_traces,
+                          query_plan, strategy_version, taxonomy_version, stage_traces,
                           error_code, error_message, error_status, execution_mode, stage,
                           created_at, updated_at
                    FROM ai_chat_turn
@@ -323,7 +323,7 @@ def get_ai_recommendation_detail(identifier: str) -> dict[str, Any]:
         if not row:
             cur.execute(
                 """SELECT id, recommendation_id, turn_id, user_id, status, user_message, reply, cards,
-                          query_plan, strategy_version, stage_traces,
+                          query_plan, strategy_version, taxonomy_version, stage_traces,
                           error_code, error_message, error_status, execution_mode, stage,
                           created_at, updated_at
                    FROM ai_chat_turn
@@ -364,6 +364,7 @@ def get_ai_recommendation_detail(identifier: str) -> dict[str, Any]:
         "queryPlanStatus": "collected" if isinstance(qplan, dict) and qplan else "uncollected",
         "queryPlan": qplan if isinstance(qplan, dict) else None,
         "strategyVersion": row.get("strategy_version") or "uncollected",
+        "taxonomyVersion": row.get("taxonomy_version") or "uncollected",
         "querySummary": _summarize_query(row.get("user_message"), max_len=240),
         "replySummary": _summarize_query(row.get("reply"), max_len=400),
         "resultCount": len(cards),
