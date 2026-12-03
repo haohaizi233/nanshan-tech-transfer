@@ -41,6 +41,7 @@ def test_publish_taxonomy_version_creates_snapshot(monkeypatch):
 
     monkeypatch.setattr(ops_service, "get_cursor", fake_cur)
     monkeypatch.setattr(ops_service, "audit_record", lambda *a, **kw: None)
+    monkeypatch.setattr(ops_service, "require_admin_step_up", lambda *a, **kw: {"id": "g1"})
     res = ops_service.publish_taxonomy_version({"userId": 1, "userNo": "SUPER1"}, reason="release v1")
     assert res["id"] == 10
     assert res["termCount"] == 1

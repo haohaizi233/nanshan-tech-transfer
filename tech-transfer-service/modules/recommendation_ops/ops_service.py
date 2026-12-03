@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import time
 from datetime import UTC, datetime, timedelta
@@ -511,37 +513,141 @@ def delete_taxonomy(actor: dict, term_id: int, request_id: str | None = None) ->
     return {"id": term_id, "deleted": True}
 
 
-def publish_taxonomy_version(actor: dict, reason: str = "", request_id: str | None = None) -> dict[str, Any]:
-    """发布不可变行业词库版本快照，供策略运行时对齐使用。"""
-    with get_cursor(commit=True) as cur:
-        cur.execute("SELECT pg_advisory_xact_lock(hashtext('nanshan:ai:taxonomy_publish'))")
+def _taxonomy_snapshot_terms(cur: Any) -> list[dict[str, Any]]:
+    cur.execute(
+        """SELECT id, standard_term, category, relation_type, synonyms, related_terms, en_abbr, en_name
+           FROM ai_taxonomy_term
+           WHERE enabled = TRUE
+           ORDER BY id ASC"""
+    )
+    return [
+        {
+            "id": r["id"],
+            "standardTerm": r["standard_term"],
+            "category": r["category"],
+            "relationType": r["relation_type"],
+            "synonyms": r.get("synonyms") or [],
+            "relatedTerms": r.get("related_terms") or [],
+            "enAbbr": r.get("en_abbr") or "",
+            "enName": r.get("en_name") or "",
+        }
+        for r in (cur.fetchall() or [])
+    ]
+
+
+def _taxonomy_content_hash(terms: list[dict[str, Any]]) -> str:
+    canonical = json.dumps(terms, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def list_taxonomy_versions() -> dict[str, Any]:
+    with get_cursor() as cur:
+        cur.execute("SELECT to_regclass('ai_taxonomy_version') AS rel")
+        if not (cur.fetchone() or {}).get("rel"):
+            return {"list": [], "publishedVersion": None}
         cur.execute(
-            """SELECT id, standard_term, category, relation_type, synonyms, related_terms, en_abbr, en_name
-               FROM ai_taxonomy_term
-               WHERE enabled = TRUE
-               ORDER BY id ASC"""
+            """SELECT v.id, v.version_no, v.status, v.change_reason, v.content_hash,
+                      v.published_at, v.created_at,
+                      jsonb_array_length(COALESCE(v.terms_snapshot, '[]'::jsonb)) AS term_count,
+                      u.user_no AS published_by_no
+               FROM ai_taxonomy_version v
+               LEFT JOIN app_user u ON u.id = v.published_by
+               ORDER BY v.id DESC
+               LIMIT 30"""
         )
-        terms = [
+        rows = [
             {
                 "id": r["id"],
-                "standardTerm": r["standard_term"],
-                "category": r["category"],
-                "relationType": r["relation_type"],
-                "synonyms": r.get("synonyms") or [],
-                "relatedTerms": r.get("related_terms") or [],
-                "enAbbr": r.get("en_abbr") or "",
-                "enName": r.get("en_name") or "",
+                "versionNo": r["version_no"],
+                "status": r["status"],
+                "changeReason": r.get("change_reason") or "",
+                "contentHash": r.get("content_hash") or "",
+                "termCount": int(r.get("term_count") or 0),
+                "publishedBy": r.get("published_by_no") or "",
+                "publishedAt": r["published_at"].isoformat() if hasattr(r.get("published_at"), "isoformat") else None,
+                "createdAt": r["created_at"].isoformat() if hasattr(r.get("created_at"), "isoformat") else None,
             }
             for r in (cur.fetchall() or [])
         ]
+        pub = next((x for x in rows if x["status"] == "published"), None)
+        return {"list": rows, "publishedVersion": pub}
+
+
+def diff_taxonomy_draft_vs_published() -> dict[str, Any]:
+    with get_cursor() as cur:
+        draft_terms = _taxonomy_snapshot_terms(cur)
+        draft_map = {t["standardTerm"]: t for t in draft_terms}
+        pub_version = None
+        pub_terms: list[dict[str, Any]] = []
+        cur.execute("SELECT to_regclass('ai_taxonomy_version') AS rel")
+        if (cur.fetchone() or {}).get("rel"):
+            cur.execute(
+                "SELECT version_no, terms_snapshot FROM ai_taxonomy_version WHERE status='published' ORDER BY id DESC LIMIT 1"
+            )
+            row = cur.fetchone()
+            if row:
+                pub_version = row["version_no"]
+                raw = row.get("terms_snapshot") or []
+                pub_terms = raw if isinstance(raw, list) else []
+        pub_map = {str(t.get("standardTerm") or ""): t for t in pub_terms if isinstance(t, dict)}
+        added = sorted(set(draft_map) - set(pub_map))
+        removed = sorted(set(pub_map) - set(draft_map))
+        modified = sorted(
+            k
+            for k in (set(draft_map) & set(pub_map))
+            if json.dumps(draft_map[k], sort_keys=True, ensure_ascii=False)
+            != json.dumps(pub_map[k], sort_keys=True, ensure_ascii=False)
+        )
+        return {
+            "publishedVersion": pub_version,
+            "draftCount": len(draft_terms),
+            "publishedCount": len(pub_terms),
+            "added": added,
+            "removed": removed,
+            "modified": modified,
+            "hasChanges": bool(added or removed or modified),
+        }
+
+
+def publish_taxonomy_version(
+    actor: dict,
+    reason: str = "",
+    request_id: str | None = None,
+    *,
+    expected_active_version: str | None = None,
+    request: Request | None = None,
+    body: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """发布不可变行业词库版本快照，供策略运行时对齐使用。"""
+    with get_cursor(commit=True) as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('nanshan:ai:taxonomy_publish'))")
+        cur.execute("SELECT version_no FROM ai_taxonomy_version WHERE status = 'published' ORDER BY id DESC LIMIT 1")
+        active_row = cur.fetchone()
+        active_ver = str(active_row["version_no"]) if active_row else None
+        if expected_active_version is not None and str(expected_active_version).strip() != (active_ver or ""):
+            raise conflict("当前线上词库版本已变更，请刷新差异后再发布")
+
+        terms = _taxonomy_snapshot_terms(cur)
+        content_hash = _taxonomy_content_hash(terms)
+        payload_for_step_up = dict(body or {})
+        payload_for_step_up.setdefault("contentHash", content_hash)
+        step_up_row = require_admin_step_up(
+            cur,
+            request,
+            actor,
+            purpose="admin_ai_taxonomy_publish",
+            target_resource="taxonomy",
+            body=payload_for_step_up,
+        )
+
         ver_no = f"tax-v{datetime.now(UTC).strftime('%Y%m%d.%H%M%S')}"
         cur.execute("UPDATE ai_taxonomy_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")
         cur.execute(
             """INSERT INTO ai_taxonomy_version
-               (version_no, status, terms_snapshot, change_reason, created_by, published_by, published_at)
-               VALUES (%s, 'published', %s, %s, %s, %s, NOW())
-               RETURNING id, version_no, published_at""",
-            (ver_no, Json(terms), str(reason or "词库发布")[:255], actor["userId"], actor["userId"]),
+               (version_no, status, terms_snapshot, content_hash, change_reason, created_by, published_by, published_at)
+               VALUES (%s, 'published', %s, %s, %s, %s, %s, NOW())
+               RETURNING id, version_no, content_hash, published_at""",
+            (ver_no, Json(terms), content_hash, str(reason or "词库发布")[:255], actor["userId"], actor["userId"]),
         )
         row = cur.fetchone()
         audit_record(
@@ -550,16 +656,75 @@ def publish_taxonomy_version(actor: dict, reason: str = "", request_id: str | No
             resource_id=row["id"],
             actor_user_id=actor["userId"],
             actor_user_no=actor.get("userNo", ""),
-            details={"versionNo": row["version_no"], "termCount": len(terms), "reason": str(reason or "")[:200]},
+            details={
+                "versionNo": row["version_no"],
+                "contentHash": row.get("content_hash"),
+                "termCount": len(terms),
+                "reason": str(reason or "")[:200],
+                "stepUpGrantId": step_up_row.get("id"),
+            },
             request_id=request_id,
             cur=cur,
         )
     return {
         "id": row["id"],
         "versionNo": row["version_no"],
+        "contentHash": row.get("content_hash"),
         "termCount": len(terms),
         "publishedAt": row["published_at"].isoformat() if hasattr(row.get("published_at"), "isoformat") else "",
     }
+
+
+def rollback_taxonomy_version(
+    actor: dict,
+    version_id: int,
+    reason: str = "",
+    request_id: str | None = None,
+    *,
+    request: Request | None = None,
+    body: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """回滚至指定历史词库版本快照。"""
+    with get_cursor(commit=True) as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('nanshan:ai:taxonomy_publish'))")
+        cur.execute(
+            "SELECT id, version_no, status, terms_snapshot, content_hash FROM ai_taxonomy_version WHERE id = %s",
+            (version_id,),
+        )
+        target = cur.fetchone()
+        if not target:
+            raise not_found("目标词库版本不存在")
+        step_up_row = require_admin_step_up(
+            cur,
+            request,
+            actor,
+            purpose="admin_ai_taxonomy_rollback",
+            target_resource=version_id,
+            body=body,
+        )
+        cur.execute("UPDATE ai_taxonomy_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")
+        cur.execute(
+            """UPDATE ai_taxonomy_version
+               SET status = 'published', published_by = %s, published_at = NOW(), updated_at = NOW()
+               WHERE id = %s""",
+            (actor["userId"], version_id),
+        )
+        audit_record(
+            "ai.taxonomy.rollback",
+            "ai_taxonomy_version",
+            resource_id=version_id,
+            actor_user_id=actor["userId"],
+            actor_user_no=actor.get("userNo", ""),
+            details={
+                "versionNo": target["version_no"],
+                "contentHash": target.get("content_hash"),
+                "reason": str(reason or "")[:200],
+                "stepUpGrantId": step_up_row.get("id"),
+            },
+            request_id=request_id,
+            cur=cur,
+        )
+    return {"id": target["id"], "versionNo": target["version_no"], "status": "published"}
 
 
 def _expand_query_terms(query: str, max_expanded: int = 4) -> dict[str, Any]:

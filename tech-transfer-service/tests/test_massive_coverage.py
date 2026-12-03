@@ -206,7 +206,7 @@ class TestAdminServiceReview:
         from modules.admin.service import review_achievement
 
         result = review_achievement(
-            {"userId": 99, "userNo": "U099"},
+            {"userId": 99, "userNo": "U099", "isPlatformAdmin": True, "dataScope": "all"},
             1,
             {"_action": "approve", "version": 1},
         )
@@ -223,7 +223,7 @@ class TestAdminServiceReview:
         from modules.admin.service import review_achievement
 
         result = review_achievement(
-            {"userId": 99, "userNo": "U099"},
+            {"userId": 99, "userNo": "U099", "isPlatformAdmin": True, "dataScope": "all"},
             1,
             {"_action": "reject", "version": 1, "reason": "不合规"},
         )
@@ -278,7 +278,7 @@ class TestAdminServiceReview:
         from modules.admin.service import review_demand
 
         result = review_demand(
-            {"userId": 99, "userNo": "U099"},
+            {"userId": 99, "userNo": "U099", "isPlatformAdmin": True, "dataScope": "all"},
             1,
             {"_action": "approve", "version": 1},
         )
@@ -295,7 +295,7 @@ class TestAdminServiceReview:
         from modules.admin.service import review_demand
 
         result = review_demand(
-            {"userId": 99, "userNo": "U099"},
+            {"userId": 99, "userNo": "U099", "isPlatformAdmin": True, "dataScope": "all"},
             1,
             {"_action": "reject", "version": 1, "reason": "内容不完整"},
         )

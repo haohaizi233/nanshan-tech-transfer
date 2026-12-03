@@ -152,7 +152,7 @@ FAT = {
     "demand_id": 101,
 }
 
-ADMIN = {"userId": 9, "userNo": "A9"}
+ADMIN = {"userId": 9, "userNo": "A9", "isPlatformAdmin": True, "dataScope": "all"}
 PLATFORM_SCOPE = {"isPlatformAdmin": True, "userId": 9, "userNo": "A9"}
 ORG_SCOPE = {"isPlatformAdmin": False, "userId": 2, "userNo": "U002", "orgIds": [7]}
 

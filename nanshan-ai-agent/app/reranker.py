@@ -322,6 +322,10 @@ def _apply_preference_promotion(
                 break
     return result[:top_n]
 
+class RerankFailClosedError(RuntimeError):
+    """Raised when LLM reranking fails under fallbackMode='fail_closed'."""
+
+
 @trace_stage("rerank")
 def rerank_results(
     intent: str,
@@ -330,6 +334,7 @@ def rerank_results(
     top_n: int = 10,
     preferences: list[str] | None = None,
     soft_cap_wan: float | None = None,
+    fallback_mode: str = "rule_rerank",
 ) -> list[dict]:
 
     if not candidates:
@@ -421,10 +426,26 @@ def rerank_results(
 
     except Exception as exc:
         trace_degradation("rerank_failed")
-        _logger.warning("[Reranker Error] %r", exc)
+        _logger.warning("[Reranker Error] fallback_mode=%s err=%r", fallback_mode, exc)
 
-        # 语义重排失败
-        return candidates[:top_n]
+        if fallback_mode == "fail_closed":
+            raise RerankFailClosedError(f"LLM重排失败(fail_closed): {exc}") from exc
+        if fallback_mode == "retrieval_only":
+            return candidates[:top_n]
+        if fallback_mode == "deterministic_score":
+            return sorted(
+                candidates,
+                key=lambda item: float(item.get("_rel") or 0.0),
+                reverse=True,
+            )[:top_n]
+        return sorted(
+            candidates,
+            key=lambda item: (
+                float(bonuses.get(item.get("id"), bonuses.get(str(item.get("id")), 0.0))),
+                float(item.get("_rel") or 0.0),
+            ),
+            reverse=True,
+        )[:top_n]
 
     sent_ids = {str(item["id"]) for item in user_content["candidates"]}
     candidate_map = {

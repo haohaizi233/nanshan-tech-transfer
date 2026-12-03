@@ -435,6 +435,22 @@ def _evaluation_reply(request, route=None, target_id=None, target_name=None, car
     )
 
 
+def _extract_explicit_limit(message: str) -> int | None:
+    m = re.search(
+        r"(?:前|最多|返回|推荐|给我|列出|找|查)\s*(\d{1,2})\s*(?:个|条|项|家)|top\s*(\d{1,2})",
+        message or "",
+        re.IGNORECASE,
+    )
+    if not m:
+        return None
+    raw = m.group(1) or m.group(2)
+    try:
+        val = int(raw)
+        return val if 1 <= val <= 30 else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _process_ai_chat(request: ChatRequest):
     emit_stage("context")
     if request.context and request.context.messages:
@@ -538,9 +554,12 @@ def _process_ai_chat(request: ChatRequest):
     try:
         snap = getattr(request, "strategySnapshot", None)
         cand_cap = snap.candidateLimit if snap else 20
-        top_n = min(route.limit, snap.maxTopK) if snap else route.limit
-        if snap and route.limit == 10 and snap.defaultTopK < top_n:
-            top_n = snap.defaultTopK
+        explicit_limit = _extract_explicit_limit(request.message)
+        if snap:
+            requested_top = explicit_limit if explicit_limit is not None else snap.defaultTopK
+            top_n = max(1, min(requested_top, snap.maxTopK))
+        else:
+            top_n = explicit_limit if explicit_limit is not None else route.limit
         candidates = _search(route, request)
         candidates = [item for item in candidates[:cand_cap] if _visible(item, request.exclude_owner_user_id) and record_matches(item, route)]
         trace_count("candidate_count", len(candidates))
@@ -557,6 +576,7 @@ def _process_ai_chat(request: ChatRequest):
                 top_n=top_n,
                 preferences=route.preferences,
                 soft_cap_wan=soft_cap,
+                fallback_mode=snap.fallbackMode if snap else "rule_rerank",
             )
         candidates_by_id = {item["id"]: item for item in candidates}
         selected = []
@@ -574,6 +594,14 @@ def _process_ai_chat(request: ChatRequest):
         trace_count("selected_count", len(selected))
         selected = _final_records(selected, request, route)
     except Exception as exc:
+        from app.reranker import RerankFailClosedError
+
+        if isinstance(exc, RerankFailClosedError):
+            trace_degradation("rerank_fail_closed")
+            raise HTTPException(
+                status_code=502,
+                detail={"message": "AI 推荐重排服务暂时不可用，请稍后重试。", "agentReason": "rerank_fail_closed"},
+            ) from exc
         logger.error("retrieval_failed type=%s", type(exc).__name__)
         trace_degradation("retrieval_degraded")
         raise HTTPException(status_code=503, detail={"message": "数据库暂时繁忙，请稍后重试。", "agentReason": "database_unavailable"}) from exc

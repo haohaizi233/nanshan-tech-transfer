@@ -1,9 +1,9 @@
-"""生产 AI 推荐策略与行业词库运行时解析器（Phase P4-R Batch B）。
+"""生产 AI 推荐策略与行业词库运行时解析器（Phase P4-R2 Batch C）。
 
 职责：
-1. 从 `ai_strategy_version`（published）与 `ai_taxonomy_term`（enabled）解析不可变策略快照。
-2. 当尚未发布策略时，返回与 `nanshan-ai-agent/app/services/taxonomy.py` 完全一致的稳定基线。
-3. 为每次推荐请求生成包含 `snapshotHash` 的不可变快照，确保任务执行期间策略版本不会漂移。
+1. 从 `ai_strategy_version`（published）与 `ai_taxonomy_version`（published）解析不可变快照。
+2. 严禁读取 `ai_taxonomy_term` 未发布草稿，确保草稿编辑绝不影响生产推荐。
+3. 异常时完整回退到纯净稳定基线（绝不混杂部分 DB 状态与部分基线）。
 """
 
 from __future__ import annotations
@@ -27,24 +27,58 @@ BASELINE_STRATEGY_PARAMS: dict[str, Any] = {
     "fallbackMode": "rule_rerank",
 }
 
+_VALID_FALLBACK_MODES = frozenset({"rule_rerank", "deterministic_score", "retrieval_only", "fail_closed"})
+
 
 def compute_params_hash(params: dict[str, Any]) -> str:
     canonical = json.dumps(params, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _build_taxonomy_terms_from_snapshot(raw_snapshot: Any) -> dict[str, list[str]]:
+    if isinstance(raw_snapshot, str):
+        try:
+            raw_snapshot = json.loads(raw_snapshot)
+        except Exception:
+            return {}
+    if not isinstance(raw_snapshot, list):
+        return {}
+    out: dict[str, list[str]] = {}
+    for row in raw_snapshot[:200]:
+        if not isinstance(row, dict):
+            continue
+        std = str(row.get("standardTerm") or row.get("standard_term") or "").strip()
+        if not std:
+            continue
+        terms: list[str] = []
+        for item in row.get("synonyms") or []:
+            t = str(item).strip()
+            if t and t != std and t not in terms:
+                terms.append(t)
+        abbr = str(row.get("enAbbr") or row.get("en_abbr") or "").strip()
+        if abbr and abbr != std and abbr not in terms:
+            terms.append(abbr)
+        for item in row.get("relatedTerms") or row.get("related_terms") or []:
+            t = str(item).strip()
+            if t and t != std and t not in terms:
+                terms.append(t)
+        if terms:
+            out[std] = terms[:12]
+    return out
+
+
 def resolve_active_strategy_snapshot(cur: Any = None) -> dict[str, Any]:
-    """解析当前线上生效的不可变策略与词库快照；异常时安全回退到稳定基线。"""
+    """解析当前线上生效的不可变策略与已发布词库快照；异常时安全回退到纯净基线。"""
     strategy_id: int | None = None
     strategy_version = "baseline-v1"
     params = dict(BASELINE_STRATEGY_PARAMS)
-    taxonomy_version = "taxonomy-v1"
+    taxonomy_version = "baseline-v1"
     taxonomy_terms: dict[str, list[str]] = {}
     source = "baseline"
 
     def _query(c: Any) -> None:
-        nonlocal strategy_id, strategy_version, params, taxonomy_version, source
-        c.execute("SELECT to_regclass('ai_strategy_version') AS s_rel, to_regclass('ai_taxonomy_term') AS t_rel")
+        nonlocal strategy_id, strategy_version, params, taxonomy_version, taxonomy_terms, source
+        c.execute("SELECT to_regclass('ai_strategy_version') AS s_rel, to_regclass('ai_taxonomy_version') AS tv_rel")
         rels = c.fetchone() or {}
         if rels.get("s_rel"):
             c.execute(
@@ -62,49 +96,23 @@ def resolve_active_strategy_snapshot(cur: Any = None) -> dict[str, Any]:
                 if isinstance(raw_params, dict):
                     merged = dict(BASELINE_STRATEGY_PARAMS)
                     merged.update({k: v for k, v in raw_params.items() if k in BASELINE_STRATEGY_PARAMS})
-                    if merged.get("fallbackMode") not in {
-                        "rule_rerank",
-                        "deterministic_score",
-                        "retrieval_only",
-                        "fail_closed",
-                    }:
+                    if merged.get("fallbackMode") not in _VALID_FALLBACK_MODES:
                         merged["fallbackMode"] = "rule_rerank"
                     params = merged
                 source = "published_db"
 
-        if rels.get("t_rel"):
+        if rels.get("tv_rel"):
             c.execute(
-                """SELECT standard_term, synonyms, related_terms, en_abbr
-                   FROM ai_taxonomy_term
-                   WHERE enabled = TRUE
-                   ORDER BY id ASC
-                   LIMIT 200"""
+                """SELECT version_no, terms_snapshot
+                   FROM ai_taxonomy_version
+                   WHERE status = 'published'
+                   ORDER BY id DESC
+                   LIMIT 1"""
             )
-            for row in c.fetchall() or []:
-                std = str(row.get("standard_term") or "").strip()
-                if not std:
-                    continue
-                terms: list[str] = []
-                for item in row.get("synonyms") or []:
-                    t = str(item).strip()
-                    if t and t != std and t not in terms:
-                        terms.append(t)
-                abbr = str(row.get("en_abbr") or "").strip()
-                if abbr and abbr != std and abbr not in terms:
-                    terms.append(abbr)
-                for item in row.get("related_terms") or []:
-                    t = str(item).strip()
-                    if t and t != std and t not in terms:
-                        terms.append(t)
-                if terms:
-                    taxonomy_terms[std] = terms[:12]
-
-        c.execute("SELECT to_regclass('ai_taxonomy_version') AS tv_rel")
-        if (c.fetchone() or {}).get("tv_rel"):
-            c.execute("SELECT version_no FROM ai_taxonomy_version WHERE status = 'published' ORDER BY id DESC LIMIT 1")
             tv = c.fetchone()
             if tv and tv.get("version_no"):
                 taxonomy_version = str(tv["version_no"])
+                taxonomy_terms = _build_taxonomy_terms_from_snapshot(tv.get("terms_snapshot"))
 
     try:
         if cur is not None:
@@ -113,6 +121,11 @@ def resolve_active_strategy_snapshot(cur: Any = None) -> dict[str, Any]:
             with db.get_cursor() as db_cur:
                 _query(db_cur)
     except Exception:
+        strategy_id = None
+        strategy_version = "baseline-v1"
+        params = dict(BASELINE_STRATEGY_PARAMS)
+        taxonomy_version = "baseline-v1"
+        taxonomy_terms = {}
         source = "baseline_fallback"
 
     snapshot_payload = {

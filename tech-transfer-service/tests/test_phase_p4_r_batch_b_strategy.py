@@ -44,13 +44,11 @@ def test_strategy_snapshot_reads_published_db_and_is_immutable(monkeypatch):
             self._one = None
             self._all = []
             if "to_regclass('ai_strategy_version')" in s:
-                self._one = {"s_rel": "ai_strategy_version", "t_rel": "ai_taxonomy_term"}
+                self._one = {"s_rel": "ai_strategy_version", "tv_rel": "ai_taxonomy_version"}
             elif "FROM ai_strategy_version WHERE status = 'published'" in s:
                 self._one = state["published"]
-            elif "FROM ai_taxonomy_term WHERE enabled = TRUE" in s:
-                self._all = state["taxonomy"]
-            elif "to_regclass('ai_taxonomy_version')" in s:
-                self._one = {"tv_rel": None}
+            elif "FROM ai_taxonomy_version WHERE status = 'published'" in s:
+                self._one = {"version_no": "tax-v1", "terms_snapshot": state["taxonomy"]}
 
         def fetchone(self):
             return self._one

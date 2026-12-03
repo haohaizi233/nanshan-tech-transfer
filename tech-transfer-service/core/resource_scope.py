@@ -66,7 +66,9 @@ def resolve_resource_scope(actor: dict[str, Any] | None) -> ResourceScope:
     )
 
 
-def build_scope_filter(scope: ResourceScope, org_column: str = "org_id", *, owner_column: str | None = None) -> tuple[str, list[Any]]:
+def build_scope_filter(
+    scope: ResourceScope, org_column: str = "org_id", *, owner_column: str | None = None
+) -> tuple[str, list[Any]]:
     """生成 SQL WHERE 子句片段与参数，确保在数据库查询阶段即完成数据范围隔离。"""
     if scope.is_platform_wide:
         return "1=1", []
