@@ -359,7 +359,7 @@
 		saveTurnResult,
 		saveTurnProgress
 	} from '../../api/ai-chat-wal.mjs'
-	import { createImpressionTracker, recommendationCardPayload } from '../../api/ai-impression.mjs'
+	import { createImpressionTracker, observeH5RecommendationCards, recommendationCardPayload } from '../../api/ai-impression.mjs'
 	import { createChatProgress, mergeChatProgress, chatProgressText, cardReference } from '../../api/ai-chat-progress.mjs'
 	import { createChatEvaluationMonitor, readChatEvaluationTask } from '../../api/ai-chat-evaluations.mjs'
 	import { openEvalTaskStream, extractStreamData } from '../../api/ai-eval-stream.mjs'
@@ -754,8 +754,12 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 			this.stopRecommendationObserver()
 			if (!this._visible || !this._alive || !this._impressionTracker || !this.aiEnabled) return
 			const version = this._recommendationObserverVersion
+			const scope = this._scope
 			this.$nextTick(() => {
 				if (version !== this._recommendationObserverVersion) return
+				const canReport = () => this._visible && this._alive
+					&& version === this._recommendationObserverVersion
+					&& scope === this._scope && scope === getPageStateScope(uni)
 				const update = (dataset, ratio, node) => {
 					if (!dataset || version !== this._recommendationObserverVersion || this._scope !== getPageStateScope(uni)) return
 					const payload = recommendationCardPayload(
@@ -763,14 +767,10 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 						{ card_type: dataset.targetType, id: Number(dataset.targetId) },
 						Number(dataset.position)
 					)
-					if (payload) this._impressionTracker.observe(node, payload, ratio)
+					if (payload) this._impressionTracker.observe(node, payload, ratio, canReport)
 				}
 				// #ifdef H5
-				if (document.hidden || typeof IntersectionObserver !== 'function') return
-				this._recommendationObserver = new IntersectionObserver((entries) => {
-					for (const entry of entries) update(entry.target.dataset, entry.intersectionRatio, entry.target)
-				}, { threshold: [0.5] })
-				this.$el.querySelectorAll('.tracked-recommendation-card').forEach(node => this._recommendationObserver.observe(node))
+				this._recommendationObserver = observeH5RecommendationCards(this.$el, update)
 				// #endif
 				// #ifdef MP-WEIXIN
 				this._recommendationObserver = uni.createIntersectionObserver(this, { observeAll: true, thresholds: [0.5] })

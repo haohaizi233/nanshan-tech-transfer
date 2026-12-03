@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master, develop, fix/phase-p4-r3-release-hardening]
+    branches: [main, master, develop, fix/phase-p4-r3-release-hardening, codex/phase-p4-r4-production-readiness]
   pull_request:
     branches: [main, master, develop]
   workflow_dispatch:
@@ -95,15 +95,49 @@ jobs:
           REDIS_URL: redis://127.0.0.1:6379/14
         run: pytest tests/test_phase_p4_r3_release_postgres.py --junit-xml=p4r3-junit.xml -q
 
+      - name: P4-R4 access coverage and process fault injection
+        working-directory: tech-transfer-service
+        env:
+          SMS_TEST_POSTGRES_DSN: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
+          AI_CHAT_TEST_DATABASE_URL: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
+          REDIS_ENABLED: "true"
+          REDIS_URL: redis://127.0.0.1:6379/12
+        run: |
+          pytest tests/test_phase_p4_r4_admin_matrix.py tests/test_phase_p4_r4_attribution.py tests/test_phase_p4_r4_step_up.py tests/test_phase_p4_r4_usage_processes.py tests/test_ai_chat_runs_pg.py --junit-xml=p4r4-junit.xml -o junit_logging=system-out -q
+          python -m tools.export_admin_policy > admin-policy.json
+
       - name: Verify release integration tests ran without skips
         working-directory: tech-transfer-service
         run: |
           python - <<'PY'
           import xml.etree.ElementTree as ET
-          for path in ("migrations-junit.xml", "p4r3-junit.xml"):
+          for path in ("migrations-junit.xml", "p4r3-junit.xml", "p4r4-junit.xml"):
               cases = list(ET.parse(path).iter("testcase"))
               if not cases or any(c.find(s) is not None for c in cases for s in ("skipped", "failure", "error")):
                   raise SystemExit(f"{path}: expected an executed and passing case for every collected test")
+          PY
+
+      - name: Restore the usage outbox across container recreation
+        run: |
+          volume="p4r4-usage-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker volume create "$volume"
+          trap 'docker volume rm "$volume"' EXIT
+          run_outbox() {
+            docker run --rm -i --network none --workdir /fixture \
+              --mount "type=bind,source=$GITHUB_WORKSPACE/nanshan-ai-agent/app,target=/fixture/app,readonly" \
+              --mount "type=volume,source=$volume,target=/spool" \
+              --env AI_LLM_USAGE_SPOOL=/spool/usage.sqlite3 python:3.13-slim python -
+          }
+          run_outbox <<'PY'
+          from app.llm_usage_outbox import enqueue
+          enqueue({"llmCallId": "llm-container-recreation", "status": "succeeded", "totalTokens": 2})
+          PY
+          run_outbox <<'PY'
+          from app.llm_usage_outbox import acknowledge, pending
+          [row] = pending()
+          assert row["event"] == {"llmCallId": "llm-container-recreation", "status": "succeeded", "totalTokens": 2}
+          acknowledge([{"llmCallId": row["event"]["llmCallId"], "revision": row["revision"]}])
+          assert pending() == []
           PY
 
       - name: Run security gateway PostgreSQL & Redis integration tests
@@ -143,12 +177,22 @@ jobs:
             docs/engineering/phase-p3-r/evidence/r4-e2e-*.json
             tech-transfer-service/logs/e2e-*.log
 
-      - name: Set up Node for admin browser tests
+      - name: Set up Node for browser tests
         uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: nanshan-frontend/package-lock.json
+          cache-dependency-path: |
+            nanshan-frontend/package-lock.json
+            南山小程序/南山/package-lock.json
+
+      - name: Build H5 for browser tests
+        working-directory: 南山小程序/南山
+        env:
+          UNI_INPUT_DIR: ${{ github.workspace }}/南山小程序/南山
+        run: |
+          npm ci
+          npm run build:h5
 
       - name: Prepare admin browser tests
         working-directory: nanshan-frontend
@@ -165,6 +209,7 @@ jobs:
           E2E_DB_USER: mac
           E2E_DB_PASSWORD: test
           E2E_REDIS_URL: redis://127.0.0.1:6379/13
+          E2E_API_PORT: "8025"
         run: python tools/e2e_chat_chain.py --browser
 
       - name: Upload admin browser evidence
@@ -176,6 +221,13 @@ jobs:
 
       - name: full-regression
         working-directory: tech-transfer-service
+        env:
+          AI_CHAT_TEST_DATABASE_URL: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
+          SMS_TEST_POSTGRES_DSN: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
+          SMS_TEST_POSTGRES: "1"
+          SMS_TEST_REDIS_URL: redis://127.0.0.1:6379/11
+          REDIS_ENABLED: "true"
+          REDIS_URL: redis://127.0.0.1:6379/10
         run: |
           set +e
           pytest --cov=. --cov-report=xml --cov-report=term-missing --cov-fail-under=75 --tb=long --junit-xml=junit.xml -q 2>&1 | tee /tmp/pytest_output.txt
@@ -204,6 +256,8 @@ jobs:
             tech-transfer-service/security-junit.xml
             tech-transfer-service/migrations-junit.xml
             tech-transfer-service/p4r3-junit.xml
+            tech-transfer-service/p4r4-junit.xml
+            tech-transfer-service/admin-policy.json
 
       - name: Run nanshan-ai-agent tests
         working-directory: nanshan-ai-agent

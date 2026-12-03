@@ -58,6 +58,17 @@ def database(request):
             migrations.append("029_ai_chat_execution.sql")
         for name in migrations:
             cursor.execute((migration_dir / name).read_text(encoding="utf-8").replace("public.", schema + "."))
+        # The minimal fixture omits unrelated P4 tables, but the current Chat
+        # code always expects the chat-turn columns introduced by migration 046.
+        cursor.execute(
+            """ALTER TABLE ai_chat_turn
+               ADD COLUMN recommendation_id VARCHAR(64),
+               ADD COLUMN strategy_version VARCHAR(64),
+               ADD COLUMN strategy_snapshot JSONB,
+               ADD COLUMN taxonomy_version VARCHAR(64),
+               ADD COLUMN scene VARCHAR(32) NOT NULL DEFAULT 'chat',
+               ADD COLUMN stage_traces JSONB NOT NULL DEFAULT '[]'::jsonb"""
+        )
 
     def cursor_factory(commit=False):
         return isolated_cursor(TEST_DSN, schema, commit)
@@ -132,6 +143,11 @@ def test_clear_tombstone_and_late_worker_cannot_restore_text(database):
 
 def test_success_pair_is_atomic_and_next_fifo_run_receives_context(database):
     runs, cursor_factory, _schema = database
+    with cursor_factory(commit=True) as cursor:
+        cursor.execute(
+            "CREATE TABLE achievement (id BIGINT PRIMARY KEY, owner_user_id BIGINT, status TEXT, deleted_at TIMESTAMPTZ)"
+        )
+        cursor.execute("INSERT INTO achievement (id, owner_user_id, status) VALUES (3, 2, 'published')")
     runs.submit_run(1, "first", "hello")
     first = runs.claim_one("worker")
     runs.submit_run(1, "second", "follow up")

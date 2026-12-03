@@ -126,6 +126,18 @@ def test_migration_upgrade_from_046_preserves_history(fresh_db, tmp_path):
         assert cur.fetchone() == (0,)
 
 
+def test_checksum_drift_blocks_replay_without_updating_applied_record(migrated_db, tmp_path):
+    from tools.apply_pg_migrations import apply_migrations, discover_migrations
+
+    version, source = discover_migrations(MIGRATION_DIR)[-1]
+    (tmp_path / source.name).write_bytes(source.read_bytes() + b"\n-- isolated checksum drift")
+    with pytest.raises(RuntimeError, match="checksum"):
+        apply_migrations(migrated_db, tmp_path)
+    with migrated_db.cursor() as cur:
+        cur.execute("SELECT version, checksum, ok FROM schema_migrations WHERE name=%s", (source.name,))
+        assert cur.fetchone() == (version, hashlib.sha256(source.read_bytes()).hexdigest(), True)
+
+
 def test_migration_cli_fails_and_can_recover_after_rollback(fresh_db, tmp_path):
     migration = tmp_path / "001_test.sql"
     migration.write_text("CREATE TABLE migration_probe(id INTEGER); SELECT 1 / 0;", encoding="utf-8")

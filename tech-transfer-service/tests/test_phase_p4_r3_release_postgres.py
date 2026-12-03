@@ -44,7 +44,9 @@ def authenticated_admin(migrated_db, monkeypatch):
     pool = ThreadedConnectionPool(1, 4, pool_dsn, cursor_factory=RealDictCursor)
     monkeypatch.setattr(db, "_pool", pool)
     try:
-        with TestClient(app) as client:
+        # Avoid sharing the production per-IP login bucket with unrelated tests.
+        test_peer = f"2001:db8:{user_id >> 32:x}:{(user_id >> 16) & 0xFFFF:x}:{user_id & 0xFFFF:x}::1"
+        with TestClient(app, client=(test_peer, 41000)) as client:
             login = client.post(f"{API}/auth/login", json={"username": username, "password": PASSWORD})
             assert login.status_code == 200, login.text
             client.headers["Authorization"] = f"Bearer {login.json()['data']['accessToken']}"

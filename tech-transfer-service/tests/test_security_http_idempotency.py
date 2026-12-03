@@ -282,21 +282,25 @@ def test_32_thread_idempotency_replay_conflict_scope_release_expiry_and_legacy_c
     schema, em, _engine, _rc, _pref = pg_redis
     _seed(schema, 1, "u1@qq.com")
 
-    # 1. 32 并发相同 Idempotency-Key + 相同参数 -> 仅创建 1 条入队任务、发送 1 封邮件、返回相同 challengeId
+    # 1. 同键并发只创建一条任务。超出服务端等待预算的请求可用同一键重试。
     ikey = f"rec-{uuid.uuid4()}"
     results = []
     lock = threading.Lock()
     barrier = threading.Barrier(32)
 
-    def _worker():
-        barrier.wait(timeout=10)
-        resp = client.post(
+    def start_recovery():
+        return client.post(
             "/api/tech-transfer/v1/auth/recovery/start",
             headers={"Idempotency-Key": ikey},
             json={"account": "u1@qq.com", "channel": "email_otp"},
         )
+
+    def _worker():
+        barrier.wait(timeout=10)
+        resp = start_recovery()
+        payload = resp.json()
         with lock:
-            results.append((resp.status_code, resp.json()["data"]["challengeId"]))
+            results.append((resp.status_code, payload))
 
     threads = [threading.Thread(target=_worker) for _ in range(32)]
     for t in threads:
@@ -305,9 +309,23 @@ def test_32_thread_idempotency_replay_conflict_scope_release_expiry_and_legacy_c
         t.join(timeout=15)
 
     assert len(results) == 32
-    assert all(code == 200 for code, _ in results)
-    challenge_ids = {cid for _, cid in results}
+    challenge_ids = set()
+    deferred = False
+    for status, payload in results:
+        if status == 200:
+            challenge_ids.add(payload["data"]["challengeId"])
+        else:
+            assert (status, payload.get("code"), (payload.get("details") or {}).get("inFlight")) == (
+                409,
+                "TT_COMMON_40901",
+                True,
+            )
+            deferred = True
     assert len(challenge_ids) == 1
+    if deferred:
+        replay = start_recovery()
+        assert replay.status_code == 200, replay.status_code
+        assert replay.json()["data"]["challengeId"] in challenge_ids
     assert len(em.sent_emails) == 1
     with _schema_cursor(PG_DSN, schema, commit=False) as cur:
         cur.execute("SELECT COUNT(*) AS cnt FROM security_delivery_request WHERE idempotency_key = %s", (ikey,))

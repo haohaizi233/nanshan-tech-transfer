@@ -6,6 +6,15 @@ export function recommendationCardPayload(message, card, position) {
   return { recommendationId, targetType: card.card_type, targetId: card.id, position }
 }
 
+export function observeH5RecommendationCards(root, onIntersection) {
+  if (document.hidden || typeof IntersectionObserver !== 'function') return null
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) onIntersection(entry.target.dataset, entry.intersectionRatio, entry.target)
+  }, { threshold: [0.5] })
+  root.querySelectorAll('.tracked-recommendation-card').forEach(node => observer.observe(node))
+  return observer
+}
+
 export function createImpressionTracker(report) {
   const visible = new Map()
   const attempts = new Map()
@@ -15,6 +24,10 @@ export function createImpressionTracker(report) {
   function schedule(node, entry, delay) {
     entry.timer = setTimeout(async () => {
       if (visible.get(node) !== entry || pending.has(entry.key) || delivered.has(entry.key)) return
+      if (!entry.canReport()) {
+        visible.delete(node)
+        return
+      }
       const count = attempts.get(entry.key) || 0
       if (count >= 2) return
       attempts.set(entry.key, count + 1)
@@ -31,7 +44,7 @@ export function createImpressionTracker(report) {
   }
 
   return {
-    observe(node, payload, ratio) {
+    observe(node, payload, ratio, canReport = () => true) {
       const prior = visible.get(node)
       const key = payload && JSON.stringify([payload.recommendationId, payload.targetType, payload.targetId])
       if (key && ratio >= 0.5 && prior?.key === key) return
@@ -40,7 +53,7 @@ export function createImpressionTracker(report) {
         visible.delete(node)
       }
       if (!key || !(ratio >= 0.5) || delivered.has(key) || (attempts.get(key) || 0) >= 2) return
-      const entry = { key, payload, timer: null }
+      const entry = { key, payload, canReport, timer: null }
       visible.set(node, entry)
       schedule(node, entry, 750)
     },

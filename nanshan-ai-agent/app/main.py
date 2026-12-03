@@ -190,6 +190,12 @@ def pending_usage(http_request: Request):
     return {"items": llm_usage_outbox.pending()}
 
 
+@app.get("/internal/ai/usage-outbox/health")
+def usage_outbox_health(http_request: Request):
+    authorize_internal(http_request.headers.get("X-AI-Service-Key"))
+    return llm_usage_outbox.health()
+
+
 @app.post("/internal/ai/usage-outbox/ack")
 def acknowledge_usage(body: dict, http_request: Request):
     authorize_internal(http_request.headers.get("X-AI-Service-Key"))
