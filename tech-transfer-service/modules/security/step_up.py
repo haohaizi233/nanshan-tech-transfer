@@ -1228,8 +1228,8 @@ def require_admin_step_up(
     if _preview_purpose.get() == purpose:
         if operation_context is None or expected_digest is None:
             raise RuntimeError("admin step-up operation has no authoritative context")
-        preview_context = {
-            key: operation_context[key]
+        preview_context: dict[str, Any] = {
+            str(key): operation_context[key]
             for key in ("activeVersion", "targetVersion", "paramsHash", "contentHash")
             if key in operation_context
         }
