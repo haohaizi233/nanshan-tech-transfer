@@ -3,8 +3,9 @@ import {
   createWebHistory
 } from 'vue-router'
 
-import { api, getSavedUser, getToken } from '../api/client'
-import { PERMISSION_STATES, canAccessAdminPath } from '../utils/adminPermissions'
+import { getToken } from '../api/client'
+import { refreshAdminAccess } from '../utils/adminAccess'
+import { PERMISSION_STATES, canAccessAdminPath, firstAccessibleAdminPath, firstAccessibleChild } from '../utils/adminPermissions'
 import LoginView from '../views/auth/LoginView.vue'
 import RegisterView from '../views/auth/RegisterView.vue'
 
@@ -29,19 +30,6 @@ const CooperationView = () => import('../views/admin/CooperationView.vue')
 
 const CooperationDetailView = () => import('../views/admin/CooperationDetailView.vue')
 const CapitalView = () => import('../views/admin/CapitalView.vue')
-
-const isOrgAdminOnly = () => {
-  const roles = getSavedUser()?.roles || []
-  return roles.includes('org_admin') && !roles.includes('admin')
-}
-
-const orgAdminAllowedPaths = [
-  '/admin/achievements',
-  '/admin/requirements',
-  '/admin/cooperation',
-  '/admin/users',
-  '/admin/security'
-]
 
 const routes = [
   {
@@ -76,11 +64,6 @@ const routes = [
     component: AdminLayout,
 
     children: [
-      {
-        path: '',
-        redirect: () => (isOrgAdminOnly() ? '/admin/achievements' : '/admin/overview')
-      },
-
       {
         path: 'overview',
         name: 'overview',
@@ -217,7 +200,6 @@ const routes = [
       {
         path: 'ai',
         component: AiConfigView,
-        redirect: '/admin/ai/overview',
         meta: { parent: 'AI推荐管理', title: 'AI 推荐运营' },
         children: [
           {
@@ -269,7 +251,6 @@ const routes = [
       {
         path: 'system',
         component: SystemView,
-        redirect: '/admin/system/overview',
         meta: { parent: '系统管理', title: '系统管理中心' },
         children: [
           {
@@ -327,6 +308,11 @@ const routes = [
   },
 
   {
+    path: '/admin/:pathMatch(.*)*',
+    name: 'admin-not-found',
+    redirect: '/admin/security'
+  },
+  {
     path: '/:pathMatch(.*)*',
     name: 'not-found',
     redirect: () => (getToken() ? '/admin' : '/login')
@@ -338,79 +324,23 @@ const router = createRouter({
   routes
 })
 
-let cachedPermCtx = null
-let cachedPermToken = ''
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (e) => {
-    if (e.key === 'nanshan_admin_authz_version' || e.key === 'nanshan_admin_token') {
-      cachedPermCtx = null
-      cachedPermToken = ''
-    }
-  })
-}
-
-export function invalidateRouterPermCache() {
-  cachedPermCtx = null
-  cachedPermToken = ''
-}
-
-async function resolveRouterPermCtx() {
-  const token = getToken()
-  if (!token) {
-    cachedPermCtx = null
-    cachedPermToken = ''
-    return { loadState: PERMISSION_STATES.EXPIRED, permissions: [] }
-  }
-  if (cachedPermToken === token && cachedPermCtx && cachedPermCtx.loadState === PERMISSION_STATES.READY) {
-    return cachedPermCtx
-  }
-  try {
-    const data = await api('/admin/me/permissions', { skipErrorToast: true })
-    cachedPermCtx = { ...data, loadState: PERMISSION_STATES.READY }
-    cachedPermToken = token
-    if (typeof localStorage !== 'undefined' && data?.authorizationVersion != null) {
-      localStorage.setItem('nanshan_admin_authz_version', String(data.authorizationVersion))
-    }
-    return cachedPermCtx
-  } catch (err) {
-    if (err?.status === 401) {
-      return { loadState: PERMISSION_STATES.EXPIRED, permissions: [] }
-    }
-    return { loadState: PERMISSION_STATES.FAILED, permissions: [] }
-  }
-}
-
 router.beforeEach(async to => {
-  if (to.path.startsWith('/admin') && !getToken()) {
-    return { path: '/login', query: { redirect: to.fullPath } }
-  }
-  if (to.path === '/login' && getToken()) {
-    return { path: isOrgAdminOnly() ? '/admin/achievements' : '/admin/overview' }
-  }
-  // 已认证用户不应停留在注册页
-  if (to.path === '/register' && getToken()) {
-    return { path: isOrgAdminOnly() ? '/admin/achievements' : '/admin/overview' }
-  }
-  if ((to.path === '/forgot-password' || to.path === '/reset-password') && getToken()) {
-    return { path: isOrgAdminOnly() ? '/admin/achievements' : '/admin/overview' }
-  }
-  if (
-    isOrgAdminOnly() &&
-    to.path.startsWith('/admin') &&
-    !orgAdminAllowedPaths.some(path => to.path === path || to.path.startsWith(path + '/'))
-  ) {
-    return { path: '/admin/achievements' }
-  }
-  if (!isOrgAdminOnly() && to.path.startsWith('/admin')) {
-    const ctx = await resolveRouterPermCtx()
-    if (ctx?.loadState === PERMISSION_STATES.EXPIRED) {
-      return { path: '/login', query: { redirect: to.fullPath } }
+  const isAdminPath = to.path === '/admin' || to.path.startsWith('/admin/')
+  if (!isAdminPath) {
+    if (getToken() && ['/login', '/register', '/forgot-password', '/reset-password'].includes(to.path)) {
+      return { path: '/admin' }
     }
-    if (!canAccessAdminPath(to.path, ctx) && to.path !== '/admin/security') {
-      return { path: '/admin/security' }
-    }
+    return
   }
+  if (!getToken()) return { path: '/login', query: { redirect: to.fullPath } }
+  const context = await refreshAdminAccess()
+  if (context.loadState === PERMISSION_STATES.EXPIRED) return { path: '/login', query: { redirect: to.fullPath } }
+  if (to.path.replace(/\/+$/, '') === '/admin') return { path: firstAccessibleAdminPath(context) }
+  const group = to.path.replace(/\/+$/, '')
+  if (group === '/admin/ai' || group === '/admin/system') {
+    return { path: firstAccessibleChild(group, context) || firstAccessibleAdminPath(context) }
+  }
+  if (!canAccessAdminPath(to.path, context)) return { path: firstAccessibleAdminPath(context) }
 })
 
 export default router

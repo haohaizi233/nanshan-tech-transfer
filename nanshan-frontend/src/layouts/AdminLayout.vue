@@ -1,7 +1,9 @@
 <script setup>
-import { computed, ref, onMounted, onUnmounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client'
+import { adminPermissionContext, invalidateAdminAccess, refreshAdminAccess } from '../utils/adminAccess'
+import { PERMISSION_STATES, canAccessAdminPath, firstAccessibleAdminPath } from '../utils/adminPermissions'
 
 import AdminSidebar from '../components/layout/AdminSidebar.vue'
 import AdminHeader from '../components/layout/AdminHeader.vue'
@@ -11,6 +13,7 @@ import './admin-theme.css'
 
 const collapsed = ref(false)
 const route = useRoute()
+const router = useRouter()
 const pageHeadings = {
   overview: { icon: 0, title: '数据概览', description: '查看平台核心指标和业务趋势' },
   achievements: { icon: 1, title: '成果管理', description: '检索、审核和维护平台科技成果' },
@@ -25,6 +28,7 @@ const pageHeadings = {
 const heading = computed(() => pageHeadings[route.name])
 const notification = ref({ total: 0, categories: {} })
 let notificationTimer = null
+let permissionsTimer = null
 let notificationInFlight = false
 const refreshNotification = async () => {
   if (notificationInFlight) return
@@ -38,18 +42,42 @@ const handleVisibility = () => {
   if (document.hidden) {
     if (notificationTimer) { clearInterval(notificationTimer); notificationTimer = null }
   } else {
+    refreshAdminAccess()
     if (!notificationTimer) { refreshNotification(); notificationTimer = setInterval(refreshNotification, 5000) }
   }
 }
+
+const refreshPermissions = () => {
+  invalidateAdminAccess()
+  refreshAdminAccess()
+}
+const onAuthorizationStorage = (event) => {
+  if (!event.key || event.key === 'nanshan_admin_token' || event.key === 'nanshan_admin_authz_version') {
+    refreshPermissions()
+  }
+}
+watch(adminPermissionContext, (context) => {
+  if (context.loadState === PERMISSION_STATES.EXPIRED) {
+    router.replace('/login')
+  } else if (context.loadState !== PERMISSION_STATES.LOADING && !canAccessAdminPath(route.path, context)) {
+    router.replace(firstAccessibleAdminPath(context))
+  }
+})
 
 onMounted(() => {
   refreshNotification()
   notificationTimer = setInterval(refreshNotification, 5000)
   document.addEventListener('visibilitychange', handleVisibility)
+  window.addEventListener('nanshan-admin-permissions-denied', refreshPermissions)
+  window.addEventListener('storage', onAuthorizationStorage)
+  permissionsTimer = setInterval(() => { if (!document.hidden) refreshAdminAccess() }, 30000)
 })
 onUnmounted(() => {
   clearInterval(notificationTimer); notificationTimer = null
   document.removeEventListener('visibilitychange', handleVisibility)
+  window.removeEventListener('nanshan-admin-permissions-denied', refreshPermissions)
+  window.removeEventListener('storage', onAuthorizationStorage)
+  clearInterval(permissionsTimer)
 })
 
 const toggleSidebar = () => {

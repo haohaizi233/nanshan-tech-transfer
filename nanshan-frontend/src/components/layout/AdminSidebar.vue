@@ -1,8 +1,8 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, getSavedUser, getToken } from '../../api/client'
-import { PERMISSION_STATES, filterMenuByPermissions } from '../../utils/adminPermissions'
+import { adminPermissionContext } from '../../utils/adminAccess'
+import { filterMenuByPermissions } from '../../utils/adminPermissions'
 
 const MENU_ICONS = {
   overview: 0,
@@ -32,18 +32,6 @@ const emit = defineEmits(['toggle'])
 
 const route = useRoute()
 const router = useRouter()
-const isOrgAdminOnly = computed(() => {
-  const roles = getSavedUser()?.roles || []
-  return roles.includes('org_admin') && !roles.includes('admin')
-})
-const orgAdminPaths = new Set([
-  '/admin/achievements',
-  '/admin/requirements',
-  '/admin/cooperation',
-  '/admin/users',
-  '/admin/security',
-])
-
 const menuList = [
   {
     name: '数据概览',
@@ -112,24 +100,7 @@ const menuList = [
   }
 ]
 
-const permCtx = ref({ loadState: PERMISSION_STATES.LOADING, permissions: [] })
-
-onMounted(async () => {
-  if (!getToken() || isOrgAdminOnly.value) return
-  try {
-    const data = await api('/admin/me/permissions', { skipErrorToast: true })
-    permCtx.value = { ...data, loadState: PERMISSION_STATES.READY }
-  } catch {
-    permCtx.value = { loadState: PERMISSION_STATES.FAILED, permissions: [] }
-  }
-})
-
-const visibleMenuList = computed(() => {
-  if (isOrgAdminOnly.value) {
-    return menuList.filter(item => orgAdminPaths.has(item.path))
-  }
-  return filterMenuByPermissions(menuList, permCtx.value)
-})
+const visibleMenuList = computed(() => filterMenuByPermissions(menuList, adminPermissionContext.value))
 
 const badgeCounts = computed(() => {
   const categories = props.notification?.categories ?? {}

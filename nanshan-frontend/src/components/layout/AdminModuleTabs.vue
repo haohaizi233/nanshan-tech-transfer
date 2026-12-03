@@ -1,13 +1,18 @@
 <script setup>
-defineProps({
+import { computed } from 'vue'
+import { adminPermissionContext } from '../../utils/adminAccess'
+import { canAccessAdminPath } from '../../utils/adminPermissions'
+
+const props = defineProps({
   label: { type: String, required: true },
   tabs: { type: Array, required: true },
 })
+const visibleTabs = computed(() => props.tabs.filter(tab => canAccessAdminPath(tab.to, adminPermissionContext.value)))
 </script>
 
 <template>
   <nav class="admin-module-tabs" :aria-label="label">
-    <RouterLink v-for="tab in tabs" :key="tab.key" :to="tab.to" exact-active-class="is-current">
+    <RouterLink v-for="tab in visibleTabs" :key="tab.key" :to="tab.to" exact-active-class="is-current">
       {{ tab.label }}
     </RouterLink>
   </nav>

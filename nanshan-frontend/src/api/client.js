@@ -134,7 +134,7 @@ export async function api(path, {
   // 仅对未传 signal 的 GET 去重，避免与 useAbortable 的取消语义冲突
   // （带 signal 的调用自行管理生命周期，不参与共享）。
   if (isGet && !signal) {
-    const cacheKey = url.pathname + url.search
+    const cacheKey = JSON.stringify([getToken(), url.pathname, url.search])
     const existing = inflightGets.get(cacheKey)
     if (existing) {
       return existing
@@ -228,6 +228,9 @@ async function doRequest(url, { method, body, extraHeaders, skipAuthRefresh, sig
 
   const payload = await resp.json().catch(() => ({}))
   if (!resp.ok || payload.code !== 0) {
+    if (resp.status === 403 && url.pathname.startsWith(`${BASE}/admin/`) && !url.pathname.endsWith('/me/permissions')) {
+      window.dispatchEvent(new Event('nanshan-admin-permissions-denied'))
+    }
     let msg = payload.message || `请求失败（${resp.status}）`
     if (typeof payload.details === 'string' && payload.details.trim()) {
       msg = payload.details.trim()

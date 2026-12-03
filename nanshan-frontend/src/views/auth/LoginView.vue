@@ -37,17 +37,13 @@ const handleLogin = async () => {
   errorMsg.value = ''
 
   try {
-    const user = await authStore.login(form.username.trim(), form.password)
+    await authStore.login(form.username.trim(), form.password)
     if (form.remember) {
       localStorage.setItem(REMEMBER_KEY, form.username.trim())
     } else {
       localStorage.removeItem(REMEMBER_KEY)
     }
-    const roles = user.roles || []
-    const defaultPath = roles.includes('org_admin') && !roles.includes('admin')
-      ? '/admin/achievements'
-      : '/admin/overview'
-    router.push(route.query.redirect || defaultPath)
+    router.push(route.query.redirect || '/admin')
   } catch (err) {
     errorMsg.value = err.message || '登录失败，请稍后再试'
   } finally {
@@ -113,11 +109,7 @@ const checkWechatCallback = async () => {
       saveSession(res.accessToken, res.user, res.refreshToken)
       authStore.token = res.accessToken
       authStore.user = res.user
-      const roles = res.user.roles || []
-      const defaultPath = roles.includes('org_admin') && !roles.includes('admin')
-        ? '/admin/achievements'
-        : '/admin/overview'
-      router.push(route.query.redirect || defaultPath)
+      router.push(route.query.redirect || '/admin')
     } else if (res.bindingTicket) {
       wechatBindInfo.value = res
       errorMsg.value = res.message || '微信尚未绑定科转通账号，请登录已有账号后绑定'

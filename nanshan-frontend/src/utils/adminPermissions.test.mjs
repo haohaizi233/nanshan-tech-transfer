@@ -50,4 +50,17 @@ test('filterMenuByPermissions and canAccessAdminPath enforce exact sub-route per
 
   // Unknown admin route denied by default
   assert.equal(canAccessAdminPath('/admin/unknown-secret', overviewOnlyCtx), false)
+  assert.equal(canAccessAdminPath('/admin/system/unknown', overviewOnlyCtx), false)
+  assert.equal(canAccessAdminPath('/admin/ai/unknown', overviewOnlyCtx), false)
+  assert.equal(canAccessAdminPath('/admin/ai/overview/unknown', overviewOnlyCtx), false)
+})
+
+test('submenu access does not depend on overview permission and details match one route segment', () => {
+  const childOnly = { loadState: PERMISSION_STATES.READY, permissions: ['ai.strategy.read', 'business.read'] }
+  const visible = filterMenuByPermissions([{ path: '/admin/ai' }, { path: '/admin/system' }], childOnly)
+  assert.deepEqual(visible.map(({ path }) => path), ['/admin/ai'])
+  assert.equal(canAccessAdminPath('/admin/ai/strategy', childOnly), true)
+  assert.equal(canAccessAdminPath('/admin/requirements/42', childOnly), true)
+  assert.equal(canAccessAdminPath('/admin/cooperation/42?tab=events', childOnly), true)
+  assert.equal(canAccessAdminPath('/admin/requirements/42/unknown', childOnly), false)
 })

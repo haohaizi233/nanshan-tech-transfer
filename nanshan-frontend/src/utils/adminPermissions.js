@@ -15,9 +15,7 @@ export const MENU_PERMISSIONS = {
   '/admin/institutions': 'business.read',
   '/admin/membership-review': 'business.review',
   '/admin/users': 'business.read',
-  '/admin/ai': 'ai.overview.read',
   '/admin/content': 'content.read',
-  '/admin/system': 'system.overview.read',
   '/admin/logs': 'audit.read',
   '/admin/security': '__admin_self__',
 }
@@ -26,8 +24,6 @@ export const SUBROUTE_PERMISSIONS = {
   '/admin/ai/overview': 'ai.overview.read',
   '/admin/ai/records': 'ai.recommendation.read',
   '/admin/ai/strategy': 'ai.strategy.read',
-  '/admin/ai/strategies': 'ai.strategy.read',
-  '/admin/ai/taxonomy': 'ai.strategy.read',
   '/admin/ai/lab': 'ai.lab.execute',
   '/admin/ai/feedback': 'ai.feedback.read',
   '/admin/ai/runtime': 'ai.model.monitor',
@@ -38,6 +34,31 @@ export const SUBROUTE_PERMISSIONS = {
   '/admin/system/integrations': 'system.integration.read',
   '/admin/system/maintenance': 'system.config.read',
   ...MENU_PERMISSIONS,
+}
+
+const groups = ['/admin/ai', '/admin/system']
+const dynamicRoutes = [
+  [/^\/admin\/requirements\/[^/]+$/, 'business.read'],
+  [/^\/admin\/cooperation\/[^/]+$/, 'business.read'],
+]
+
+const platformPages = new Set([
+  '/admin/overview', '/admin/achievement-imports', '/admin/capital', '/admin/institutions',
+  '/admin/membership-review', '/admin/content', '/admin/logs',
+])
+const legacyOrgPages = new Set([
+  '/admin/achievements', '/admin/requirements', '/admin/cooperation', '/admin/users', '/admin/security',
+])
+
+export function firstAccessibleChild(path, ctx) {
+  if (!groups.includes(path)) return null
+  return Object.keys(SUBROUTE_PERMISSIONS)
+    .find(child => child.startsWith(`${path}/`) && canAccessAdminPath(child, ctx)) || null
+}
+
+export function firstAccessibleAdminPath(ctx) {
+  return [...Object.keys(MENU_PERMISSIONS), ...Object.keys(SUBROUTE_PERMISSIONS)]
+    .find(path => path !== '/admin/security' && canAccessAdminPath(path, ctx)) || '/admin/security'
 }
 
 export function hasAdminPerm(ctx, permission) {
@@ -54,25 +75,24 @@ export function hasAdminPerm(ctx, permission) {
 export function filterMenuByPermissions(menuList, ctx) {
   if (!Array.isArray(menuList)) return []
   return menuList.filter((item) => {
-    const req = item.permission || MENU_PERMISSIONS[item.path] || '__deny__'
-    return hasAdminPerm(ctx, req)
+    if (groups.includes(item.path)) return Boolean(firstAccessibleChild(item.path, ctx))
+    return (!item.permission || hasAdminPerm(ctx, item.permission)) && canAccessAdminPath(item.path, ctx)
   })
 }
 
 export function requiredPermissionForPath(path) {
-  if (!path || !path.startsWith('/admin')) return null
-  const clean = path.split('?')[0].replace(/\/+$/, '') || '/admin'
-  const entries = Object.entries(SUBROUTE_PERMISSIONS).sort((a, b) => b[0].length - a[0].length)
-  for (const [prefix, perm] of entries) {
-    if (clean === prefix || clean.startsWith(`${prefix}/`)) {
-      return perm
-    }
-  }
-  return '__deny__'
+  const clean = (path || '').split(/[?#]/)[0].replace(/\/+$/, '')
+  if (clean !== '/admin' && !clean.startsWith('/admin/')) return null
+  return SUBROUTE_PERMISSIONS[clean] || dynamicRoutes.find(([pattern]) => pattern.test(clean))?.[1] || '__deny__'
 }
 
 export function canAccessAdminPath(path, ctx) {
-  const req = requiredPermissionForPath(path)
+  const clean = (path || '').split(/[?#]/)[0].replace(/\/+$/, '')
+  if (groups.includes(clean)) return Boolean(firstAccessibleChild(clean, ctx))
+  const req = requiredPermissionForPath(clean)
   if (!req) return true
+  if (ctx?.legacyOrganization) return legacyOrgPages.has(clean) || dynamicRoutes.some(([pattern]) => pattern.test(clean))
+  if (ctx?.dataScope && ctx.dataScope !== 'all' &&
+      (platformPages.has(clean) || groups.some(group => clean.startsWith(`${group}/`)))) return false
   return hasAdminPerm(ctx, req)
 }
