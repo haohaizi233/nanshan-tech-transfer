@@ -169,7 +169,7 @@ class StrategySnapshotParams(BaseModel):
     defaultTopK: int = Field(default=5, ge=1, le=10)
     maxTopK: int = Field(default=10, ge=1, le=20)
     enableLlmRerank: bool = True
-    fallbackMode: Literal["rule_rerank", "retrieval_only", "fail_closed"] = "rule_rerank"
+    fallbackMode: Literal["rule_rerank", "deterministic_score", "retrieval_only", "fail_closed"] = "rule_rerank"
 
 
 class ChatRequest(BaseModel):

@@ -135,3 +135,28 @@ def test_internal_chat_request_accepts_strategy_snapshot():
     # Public ChatRequest still works with no strategy fields
     pub = ChatRequest(message="找成果")
     assert pub.strategySnapshot is None
+
+
+def test_internal_chat_request_accepts_045_default_snapshot():
+    req = InternalChatRequest(
+        message="找人工智能成果",
+        executionId="exec-045",
+        strategyVersion="v1.0.0-default",
+        strategySnapshot=StrategySnapshotParams(
+            titleWeight=5,
+            bodyWeight=3,
+            originalTermMultiplier=2,
+            expandedTermMultiplier=1,
+            maxExpandedTerms=4,
+            candidateLimit=20,
+            defaultTopK=5,
+            maxTopK=10,
+            enableLlmRerank=True,
+            fallbackMode="deterministic_score",
+        ),
+        taxonomyVersion="taxonomy-v1",
+        taxonomyTerms={},
+    )
+    assert req.strategySnapshot is not None
+    assert req.strategySnapshot.fallbackMode == "deterministic_score"
+    assert req.strategySnapshot.originalTermMultiplier == 2

@@ -43,7 +43,7 @@ def resolve_active_strategy_snapshot(cur: Any = None) -> dict[str, Any]:
     source = "baseline"
 
     def _query(c: Any) -> None:
-        nonlocal strategy_id, strategy_version, params, taxonomy_version, taxonomy_terms, source
+        nonlocal strategy_id, strategy_version, params, taxonomy_version, source
         c.execute("SELECT to_regclass('ai_strategy_version') AS s_rel, to_regclass('ai_taxonomy_term') AS t_rel")
         rels = c.fetchone() or {}
         if rels.get("s_rel"):
@@ -62,6 +62,13 @@ def resolve_active_strategy_snapshot(cur: Any = None) -> dict[str, Any]:
                 if isinstance(raw_params, dict):
                     merged = dict(BASELINE_STRATEGY_PARAMS)
                     merged.update({k: v for k, v in raw_params.items() if k in BASELINE_STRATEGY_PARAMS})
+                    if merged.get("fallbackMode") not in {
+                        "rule_rerank",
+                        "deterministic_score",
+                        "retrieval_only",
+                        "fail_closed",
+                    }:
+                        merged["fallbackMode"] = "rule_rerank"
                     params = merged
                 source = "published_db"
 
