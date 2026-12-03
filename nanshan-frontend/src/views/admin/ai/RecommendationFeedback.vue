@@ -1,4 +1,5 @@
 <script setup>
+import { canAdmin } from "../../../utils/adminAccess"
 import { onMounted, reactive, ref } from 'vue'
 import { api } from '../../../api/client'
 import { useAbortable } from '../../../api/useAbortable'
@@ -35,6 +36,7 @@ const loadAll = async () => {
 }
 
 const openHandle = (item) => {
+  if (!canAdmin('ai.feedback.handle')) return
   activeFb.value = item
   handleForm.status = item.status === 'pending' ? 'resolved' : 'resolved'
   handleForm.rootCause = item.rootCause || 'data_quality'
@@ -43,6 +45,7 @@ const openHandle = (item) => {
 }
 
 const submitHandle = async () => {
+  if (!canAdmin('ai.feedback.handle')) return
   if (!activeFb.value) return
   try {
     await api(`/admin/ai/feedback/${activeFb.value.id}/handle`, {
@@ -57,6 +60,7 @@ const submitHandle = async () => {
 }
 
 const convertSample = async (item) => {
+  if (!canAdmin('ai.evaluation.execute')) return
   try {
     await api(`/admin/ai/feedback/${item.id}/create-sample`, {
       method: 'POST',
@@ -123,8 +127,8 @@ onMounted(loadAll)
               <td>{{ item.status }}</td>
               <td>{{ item.rootCause || '-' }}</td>
               <td>
-                <button v-if="item.status === 'pending' || item.status === 'processing'" type="button" class="link-btn" @click="openHandle(item)">复核处理</button>
-                <button v-if="!item.convertedSample" type="button" class="link-btn" @click="convertSample(item)">转为评测样本</button>
+                <button v-if="item.status === 'pending' || item.status === 'processing'" type="button" class="link-btn" :disabled="!canAdmin('ai.feedback.handle')" title="需要 ai.feedback.handle 权限" @click="openHandle(item)">复核处理</button>
+                <button v-if="!item.convertedSample" type="button" class="link-btn" :disabled="!canAdmin('ai.evaluation.execute')" title="需要 ai.evaluation.execute 权限" @click="convertSample(item)">转为评测样本</button>
                 <span v-else class="done-tag">已入样本库</span>
               </td>
             </tr>
@@ -160,33 +164,34 @@ onMounted(loadAll)
       </SmartTable>
     </section>
 
-    <div v-if="modalVisible" class="modal-mask" @click.self="modalVisible = false">
-      <div class="modal">
-        <div class="modal-head"><h3>人工复核反馈 #{{ activeFb?.id }}</h3><button type="button" class="close-btn" @click="modalVisible = false">×</button></div>
-        <div class="modal-body">
-          <label>流转状态</label>
-          <select v-model="handleForm.status">
-            <option value="processing">处理中</option>
-            <option value="resolved">已解决</option>
-            <option value="rejected">不成立</option>
-          </select>
-          <label>问题归因</label>
-          <select v-model="handleForm.rootCause">
-            <option value="data_quality">数据质量问题</option>
-            <option value="intent_error">意图识别错误</option>
-            <option value="taxonomy_error">关键词扩展错误</option>
-            <option value="recall_miss">召回遗漏</option>
-            <option value="ranking_issue">排序问题</option>
-          </select>
-          <label>复核结论说明</label>
-          <textarea v-model="handleForm.resolutionNote" rows="3"></textarea>
-        </div>
-        <div class="modal-foot">
-          <button type="button" class="default-btn" @click="modalVisible = false">取消</button>
-          <button type="button" class="primary-btn" @click="submitHandle">提交结论</button>
-        </div>
-      </div>
-    </div>
+    <BaseModal
+      :visible="modalVisible"
+      :title="`人工复核反馈 #${activeFb?.id ?? ''}`"
+      size="md"
+      body-class="fb-form-body"
+      @close="modalVisible = false"
+    >
+      <label>流转状态</label>
+      <select v-model="handleForm.status">
+        <option value="processing">处理中</option>
+        <option value="resolved">已解决</option>
+        <option value="rejected">不成立</option>
+      </select>
+      <label>问题归因</label>
+      <select v-model="handleForm.rootCause">
+        <option value="data_quality">数据质量问题</option>
+        <option value="intent_error">意图识别错误</option>
+        <option value="taxonomy_error">关键词扩展错误</option>
+        <option value="recall_miss">召回遗漏</option>
+        <option value="ranking_issue">排序问题</option>
+      </select>
+      <label>复核结论说明</label>
+      <textarea v-model="handleForm.resolutionNote" rows="3"></textarea>
+      <template #footer>
+        <button type="button" class="default-btn" @click="modalVisible = false">取消</button>
+        <button type="button" class="primary-btn" :disabled="!canAdmin('ai.feedback.handle')" title="需要 ai.feedback.handle 权限" @click="submitHandle">提交结论</button>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -211,14 +216,6 @@ table th { background: #f8fafc; font-weight: 600; }
 .empty { text-align: center !important; color: #94a3b8 !important; padding: 24px 0 !important; }
 .link-btn { border: 0; background: transparent; color: #1677ff; font-size: 12.5px; margin-right: 8px; }
 .done-tag { color: #059669; font-size: 12px; }
-
-.modal-mask { position: fixed; inset: 0; z-index: 600; display: flex; align-items: center; justify-content: center; background: rgba(15, 23, 42, 0.36); }
-.modal { width: 460px; border-radius: 12px; background: #fff; overflow: hidden; }
-.modal-head { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; border-bottom: 1px solid #edf1f5; }
-.modal-head h3 { margin: 0; font-size: 16px; }
-.close-btn { border: 0; background: transparent; font-size: 24px; color: #94a3b8; }
-.modal-body { padding: 16px 20px; }
-.modal-body label { display: block; margin: 10px 0 6px; font-size: 13px; font-weight: 600; }
-.modal-body select, .modal-body textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #dbe2ec; border-radius: 6px; font-size: 13px; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid #edf1f5; }
+:deep(.fb-form-body label) { display: block; margin: 12px 0 6px; }
+:deep(.fb-form-body label:first-child) { margin-top: 0; }
 </style>

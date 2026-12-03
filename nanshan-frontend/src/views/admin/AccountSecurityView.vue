@@ -501,22 +501,21 @@ const handleRevokeAllSessions = async () => {
     </div>
 
     <!-- 绑定/换绑联系方式弹窗 -->
-    <div v-if="bindModalVisible" class="modal-mask" @click.self="closeBindModal">
-      <div class="modal-box">
-        <h3>
-          {{
-            bindStage === 'stepUp'
-              ? (isRebindPhone
-                  ? '更换安全手机号 · 二次身份认证'
-                  : (isRebindEmail ? '更换安全邮箱 · 二次身份认证' : '绑定安全邮箱 · 身份授权'))
-              : (bindType === 'phone'
-                  ? (isRebindPhone ? '更换安全手机号' : '绑定安全手机号')
-                  : (isRebindEmail ? '更换安全邮箱' : '绑定安全邮箱'))
-          }}
-        </h3>
-
-        <!-- 阶段 1：目标联系方式确认与二次身份认证（首次绑定邮箱、更换邮箱与更换手机号均强制） -->
-        <div v-if="bindStage === 'stepUp'">
+    <BaseModal
+      :visible="bindModalVisible"
+      :title="bindStage === 'stepUp'
+        ? (isRebindPhone
+            ? '更换安全手机号 · 二次身份认证'
+            : (isRebindEmail ? '更换安全邮箱 · 二次身份认证' : '绑定安全邮箱 · 身份授权'))
+        : (bindType === 'phone'
+            ? (isRebindPhone ? '更换安全手机号' : '绑定安全手机号')
+            : (isRebindEmail ? '更换安全邮箱' : '绑定安全邮箱'))"
+      size="sm"
+      :busy="bindLoading"
+      @close="closeBindModal"
+    >
+      <!-- 阶段 1：目标联系方式确认与二次身份认证（首次绑定邮箱、更换邮箱与更换手机号均强制） -->
+      <div v-if="bindStage === 'stepUp'">
           <p class="modal-tip">
             {{
               isRebindPhone
@@ -619,13 +618,6 @@ const handleRevokeAllSessions = async () => {
           </div>
 
           <p v-if="bindError" class="modal-error">{{ bindError }}</p>
-
-          <div class="modal-btns">
-            <button class="cancel-btn" :disabled="bindLoading" @click="closeBindModal">取消</button>
-            <button class="confirm-btn" :disabled="bindLoading" @click="handleVerifyStepUp">
-              {{ bindLoading ? '验证中…' : '通过验证并下一步' }}
-            </button>
-          </div>
         </div>
 
         <!-- 阶段 2：核验目标联系方式 OTP -->
@@ -693,17 +685,19 @@ const handleRevokeAllSessions = async () => {
             </div>
           </div>
 
-          <p v-if="bindError" class="modal-error">{{ bindError }}</p>
-
-          <div class="modal-btns">
-            <button class="cancel-btn" :disabled="bindLoading" @click="closeBindModal">取消</button>
-            <button class="confirm-btn" :disabled="bindLoading" @click="handleConfirmBind">
-              {{ bindLoading ? '处理中…' : ((isRebindPhone || isRebindEmail) ? '确认更换' : '确认确权绑定') }}
-            </button>
-          </div>
-        </div>
+        <p v-if="bindError" class="modal-error">{{ bindError }}</p>
       </div>
-    </div>
+
+      <template #footer>
+        <button class="cancel-btn" :disabled="bindLoading" @click="closeBindModal">取消</button>
+        <button v-if="bindStage === 'stepUp'" class="confirm-btn" :disabled="bindLoading" @click="handleVerifyStepUp">
+          {{ bindLoading ? '验证中…' : '通过验证并下一步' }}
+        </button>
+        <button v-else class="confirm-btn" :disabled="bindLoading" @click="handleConfirmBind">
+          {{ bindLoading ? '处理中…' : ((isRebindPhone || isRebindEmail) ? '确认更换' : '确认确权绑定') }}
+        </button>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -827,32 +821,11 @@ const handleRevokeAllSessions = async () => {
 .log-time {
   color: #94a3b8;
 }
-.modal-mask {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
-.modal-box {
-  width: 440px;
-  background: #fff;
-  border-radius: 8px;
-  padding: 28px;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
-}
-.modal-box h3 {
-  font-size: 18px;
-  color: #1e293b;
-  margin-bottom: 8px;
-}
 .modal-tip {
   font-size: 13px;
-  color: #64748b;
-  line-height: 1.5;
-  margin-bottom: 20px;
+  color: #536a8e;
+  line-height: 1.55;
+  margin: 0 0 18px;
 }
 .stepup-dest {
   font-size: 12px;
@@ -864,17 +837,7 @@ const handleRevokeAllSessions = async () => {
 }
 .form-item label {
   display: block;
-  font-size: 13px;
-  color: #334155;
   margin-bottom: 6px;
-}
-.input-control {
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  font-size: 14px;
-  box-sizing: border-box;
 }
 .code-row {
   display: flex;
@@ -882,12 +845,13 @@ const handleRevokeAllSessions = async () => {
 }
 .code-btn {
   white-space: nowrap;
+  height: 40px;
   padding: 0 14px;
-  background: #f1f5f9;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
+  background: #f8fbff;
+  border: 1px solid #cbd9f0;
+  border-radius: 10px;
   font-size: 13px;
-  color: #475569;
+  color: #334a6e;
   cursor: pointer;
 }
 .code-btn:disabled {
@@ -895,31 +859,8 @@ const handleRevokeAllSessions = async () => {
   cursor: not-allowed;
 }
 .modal-error {
-  color: #ef4444;
-  font-size: 12px;
-  margin-bottom: 12px;
-}
-.modal-btns {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 24px;
-}
-.cancel-btn {
-  padding: 8px 18px;
-  border: 1px solid #cbd5e1;
-  background: #fff;
-  border-radius: 4px;
-  color: #475569;
-  cursor: pointer;
-}
-.confirm-btn {
-  padding: 8px 18px;
-  border: none;
-  background: #0256ff;
-  border-radius: 4px;
-  color: #fff;
-  cursor: pointer;
-  font-weight: 500;
+  color: #dc2626;
+  font-size: 13px;
+  margin: 0;
 }
 </style>

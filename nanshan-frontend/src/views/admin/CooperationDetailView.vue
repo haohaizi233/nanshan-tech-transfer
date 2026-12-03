@@ -530,59 +530,40 @@ const operatorText = event => {
         {{ reviewError }}
       </p>
 
-      <div
-        v-if="rejectVisible"
-        class="modal-mask"
-        @click.self="closeReject"
-      >
-        <section class="reject-modal">
-          <header class="reject-modal-header">
-            <h2>驳回对接申请</h2>
-            <button
-              type="button"
-              :disabled="reviewing"
-              @click="closeReject"
-            >
-              ×
-            </button>
-          </header>
+      <BaseModal :visible="rejectVisible" title="驳回对接申请" size="sm" :busy="reviewing" @close="closeReject">
+        <p class="reject-tip">请填写驳回原因，系统会将它记录到对接进度中。</p>
+        <textarea
+          v-model="rejectReason"
+          maxlength="500"
+          rows="4"
+          placeholder="请输入驳回原因"
+        ></textarea>
+        <p
+          v-if="reviewError"
+          class="review-error"
+        >
+          {{ reviewError }}
+        </p>
 
-          <div class="reject-modal-body">
-            <p>请填写驳回原因，系统会将它记录到对接进度中。</p>
-            <textarea
-              v-model="rejectReason"
-              maxlength="500"
-              rows="4"
-              placeholder="请输入驳回原因"
-            ></textarea>
-            <p
-              v-if="reviewError"
-              class="review-error"
-            >
-              {{ reviewError }}
-            </p>
-          </div>
-
-          <footer class="reject-modal-footer">
-            <button
-              class="back-btn"
-              type="button"
-              :disabled="reviewing"
-              @click="closeReject"
-            >
-              取消
-            </button>
-            <button
-              class="reject-btn"
-              type="button"
-              :disabled="reviewing"
-              @click="rejectCooperation"
-            >
-              {{ reviewing ? '处理中…' : '确认驳回' }}
-            </button>
-          </footer>
-        </section>
-      </div>
+        <template #footer>
+          <button
+            class="back-btn"
+            type="button"
+            :disabled="reviewing"
+            @click="closeReject"
+          >
+            取消
+          </button>
+          <button
+            class="reject-btn"
+            type="button"
+            :disabled="reviewing"
+            @click="rejectCooperation"
+          >
+            {{ reviewing ? '处理中…' : '确认驳回' }}
+          </button>
+        </template>
+      </BaseModal>
 
     </template>
 
@@ -952,88 +933,10 @@ const operatorText = event => {
   text-align: center;
 }
 
-.modal-mask {
-  position: fixed;
-  z-index: 1000;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  background: rgba(20, 34, 52, 0.42);
-}
-
-.reject-modal {
-  width: min(460px, 100%);
-  overflow: hidden;
-  border-radius: 10px;
-  background: #fff;
-  box-shadow: 0 12px 36px rgba(20, 34, 52, 0.2);
-}
-
-.reject-modal-header,
-.reject-modal-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-}
-
-.reject-modal-header {
-  border-bottom: 1px solid #edf1f5;
-}
-
-.reject-modal-header h2 {
-  margin: 0;
-  color: #253347;
-  font-size: 17px;
-}
-
-.reject-modal-header button {
-  border: 0;
-  background: transparent;
-  color: #7c8797;
-  font-size: 24px;
-  line-height: 1;
-}
-
-.reject-modal-body {
-  padding: 20px;
-}
-
-.reject-modal-body > p:first-child {
+.reject-tip {
   margin: 0 0 10px;
-  color: #697586;
+  color: #536a8e;
   font-size: 13px;
-}
-
-.reject-modal textarea {
-  box-sizing: border-box;
-  width: 100%;
-  resize: vertical;
-  padding: 10px 12px;
-  border: 1px solid #cfd7e1;
-  border-radius: 6px;
-  color: #253347;
-  font: inherit;
-  line-height: 1.6;
-}
-
-.reject-modal textarea:focus {
-  border-color: #1677ff;
-  outline: none;
-}
-
-.reject-modal-footer {
-  justify-content: flex-end;
-  gap: 12px;
-  border-top: 1px solid #edf1f5;
-}
-
-.reject-modal-footer button {
-  min-width: 88px;
-  height: 36px;
-  border-radius: 5px;
 }
 
 .state-tip {

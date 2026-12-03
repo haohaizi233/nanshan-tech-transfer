@@ -9,6 +9,8 @@ import {
   getToken,
   saveSession
 } from '../api/client'
+import { invalidateAdminAccess, refreshAdminAccess } from '../utils/adminAccess'
+import { PERMISSION_STATES } from '../utils/adminPermissions'
 
 // 多标签会话同步：监听 storage 事件，当其他标签更新/清除 token/user 时
 // 同步刷新本标签的 store 状态，避免一边登出后另一边仍显示已登录。
@@ -54,14 +56,17 @@ export const useAuthStore = defineStore('auth', () => {
       skipAuthRefresh: true
     })
 
-    const roles = (data.user && data.user.roles) || []
-    if (!roles.includes('admin') && !roles.includes('org_admin')) {
+    saveSession(data.accessToken, data.user, data.refreshToken)
+    invalidateAdminAccess()
+    const access = await refreshAdminAccess()
+    if (access.loadState !== PERMISSION_STATES.READY && !access.legacyOrganization) {
+      clearSession()
+      invalidateAdminAccess()
       throw new Error('该账号不是管理员，无法登录后台')
     }
 
     token.value = data.accessToken
     user.value = data.user
-    saveSession(data.accessToken, data.user, data.refreshToken)
     return data.user
   }
 
@@ -82,6 +87,7 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = ''
     user.value = null
     clearSession()
+    invalidateAdminAccess()
   }
 
   function setUser(nextUser) {

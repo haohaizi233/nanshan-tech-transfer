@@ -528,210 +528,179 @@ const submitReject = async () => {
     </section>
 
 
-    <div v-if="detailVisible" class="modal-mask" @click.self="detailVisible = false">
-
-      <div class="modal detail-modal">
-
-        <div class="modal-header">
-          <h3>需求详情</h3>
-          <button @click="detailVisible = false">×</button>
+    <BaseModal :visible="detailVisible" title="需求详情" size="lg" @close="detailVisible = false">
+      <div v-if="detailLoading" class="modal-tip">加载中…</div>
+      <div v-else-if="detailError" class="modal-error">
+        <span>{{ detailError }}</span>
+        <button @click="openDetail({ id: detailId })">重试</button>
+      </div>
+      <template v-else-if="detail">
+        <div class="detail-head">
+          <h4>{{ detail.title }}</h4>
+          <span class="status" :class="getStatusClass(detail.status)">
+            <i></i>
+            {{ detail.statusLabel || detail.status }}
+          </span>
         </div>
 
-        <div class="modal-body">
-
-          <div v-if="detailLoading" class="modal-tip">加载中…</div>
-
-          <div v-else-if="detailError" class="modal-error">
-            <span>{{ detailError }}</span>
-            <button @click="openDetail({ id: detailId })">重试</button>
+        <div class="info-grid">
+          <div class="info-item">
+            <label>需求编号</label>
+            <span>{{ detail.id }}</span>
           </div>
-
-          <template v-else-if="detail">
-
-            <div class="detail-head">
-              <h4>{{ detail.title }}</h4>
-              <span class="status" :class="getStatusClass(detail.status)">
-                <i></i>
-                {{ detail.statusLabel || detail.status }}
-              </span>
-            </div>
-
-            <div class="info-grid">
-              <div class="info-item">
-                <label>需求编号</label>
-                <span>{{ detail.id }}</span>
-              </div>
-              <div class="info-item">
-                <label>分类</label>
-                <span>{{ detail.categoryName || '-' }}</span>
-              </div>
-              <div class="info-item">
-                <label>所属机构</label>
-                <span>{{ detail.orgName || '-' }}</span>
-              </div>
-              <div class="info-item">
-                <label>地区</label>
-                <span>{{ detail.region || '-' }}</span>
-              </div>
-              <div class="info-item">
-                <label>预算</label>
-                <span>{{ getBudget(detail) }}</span>
-              </div>
-              <div class="info-item">
-                <label>合作方式</label>
-                <span>{{ detail.coopMode || '-' }}</span>
-              </div>
-              <div class="info-item">
-                <label>提交人</label>
-                <span>{{ getSubmitter(detail) }}</span>
-              </div>
-              <div class="info-item">
-                <label>创建时间</label>
-                <span>{{ fmtTime(detail.createdAt) }}</span>
-              </div>
-            </div>
-
-            <div class="detail-block">
-              <h4>需求描述</h4>
-              <p class="pre-line">{{ detail.description || '-' }}</p>
-            </div>
-
-            <div class="detail-block">
-              <h4>标签</h4>
-              <div v-if="detail.tags && detail.tags.length" class="tag-list">
-                <span v-for="tag in detail.tags" :key="tag" class="tag">{{ tag }}</span>
-              </div>
-              <p v-else class="pre-line">-</p>
-            </div>
-
-            <div class="detail-block">
-              <h4>联系方式</h4>
-              <div class="info-grid">
-                <div class="info-item">
-                  <label>联系人</label>
-                  <span>{{ detail.contactName || '-' }}</span>
-                </div>
-                <div class="info-item">
-                  <label>职务</label>
-                  <span>{{ detail.contactTitle || '-' }}</span>
-                </div>
-                <div class="info-item">
-                  <label>联系电话</label>
-                  <span>{{ detail.contactPhone || '-' }}</span>
-                </div>
-                <div class="info-item">
-                  <label>邮箱</label>
-                  <span>{{ detail.contactEmail || '-' }}</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="detail-block">
-              <h4>机构简介</h4>
-              <p class="pre-line">{{ detail.orgIntro || '-' }}</p>
-            </div>
-
-            <div v-if="detail.rejectReason" class="reject-reason">
-              驳回原因：{{ detail.rejectReason }}
-            </div>
-
-          </template>
-
-        </div>
-
-        <div class="modal-footer">
-          <button class="plain-btn" @click="detailVisible = false">关闭</button>
-          <button v-if="detail" class="link-btn" @click="goDetailPage(detailId)">进入详情页 →</button>
-        </div>
-
-      </div>
-
-    </div>
-
-
-    <div v-if="formVisible" class="modal-mask" @click.self="formVisible = false">
-      <div class="modal form-modal">
-        <div class="modal-header"><h3>{{ formMode === 'create' ? '新增需求' : '编辑需求' }}<span v-if="formMode === 'edit' && formActions.statusLabel" class="form-status-label">{{ formActions.statusLabel }}</span></h3><button type="button" @click="formVisible = false">×</button></div>
-        <div class="modal-body form-content" :class="{ 'org-admin-form': !isPlatformAdmin }">
-          <p v-if="formLoading" class="modal-tip">加载中…</p>
-          <template v-else>
-            <template v-if="!isPlatformAdmin">
-              <label>所属机构</label>
-              <select v-if="organizations.length > 1" v-model="demandForm.orgId">
-                <option v-for="item in organizations" :key="item.id" :value="item.id">{{ item.name }}</option>
-              </select>
-              <input v-else :value="adminOrgLabel" disabled />
-              <label>归属用户</label><input :value="currentUser.displayName || currentUser.userNo || '当前登录账号'" disabled />
-            </template>
-            <label>需求标题 *</label><input v-model="demandForm.title" />
-            <label>需求描述 *</label><textarea v-model="demandForm.description" rows="4"></textarea>
-            <div class="form-grid">
-              <div><label>所属机构 *</label><select v-model="demandForm.orgId" @change="demandForm.ownerUserId = ''"><option value="">请选择机构</option><option v-for="item in organizations" :key="item.id" :value="item.id">{{ item.name }}</option></select></div>
-              <div><label>地区</label><input v-model="demandForm.region" /></div>
-              <div><label>分类 *</label><select v-model="demandForm.categoryId"><option value="">请选择分类</option><option v-for="item in formCategories" :key="item.id" :value="item.id">{{ item.name }}</option></select></div>
-              <div><label>归属用户 *</label><select v-model="demandForm.ownerUserId" :disabled="!demandForm.orgId"><option value="">请先选择机构</option><option v-for="item in usersForSelectedOrg" :key="item.userId" :value="item.userId">{{ item.displayName || item.userNo }}</option></select></div>
-              <div><label>合作方式（逗号分隔）</label><input v-model="demandForm.coopModeText" placeholder="技术合作，成果转让" /></div>
-              <div><label>预算下限（万元）</label><input v-model.number="demandForm.budgetMinWan" type="number" min="0" /></div>
-              <div><label>预算上限（万元）</label><input v-model.number="demandForm.budgetMaxWan" type="number" min="0" /></div>
-              <div><label>联系人</label><input v-model="demandForm.contactName" /></div>
-              <div><label>联系电话</label><input v-model="demandForm.contactPhone" /></div>
-            </div>
-            <label>标签（逗号分隔）</label><input v-model="demandForm.tagsText" placeholder="AI，智能制造" />
-            <label class="checkbox-label"><input v-model="demandForm.budgetNegotiable" type="checkbox" /> 预算可议</label>
-            <p v-if="formActions.hint" class="form-action-hint">{{ formActions.hint }}</p>
-            <p v-if="formError" class="error-text">{{ formError }}</p>
-          </template>
-        </div>
-        <div class="modal-footer">
-          <button class="plain-btn" :disabled="formSaving" @click="formVisible = false">取消</button>
-          <button v-if="formActions.canSaveDraft" class="plain-btn" :disabled="formLoading || formSaving" @click="saveDemand('draft')">{{ formSaving ? '保存中…' : '保存草稿' }}</button>
-          <button v-if="formActions.canSaveContent" class="approve-btn" :disabled="formLoading || formSaving" @click="saveDemand(null)">{{ formSaving ? '保存中…' : '保存修改' }}</button>
-          <button v-if="formActions.canPublish" class="approve-btn" :disabled="formLoading || formSaving" @click="saveDemand('publish')">{{ formSaving ? '保存中…' : '直接发布' }}</button>
-          <button v-if="formActions.canSubmit" class="approve-btn" :disabled="formLoading || formSaving" @click="saveDemand('submit')">{{ formSaving ? '保存中…' : '提交审核' }}</button>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="auditVisible" class="modal-mask" @click.self="closeAudit">
-
-      <div class="modal audit-modal">
-
-        <div class="modal-header">
-          <h3>需求审核</h3>
-          <button @click="closeAudit">×</button>
-        </div>
-
-        <div class="modal-body">
-
-          <div v-if="auditItem" class="audit-target">
-            <label>需求标题</label>
-            <span :title="auditItem.title">{{ auditItem.title }}</span>
+          <div class="info-item">
+            <label>分类</label>
+            <span>{{ detail.categoryName || '-' }}</span>
           </div>
-
-          <label class="audit-reason-label">驳回原因</label>
-          <textarea
-            v-model="auditReason"
-            rows="4"
-            placeholder="驳回时必填，将反馈给需求提交人"
-          ></textarea>
-
-          <p v-if="auditError" class="error-text">{{ auditError }}</p>
-
+          <div class="info-item">
+            <label>所属机构</label>
+            <span>{{ detail.orgName || '-' }}</span>
+          </div>
+          <div class="info-item">
+            <label>地区</label>
+            <span>{{ detail.region || '-' }}</span>
+          </div>
+          <div class="info-item">
+            <label>预算</label>
+            <span>{{ getBudget(detail) }}</span>
+          </div>
+          <div class="info-item">
+            <label>合作方式</label>
+            <span>{{ detail.coopMode || '-' }}</span>
+          </div>
+          <div class="info-item">
+            <label>提交人</label>
+            <span>{{ getSubmitter(detail) }}</span>
+          </div>
+          <div class="info-item">
+            <label>创建时间</label>
+            <span>{{ fmtTime(detail.createdAt) }}</span>
+          </div>
         </div>
 
-        <div class="modal-footer">
-          <button class="plain-btn" :disabled="auditSubmitting" @click="closeAudit">取消</button>
-          <button class="reject-btn" :disabled="auditSubmitting" @click="submitReject">
-            {{ auditSubmitting ? '提交中…' : '审核驳回' }}
-          </button>
-          <button class="approve-btn" :disabled="auditSubmitting" @click="submitApprove">
-            {{ auditSubmitting ? '提交中…' : '审核通过' }}
-          </button>
+        <div class="detail-block">
+          <h4>需求描述</h4>
+          <p class="pre-line">{{ detail.description || '-' }}</p>
         </div>
 
+        <div class="detail-block">
+          <h4>标签</h4>
+          <div v-if="detail.tags && detail.tags.length" class="tag-list">
+            <span v-for="tag in detail.tags" :key="tag" class="tag">{{ tag }}</span>
+          </div>
+          <p v-else class="pre-line">-</p>
+        </div>
+
+        <div class="detail-block">
+          <h4>联系方式</h4>
+          <div class="info-grid">
+            <div class="info-item">
+              <label>联系人</label>
+              <span>{{ detail.contactName || '-' }}</span>
+            </div>
+            <div class="info-item">
+              <label>职务</label>
+              <span>{{ detail.contactTitle || '-' }}</span>
+            </div>
+            <div class="info-item">
+              <label>联系电话</label>
+              <span>{{ detail.contactPhone || '-' }}</span>
+            </div>
+            <div class="info-item">
+              <label>邮箱</label>
+              <span>{{ detail.contactEmail || '-' }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="detail-block">
+          <h4>机构简介</h4>
+          <p class="pre-line">{{ detail.orgIntro || '-' }}</p>
+        </div>
+
+        <div v-if="detail.rejectReason" class="reject-reason">
+          驳回原因：{{ detail.rejectReason }}
+        </div>
+      </template>
+
+      <template #footer>
+        <button v-if="detail" class="link-btn" @click="goDetailPage(detailId)">进入详情页 →</button>
+        <button class="default-btn" @click="detailVisible = false">关闭</button>
+      </template>
+    </BaseModal>
+
+    <BaseModal
+      :visible="formVisible"
+      :title="formMode === 'create' ? '新增需求' : '编辑需求'"
+      :badge="formMode === 'edit' && formActions.statusLabel ? formActions.statusLabel : ''"
+      size="lg"
+      :busy="formSaving"
+      :body-class="['form-content', { 'org-admin-form': !isPlatformAdmin }]"
+      @close="formVisible = false"
+    >
+      <p v-if="formLoading" class="modal-tip">加载中…</p>
+      <template v-else>
+        <template v-if="!isPlatformAdmin">
+          <label>所属机构</label>
+          <select v-if="organizations.length > 1" v-model="demandForm.orgId">
+            <option v-for="item in organizations" :key="item.id" :value="item.id">{{ item.name }}</option>
+          </select>
+          <input v-else :value="adminOrgLabel" disabled />
+          <label>归属用户</label><input :value="currentUser.displayName || currentUser.userNo || '当前登录账号'" disabled />
+        </template>
+        <label>需求标题 *</label><input v-model="demandForm.title" />
+        <label>需求描述 *</label><textarea v-model="demandForm.description" rows="4"></textarea>
+        <div class="form-grid">
+          <div><label>所属机构 *</label><select v-model="demandForm.orgId" @change="demandForm.ownerUserId = ''"><option value="">请选择机构</option><option v-for="item in organizations" :key="item.id" :value="item.id">{{ item.name }}</option></select></div>
+          <div><label>地区</label><input v-model="demandForm.region" /></div>
+          <div><label>分类 *</label><select v-model="demandForm.categoryId"><option value="">请选择分类</option><option v-for="item in formCategories" :key="item.id" :value="item.id">{{ item.name }}</option></select></div>
+          <div><label>归属用户 *</label><select v-model="demandForm.ownerUserId" :disabled="!demandForm.orgId"><option value="">请先选择机构</option><option v-for="item in usersForSelectedOrg" :key="item.userId" :value="item.userId">{{ item.displayName || item.userNo }}</option></select></div>
+          <div><label>合作方式（逗号分隔）</label><input v-model="demandForm.coopModeText" placeholder="技术合作，成果转让" /></div>
+          <div><label>预算下限（万元）</label><input v-model.number="demandForm.budgetMinWan" type="number" min="0" /></div>
+          <div><label>预算上限（万元）</label><input v-model.number="demandForm.budgetMaxWan" type="number" min="0" /></div>
+          <div><label>联系人</label><input v-model="demandForm.contactName" /></div>
+          <div><label>联系电话</label><input v-model="demandForm.contactPhone" /></div>
+        </div>
+        <label>标签（逗号分隔）</label><input v-model="demandForm.tagsText" placeholder="AI，智能制造" />
+        <label class="checkbox-label"><input v-model="demandForm.budgetNegotiable" type="checkbox" /> 预算可议</label>
+        <p v-if="formActions.hint" class="form-action-hint">{{ formActions.hint }}</p>
+        <p v-if="formError" class="error-text">{{ formError }}</p>
+      </template>
+
+      <template #footer>
+        <button class="default-btn" :disabled="formSaving" @click="formVisible = false">取消</button>
+        <button v-if="formActions.canSaveDraft" class="default-btn" :disabled="formLoading || formSaving" @click="saveDemand('draft')">{{ formSaving ? '保存中…' : '保存草稿' }}</button>
+        <button v-if="formActions.canSaveContent" class="primary-btn" :disabled="formLoading || formSaving" @click="saveDemand(null)">{{ formSaving ? '保存中…' : '保存修改' }}</button>
+        <button v-if="formActions.canPublish" class="primary-btn" :disabled="formLoading || formSaving" @click="saveDemand('publish')">{{ formSaving ? '保存中…' : '直接发布' }}</button>
+        <button v-if="formActions.canSubmit" class="primary-btn" :disabled="formLoading || formSaving" @click="saveDemand('submit')">{{ formSaving ? '保存中…' : '提交审核' }}</button>
+      </template>
+    </BaseModal>
+
+    <BaseModal :visible="auditVisible" title="需求审核" size="sm" :busy="auditSubmitting" @close="closeAudit">
+      <div v-if="auditItem" class="audit-target">
+        <label>需求标题</label>
+        <span :title="auditItem.title">{{ auditItem.title }}</span>
       </div>
 
-    </div>
+      <label class="audit-reason-label">驳回原因</label>
+      <textarea
+        v-model="auditReason"
+        rows="4"
+        placeholder="驳回时必填，将反馈给需求提交人"
+      ></textarea>
+
+      <p v-if="auditError" class="error-text">{{ auditError }}</p>
+
+      <template #footer>
+        <button class="default-btn" :disabled="auditSubmitting" @click="closeAudit">取消</button>
+        <button class="reject-btn" :disabled="auditSubmitting" @click="submitReject">
+          {{ auditSubmitting ? '提交中…' : '审核驳回' }}
+        </button>
+        <button class="primary-btn" :disabled="auditSubmitting" @click="submitApprove">
+          {{ auditSubmitting ? '提交中…' : '审核通过' }}
+        </button>
+      </template>
+    </BaseModal>
 
   </div>
 </template>
@@ -1032,119 +1001,20 @@ tbody tr:hover {
   cursor: not-allowed;
 }
 
-.modal-mask {
-  position: fixed;
-  z-index: 600;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(12, 26, 46, 0.38);
-}
-
-.modal {
-  display: flex;
-  flex-direction: column;
-  width: 640px;
-  max-height: 82vh;
-  border-radius: 10px;
-  background: white;
-  box-shadow: 0 20px 70px rgba(20, 40, 70, 0.2);
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 62px;
-  padding: 0 24px;
-  border-bottom: 1px solid #edf1f5;
-}
-
-.modal-header h3 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: #223044;
-  font-size: 17px;
-}
-
-.form-status-label {
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: #edf4ff;
-  color: #317dea;
-  font-size: 12px;
-  font-weight: 600;
-}
-
 .form-action-hint {
   margin: 4px 0 0;
-  color: #7d8897;
+  color: #64748b;
   font-size: 12px;
   line-height: 1.6;
 }
 
-.modal-header button {
-  border: 0;
-  background: transparent;
-  color: #8d98a7;
-  font-size: 24px;
-  cursor: pointer;
-}
-
-.modal-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 22px 24px;
-}
-
-.modal-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  padding: 15px 24px;
-  border-top: 1px solid #edf1f5;
-}
-
-.modal-footer button {
-  min-width: 90px;
-  height: 39px;
-  border-radius: 5px;
-  cursor: pointer;
-}
-
-.modal-footer button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.modal-footer .approve-btn {
-  border: 1px solid #1677ff;
-  background: #1677ff;
-  color: white;
-}
-
-.modal-footer .reject-btn {
-  border: 1px solid #f04451;
-  background: #f04451;
-  color: white;
-}
-
-.modal-footer .plain-btn {
-  border: 1px solid #cfd7e1;
-  background: white;
-  color: #596577;
-}
-
-.modal-footer .link-btn {
+:deep(.link-btn) {
   min-width: auto;
   margin-right: auto;
   border: 0;
   background: transparent;
   color: #1677ff;
+  font-weight: 600;
 }
 
 .modal-tip {
@@ -1300,37 +1170,21 @@ tbody tr:hover {
   font-size: 13px;
 }
 
-.form-modal {
-  width: 720px;
-}
-
-.form-content label {
+:deep(.form-content label) {
   display: block;
   margin: 0 0 6px;
-  color: #344154;
-  font-size: 13px;
 }
 
-.form-content input,
-.form-content select,
-.form-content textarea {
-  box-sizing: border-box;
-  width: 100%;
+:deep(.form-content input:not([type='checkbox'])),
+:deep(.form-content select),
+:deep(.form-content textarea) {
   margin: 0 0 14px;
-  padding: 9px 10px;
-  border: 1px solid #dce4ee;
-  border-radius: 5px;
-  font: inherit;
-}
-
-.form-content textarea {
-  resize: vertical;
 }
 
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 14px;
+  gap: 0 16px;
 }
 
 .checkbox-label {

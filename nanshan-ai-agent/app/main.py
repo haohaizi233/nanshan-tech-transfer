@@ -51,6 +51,7 @@ from app.reranker import rerank_results
 from app.advisor import enrich_cards, local_reply, result_message
 from app.runtime_budget import reset_deadline, set_deadline
 from app.runtime_trace import emit_stage, get_llm_usages, request_trace, stage_observer, trace_count, trace_degradation, trace_stage
+from app import llm_usage_outbox
 from app.internal_stream import authorize_internal, prepare_stream
 from app.auth import authorize_service_call
 
@@ -181,6 +182,29 @@ async def internal_ready(http_request: Request):
         "executionBudgetSeconds": min(55.0, settings.AI_CHAT_TIMEOUT_SECONDS),
         "modelConfigured": bool(settings.LLM_API_URL and settings.LLM_API_KEY and settings.LLM_MODEL),
     }
+
+
+@app.get("/internal/ai/usage-outbox")
+def pending_usage(http_request: Request):
+    authorize_internal(http_request.headers.get("X-AI-Service-Key"))
+    return {"items": llm_usage_outbox.pending()}
+
+
+@app.post("/internal/ai/usage-outbox/ack")
+def acknowledge_usage(body: dict, http_request: Request):
+    authorize_internal(http_request.headers.get("X-AI-Service-Key"))
+    items = body.get("items")
+    if not isinstance(items, list) or len(items) > 50 or any(
+        not isinstance(item, dict)
+        or not isinstance(item.get("llmCallId"), str)
+        or not 1 <= len(item["llmCallId"]) <= 96
+        or type(item.get("revision")) is not int
+        or item["revision"] < 1
+        for item in items
+    ):
+        raise HTTPException(status_code=400, detail="Invalid usage acknowledgements")
+    llm_usage_outbox.acknowledge(items)
+    return {"ok": True}
 
 
 def _run_ai_chat(body: ChatRequest, request_id: str | None = None, deadline_at: float | None = None, observer=None):

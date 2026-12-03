@@ -175,26 +175,27 @@ onMounted(loadData)
       </SmartTable>
     </section>
 
-    <div v-if="noticeModal" class="modal-mask" @click.self="noticeModal = false">
-      <div class="modal">
-        <div class="modal-head"><h3>新建维护公告</h3><button type="button" class="close-btn" @click="noticeModal = false">×</button></div>
-        <div class="modal-body">
-          <label>公告标题 *</label>
-          <input v-model="noticeForm.title" placeholder="如 AI 模型服务例行升级通知" />
-          <label>影响范围</label>
-          <select v-model="noticeForm.scope">
-            <option value="all">全平台</option>
-            <option value="ai_only">仅 AI 推荐/对话模块</option>
-          </select>
-          <label>公告内容</label>
-          <textarea v-model="noticeForm.content" rows="4" placeholder="说明维护时间与影响范围"></textarea>
-        </div>
-        <div class="modal-foot">
-          <button type="button" class="refresh-btn" @click="noticeModal = false">取消</button>
-          <button type="button" class="primary-btn" @click="createNotice">保存草稿</button>
-        </div>
-      </div>
-    </div>
+    <BaseModal
+      :visible="noticeModal"
+      title="新建维护公告"
+      size="md"
+      body-class="notice-form-body"
+      @close="noticeModal = false"
+    >
+      <label>公告标题 *</label>
+      <input v-model="noticeForm.title" placeholder="如 AI 模型服务例行升级通知" />
+      <label>影响范围</label>
+      <select v-model="noticeForm.scope">
+        <option value="all">全平台</option>
+        <option value="ai_only">仅 AI 推荐/对话模块</option>
+      </select>
+      <label>公告内容</label>
+      <textarea v-model="noticeForm.content" rows="4" placeholder="说明维护时间与影响范围"></textarea>
+      <template #footer>
+        <button type="button" class="default-btn" @click="noticeModal = false">取消</button>
+        <button type="button" class="primary-btn" @click="createNotice">保存草稿</button>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -220,13 +221,6 @@ table th { background: #f8fafc; color: #1e293b; font-weight: 600; }
 .pill.fail { background: #fff1f2; color: #e11d48; }
 .pill.muted { background: #f1f5f9; color: #64748b; }
 .link-btn { border: 0; background: transparent; color: #1677ff; font-size: 13px; margin-right: 8px; }
-.modal-mask { position: fixed; inset: 0; z-index: 600; display: flex; align-items: center; justify-content: center; background: rgba(15, 23, 42, 0.36); }
-.modal { width: 460px; border-radius: 12px; background: #fff; overflow: hidden; }
-.modal-head { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; border-bottom: 1px solid #edf1f5; }
-.modal-head h3 { margin: 0; font-size: 16px; }
-.close-btn { border: 0; background: transparent; font-size: 24px; color: #94a3b8; }
-.modal-body { padding: 16px 20px; }
-.modal-body label { display: block; margin: 10px 0 6px; font-size: 13px; font-weight: 600; }
-.modal-body input, .modal-body select, .modal-body textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #dbe2ec; border-radius: 6px; font-size: 13px; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid #edf1f5; }
+:deep(.notice-form-body label) { display: block; margin: 12px 0 6px; }
+:deep(.notice-form-body label:first-child) { margin-top: 0; }
 </style>

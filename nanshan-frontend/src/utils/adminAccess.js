@@ -1,8 +1,12 @@
 import { shallowRef } from 'vue'
 import { api, getSavedUser, getToken } from '../api/client.js'
-import { PERMISSION_STATES } from './adminPermissions.js'
+import { hasAdminPerm, PERMISSION_STATES } from './adminPermissions.js'
 
 export const adminPermissionContext = shallowRef({ loadState: PERMISSION_STATES.LOADING, permissions: [] })
+
+export function canAdmin(permission) {
+  return hasAdminPerm(adminPermissionContext.value, permission)
+}
 
 let revision = 0
 let flight

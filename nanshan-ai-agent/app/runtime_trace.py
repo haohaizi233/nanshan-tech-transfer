@@ -5,12 +5,14 @@ from contextvars import ContextVar
 from time import monotonic
 from uuid import uuid4
 
+from app import llm_usage_outbox
 
 _trace_id = ContextVar("ai_trace_id", default="")
 _stage_observer = ContextVar("ai_stage_observer", default=None)
 _current_stage = ContextVar("ai_current_stage", default="unknown")
 _llm_usages: ContextVar[list[dict] | None] = ContextVar("ai_llm_usages", default=None)
 _usage_observer = ContextVar("ai_usage_observer", default=None)
+_usage_attribution = ContextVar("ai_usage_attribution", default=None)
 _logger = logging.getLogger("nanshan.ai.trace")
 
 # 阶段级计数白名单：只允许业务可解释的指标名进日志，避免任意 key 注入。
@@ -67,17 +69,29 @@ def current_stage() -> str:
 
 
 @contextmanager
-def usage_observer(observer):
+def usage_observer(observer, attribution=None):
     token = _usage_observer.set(observer)
+    attribution_token = _usage_attribution.set(attribution)
     try:
         yield
     finally:
         _usage_observer.reset(token)
+        _usage_attribution.reset(attribution_token)
+
+
+def spool_llm_usage(entry: dict, *, wait_seconds: float = 0) -> None:
+    if _llm_usages.get() is None:
+        return
+    try:
+        llm_usage_outbox.enqueue({**(_usage_attribution.get() or {}), **entry}, wait_seconds=wait_seconds)
+    except (OSError, ValueError, llm_usage_outbox.sqlite3.Error) as exc:
+        _logger.error("LLM usage outbox unavailable: %s", type(exc).__name__)
 
 
 def trace_llm_usage(entry: dict) -> None:
     bucket = _llm_usages.get()
     if bucket is not None and isinstance(entry, dict):
+        spool_llm_usage(entry)
         bucket.append(entry)
         observer = _usage_observer.get()
         if observer is not None:

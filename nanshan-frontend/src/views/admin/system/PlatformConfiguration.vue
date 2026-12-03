@@ -1,4 +1,5 @@
 <script setup>
+import { canAdmin } from "../../../utils/adminAccess"
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../../../api/client'
 import { requestAdminStepUp } from '../../../utils/adminStepUp'
@@ -42,6 +43,7 @@ const loadConfig = async () => {
 }
 
 const saveDraft = async () => {
+  if (!canAdmin('system.config.edit')) return
   saving.value = true
   try {
     if (state.value?.draft) {
@@ -65,6 +67,7 @@ const saveDraft = async () => {
 }
 
 const publishDraft = async () => {
+  if (!canAdmin('system.config.publish')) return
   if (!state.value?.draft) {
     await alertDialog('请先保存配置草稿')
     return
@@ -92,6 +95,7 @@ const publishDraft = async () => {
 }
 
 const rollbackVersion = async (ver) => {
+  if (!canAdmin('system.config.publish')) return
   try {
     const { stepUpGrant } = await requestAdminStepUp({
       purpose: 'admin_config_rollback',
@@ -121,8 +125,8 @@ onMounted(loadConfig)
         <span v-if="state?.draft" class="draft-tag">存在未发布草稿：{{ state.draft.versionNo }}</span>
       </div>
       <div class="actions">
-        <button type="button" class="default-btn" :disabled="saving" @click="saveDraft">保存草稿</button>
-        <button type="button" class="primary-btn" :disabled="saving || !state?.draft" @click="publishDraft">发布生效</button>
+        <button type="button" class="default-btn" :disabled="saving || !canAdmin('system.config.edit')" title="需要 system.config.edit 权限" @click="saveDraft">保存草稿</button>
+        <button type="button" class="primary-btn" :disabled="saving || !state?.draft || !canAdmin('system.config.publish')" title="需要 system.config.publish 权限" @click="publishDraft">发布生效</button>
       </div>
     </div>
 
@@ -165,7 +169,7 @@ onMounted(loadConfig)
               <span class="v-status" :class="v.status">{{ v.status === 'published' ? '生效中' : v.status === 'draft' ? '草稿' : '历史' }}</span>
               <div class="v-time">{{ fmtTime(v.publishedAt || v.createdAt) }}</div>
             </div>
-            <button v-if="v.status === 'retired'" type="button" class="link-btn" @click="rollbackVersion(v)">回滚</button>
+            <button v-if="v.status === 'retired'" type="button" class="link-btn" :disabled="!canAdmin('system.config.publish')" title="需要 system.config.publish 权限" @click="rollbackVersion(v)">回滚</button>
           </div>
         </section>
       </aside>

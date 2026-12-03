@@ -229,6 +229,7 @@ const exportData = async () => {
   exporting.value = true
   try {
     const all = []
+    let total = 0
     for (let page = 1; page <= 20; page++) {
       const data = await api('/admin/users', {
         params: {
@@ -238,11 +239,12 @@ const exportData = async () => {
           status: applied.status
         }
       })
+      total = Number(data?.total || 0)
       all.push(...(data.list || []))
       if (page >= (data.totalPages || 1)) break
     }
 
-    if (page >= 20) {
+    if (total > all.length) {
       await alertDialog({
         title: '导出提示',
         message: '导出数据超过1000条上限，仅导出前1000条。如需完整数据请缩小筛选范围或联系管理员。',
@@ -520,21 +522,8 @@ const exportData = async () => {
       </div>
     </section>
 
-    <div
-      v-if="modalVisible"
-      class="modal-mask"
-      @click.self="closeModal"
-    >
-      <div class="modal">
-        <div class="modal-header">
-          <h3>用户详情</h3>
-
-          <button type="button" @click="closeModal">
-            ×
-          </button>
-        </div>
-
-        <div class="detail-grid">
+    <BaseModal :visible="modalVisible" title="用户详情" size="lg" @close="closeModal">
+      <div class="detail-grid">
           <div
             v-if="modalLoading"
             class="full state-text"
@@ -676,17 +665,16 @@ const exportData = async () => {
           </template>
         </div>
 
-        <div class="modal-footer">
-          <button
-            type="button"
-            class="default-btn"
-            @click="closeModal"
-          >
-            关闭
-          </button>
-        </div>
-      </div>
-    </div>
+      <template #footer>
+        <button
+          type="button"
+          class="default-btn"
+          @click="closeModal"
+        >
+          关闭
+        </button>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -1015,63 +1003,21 @@ tbody tr:hover {
   padding: 0 4px;
 }
 
-.modal-mask {
-  position: fixed;
-  z-index: 800;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background:
-    rgba(15, 28, 48, 0.38);
-}
-
-.modal {
-  width: 650px;
-  max-height: 82vh;
-  overflow-y: auto;
-  border-radius: 10px;
-  background: white;
-  box-shadow:
-    0 25px 80px rgba(20, 40, 70, 0.2);
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 62px;
-  padding: 0 24px;
-  border-bottom: 1px solid #edf1f5;
-}
-
-.modal-header h3 {
-  margin: 0;
-}
-
-.modal-header button {
-  border: 0;
-  background: transparent;
-  color: #8994a4;
-  font-size: 24px;
-}
-
 .detail-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 22px;
-  padding: 26px;
+  gap: 20px;
 }
 
 .detail-grid label {
   display: block;
-  margin-bottom: 8px;
-  color: #8994a4;
+  margin-bottom: 6px;
+  color: #64748b;
   font-size: 12px;
 }
 
 .detail-grid strong {
-  color: #3c495c;
+  color: #1e293b;
   font-weight: 500;
 }
 
@@ -1091,9 +1037,9 @@ tbody tr:hover {
   align-items: center;
   gap: 6px;
   padding: 14px 0;
-  border: 1px solid #e8edf4;
-  border-radius: 8px;
-  background: #f8fafd;
+  border: 1px solid #e2ecfc;
+  border-radius: 10px;
+  background: #f8fbff;
 }
 
 .stat-box strong {
@@ -1102,15 +1048,7 @@ tbody tr:hover {
 }
 
 .stat-box span {
-  color: #7d8898;
+  color: #64748b;
   font-size: 12px;
-}
-
-.modal-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  padding: 17px 24px;
-  border-top: 1px solid #edf1f5;
 }
 </style>

@@ -290,59 +290,51 @@ const savePassword = async () => {
     </div>
   </header>
 
-  <div
-    v-if="profileVisible"
-    class="account-mask"
-    @click.self="profileVisible = false"
+  <BaseModal
+    :visible="profileVisible"
+    title="个人信息"
+    size="sm"
+    :busy="profileSaving"
+    @close="profileVisible = false"
   >
-    <section class="account-modal">
-      <header>
-        <h2>个人信息</h2>
-        <button type="button" class="account-close" @click="profileVisible = false">×</button>
-      </header>
-      <p v-if="profileLoading" class="account-hint">加载中…</p>
-      <p v-else-if="profileError" class="account-error">{{ profileError }}</p>
-      <div v-else class="account-form">
-        <label>用户编号<input :value="profileForm.userNo" disabled /></label>
-        <label>角色<input :value="profileForm.roles" disabled /></label>
-        <label>姓名<input v-model="profileForm.displayName" placeholder="请输入姓名" /></label>
-        <label>手机号<input v-model="profileForm.phone" placeholder="11位手机号" /></label>
-        <label>邮箱<input v-model="profileForm.email" placeholder="请输入邮箱" /></label>
-        <label>微信<input v-model="profileForm.wechat" placeholder="请输入微信号" /></label>
-      </div>
-      <footer>
-        <button type="button" class="ghost-btn" @click="profileVisible = false">取消</button>
-        <button type="button" class="primary-btn" :disabled="profileLoading || profileSaving" @click="saveProfile">
-          {{ profileSaving ? '保存中…' : '保存' }}
-        </button>
-      </footer>
-    </section>
-  </div>
+    <p v-if="profileLoading" class="account-hint">加载中…</p>
+    <p v-else-if="profileError" class="account-error">{{ profileError }}</p>
+    <div v-else class="account-form">
+      <label>用户编号<input :value="profileForm.userNo" disabled /></label>
+      <label>角色<input :value="profileForm.roles" disabled /></label>
+      <label>姓名<input v-model="profileForm.displayName" placeholder="请输入姓名" /></label>
+      <label>手机号<input v-model="profileForm.phone" placeholder="11位手机号" /></label>
+      <label>邮箱<input v-model="profileForm.email" placeholder="请输入邮箱" /></label>
+      <label>微信<input v-model="profileForm.wechat" placeholder="请输入微信号" /></label>
+    </div>
+    <template #footer>
+      <button type="button" class="ghost-btn" :disabled="profileSaving" @click="profileVisible = false">取消</button>
+      <button type="button" class="primary-btn" :disabled="profileLoading || profileSaving" @click="saveProfile">
+        {{ profileSaving ? '保存中…' : '保存' }}
+      </button>
+    </template>
+  </BaseModal>
 
-  <div
-    v-if="passwordVisible"
-    class="account-mask"
-    @click.self="!passwordSaving && (passwordVisible = false)"
+  <BaseModal
+    :visible="passwordVisible"
+    title="修改密码"
+    size="sm"
+    :busy="passwordSaving"
+    @close="passwordVisible = false"
   >
-    <section class="account-modal">
-      <header>
-        <h2>修改密码</h2>
-        <button type="button" class="account-close" :disabled="passwordSaving" @click="passwordVisible = false">×</button>
-      </header>
-      <p v-if="passwordError" class="account-error" role="alert">{{ passwordError }}</p>
-      <div class="account-form">
-        <label>当前密码<input v-model="passwordForm.currentPassword" :disabled="passwordSaving" type="password" autocomplete="current-password" placeholder="请输入当前密码" /></label>
-        <label>新密码<input v-model="passwordForm.newPassword" :disabled="passwordSaving" type="password" autocomplete="new-password" maxlength="128" placeholder="8—128 位" /></label>
-        <label>确认新密码<input v-model="passwordForm.confirmPassword" :disabled="passwordSaving" type="password" autocomplete="new-password" maxlength="128" placeholder="再次输入新密码" /></label>
-      </div>
-      <footer>
-        <button type="button" class="ghost-btn" :disabled="passwordSaving" @click="passwordVisible = false">取消</button>
-        <button type="button" class="primary-btn" :disabled="passwordSaving" @click="savePassword">
-          {{ passwordSaving ? '提交中…' : '确认修改' }}
-        </button>
-      </footer>
-    </section>
-  </div>
+    <p v-if="passwordError" class="account-error" role="alert">{{ passwordError }}</p>
+    <div class="account-form">
+      <label>当前密码<input v-model="passwordForm.currentPassword" :disabled="passwordSaving" type="password" autocomplete="current-password" placeholder="请输入当前密码" /></label>
+      <label>新密码<input v-model="passwordForm.newPassword" :disabled="passwordSaving" type="password" autocomplete="new-password" maxlength="128" placeholder="8—128 位" /></label>
+      <label>确认新密码<input v-model="passwordForm.confirmPassword" :disabled="passwordSaving" type="password" autocomplete="new-password" maxlength="128" placeholder="再次输入新密码" /></label>
+    </div>
+    <template #footer>
+      <button type="button" class="ghost-btn" :disabled="passwordSaving" @click="passwordVisible = false">取消</button>
+      <button type="button" class="primary-btn" :disabled="passwordSaving" @click="savePassword">
+        {{ passwordSaving ? '提交中…' : '确认修改' }}
+      </button>
+    </template>
+  </BaseModal>
 </template>
 
 <style scoped>
@@ -616,107 +608,25 @@ const savePassword = async () => {
   color: #f0525d;
 }
 
-.account-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(18, 32, 48, 0.35);
-}
-
-.account-modal {
-  width: 460px;
-  max-width: calc(100vw - 40px);
-  background: #fff;
-  border-radius: 12px;
-  box-shadow: 0 18px 50px rgba(30, 48, 70, 0.18);
-}
-
-.account-modal header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 22px 0;
-}
-
-.account-modal h2 {
-  margin: 0;
-  font-size: 18px;
-  color: #1f2938;
-}
-
-.account-close {
-  border: 0;
-  background: transparent;
-  font-size: 22px;
-  color: #8a95a5;
-  cursor: pointer;
-}
-
 .account-form {
   display: grid;
-  gap: 12px;
-  padding: 18px 22px;
+  gap: 14px;
 }
 
 .account-form label {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  color: #536073;
-  font-size: 13px;
-}
-
-.account-form input {
-  height: 38px;
-  padding: 0 12px;
-  border: 1px solid #e5eaf1;
-  border-radius: 6px;
-  color: #273345;
-}
-
-.account-form input:disabled {
-  background: #f5f7fa;
-  color: #8a95a5;
 }
 
 .account-hint,
 .account-error {
-  margin: 12px 22px 0;
+  margin: 0 0 12px;
   font-size: 13px;
 }
 
 .account-error {
-  color: #ef4f5d;
-}
-
-.account-modal footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 0 22px 18px;
-}
-
-.ghost-btn,
-.primary-btn {
-  height: 36px;
-  padding: 0 16px;
-  border-radius: 6px;
-  border: 1px solid #dbe3ee;
-  background: #fff;
-  color: #4a5667;
-}
-
-.primary-btn {
-  border: 0;
-  background: #1a7fff;
-  color: #fff;
-}
-
-.primary-btn:disabled {
-  opacity: 0.6;
+  color: #dc2626;
 }
 :global(.admin-layout .admin-header) {
   height: 55px;

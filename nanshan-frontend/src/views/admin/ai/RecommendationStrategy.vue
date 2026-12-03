@@ -4,6 +4,8 @@ import { api } from '../../../api/client'
 import { requestAdminStepUp } from '../../../utils/adminStepUp'
 import { useAbortable } from '../../../api/useAbortable'
 import { alertDialog, confirmDialog } from '../../../utils/appDialog.js'
+import { adminPermissionContext } from '../../../utils/adminAccess'
+import { hasAdminPerm } from '../../../utils/adminPermissions'
 
 const { runBatch } = useAbortable()
 const subTab = ref('strategies')
@@ -16,6 +18,9 @@ const formName = ref('')
 const formReason = ref('')
 const formParams = reactive({})
 const saving = ref(false)
+const canEdit = computed(() => hasAdminPerm(adminPermissionContext.value, 'ai.strategy.edit'))
+const canPublish = computed(() => hasAdminPerm(adminPermissionContext.value, 'ai.strategy.publish'))
+const canRollback = computed(() => hasAdminPerm(adminPermissionContext.value, 'ai.strategy.rollback'))
 
 // ── 行业词库 ──
 const taxKeyword = ref('')
@@ -34,6 +39,56 @@ const taxForm = reactive({
 })
 const testQuery = ref('')
 const testResult = ref(null)
+const taxVersions = ref([])
+const taxDiff = ref(null)
+
+async function loadTaxRelease() {
+  const [versions, diff] = await Promise.all([
+    api('/admin/ai/taxonomy/versions'),
+    api('/admin/ai/taxonomy/diff')
+  ])
+  taxVersions.value = versions.list || []
+  taxDiff.value = diff
+}
+
+async function openTaxonomy() {
+  subTab.value = 'taxonomy'
+  try {
+    await loadTaxRelease()
+  } catch (err) {
+    taxDiff.value = null
+    await alertDialog(err.message || '无法加载词库版本')
+  }
+}
+
+async function releaseTaxonomy(version = null) {
+  if (saving.value || (version ? !canRollback.value : !canEdit.value || !taxDiff.value?.hasChanges)) return
+  const requestPayload = version ? {} : {
+    expectedActiveVersion: taxDiff.value.publishedVersion || '',
+    contentHash: taxDiff.value.draftContentHash,
+  }
+  saving.value = true
+  try {
+    const { stepUpGrant } = await requestAdminStepUp({
+      purpose: version ? 'admin_ai_taxonomy_rollback' : 'admin_ai_taxonomy_publish',
+      targetResource: version ? String(version.id) : 'taxonomy',
+      title: version ? '回滚行业词库二次认证' : '发布行业词库二次认证',
+      description: version ? `确认恢复词库 ${version.versionNo}？` : `确认发布 ${taxDiff.value.draftCount} 条已保存术语？`,
+      requestPayload,
+    })
+    await api(version ? `/admin/ai/taxonomy/versions/${version.id}/rollback` : '/admin/ai/taxonomy/publish', {
+      method: 'POST',
+      headers: { 'X-Step-Up-Grant': stepUpGrant },
+      body: requestPayload,
+    })
+    await loadTaxRelease()
+    await alertDialog(version ? '词库已回滚' : '词库已发布')
+  } catch (err) {
+    if (!err?.cancelled) await alertDialog(err.message || '词库操作失败')
+  } finally {
+    saving.value = false
+  }
+}
 
 const selectedStrategy = computed(() => strategies.value.find((s) => s.id === selectedId.value) || null)
 const publishedStrategy = computed(() => strategies.value.find((s) => s.status === 'published') || null)
@@ -68,6 +123,7 @@ const loadAll = async () => {
 }
 
 const createDraft = async () => {
+  if (!canEdit.value || saving.value) return
   saving.value = true
   try {
     const res = await api('/admin/ai/strategies', {
@@ -89,7 +145,7 @@ const createDraft = async () => {
 }
 
 const saveDraft = async () => {
-  if (!selectedStrategy.value) return
+  if (!canEdit.value || !canEditSelected.value || saving.value) return
   saving.value = true
   try {
     await api(`/admin/ai/strategies/${selectedStrategy.value.id}`, {
@@ -106,7 +162,7 @@ const saveDraft = async () => {
 }
 
 const publishSelected = async () => {
-  if (saving.value || !canEditSelected.value) return
+  if (!canPublish.value || saving.value || !canEditSelected.value) return
   const draft = selectedStrategy.value
   if (!draft.paramsHash) {
     await alertDialog('草稿参数校验未通过，请保存或刷新草稿后重试')
@@ -141,6 +197,7 @@ const publishSelected = async () => {
 }
 
 const rollbackTo = async (s) => {
+  if (!canRollback.value) return
   try {
     const { stepUpGrant } = await requestAdminStepUp({
       purpose: 'admin_ai_strategy_rollback',
@@ -181,6 +238,7 @@ const openTaxEdit = (t) => {
 }
 
 const saveTax = async () => {
+  if (!canEdit.value) return
   try {
     if (taxEditId.value) {
       await api(`/admin/ai/taxonomy/${taxEditId.value}`, { method: 'PATCH', body: { ...taxForm } })
@@ -189,16 +247,19 @@ const saveTax = async () => {
     }
     taxModal.value = false
     await loadAll()
+    await loadTaxRelease()
   } catch (err) {
     await alertDialog(err.message || '保存失败')
   }
 }
 
 const removeTax = async (t) => {
+  if (!canEdit.value) return
   const ok = await confirmDialog(`确认删除术语「${t.standardTerm}」？`)
   if (!ok) return
   await api(`/admin/ai/taxonomy/${t.id}`, { method: 'DELETE' })
   await loadAll()
+  await loadTaxRelease()
 }
 
 const runTaxTest = async () => {
@@ -216,14 +277,14 @@ onMounted(loadAll)
   <div class="strategy-page">
     <div class="sub-tabs">
       <button type="button" :class="{ active: subTab === 'strategies' }" @click="subTab = 'strategies'">推荐策略版本</button>
-      <button type="button" :class="{ active: subTab === 'taxonomy' }" @click="subTab = 'taxonomy'">行业术语词库</button>
+      <button type="button" :class="{ active: subTab === 'taxonomy' }" @click="openTaxonomy">行业术语词库</button>
     </div>
 
     <div v-if="subTab === 'strategies'" class="strat-layout">
       <aside class="ver-list">
         <div class="side-head">
           <h3>策略版本列表</h3>
-          <button type="button" class="mini-btn" :disabled="saving" @click="createDraft">+ 复制为草稿</button>
+          <button type="button" class="mini-btn" :disabled="saving || !canEdit" title="需要策略编辑权限" @click="createDraft">+ 复制为草稿</button>
         </div>
         <button
           v-for="s in strategies"
@@ -248,9 +309,9 @@ onMounted(loadAll)
             <p class="note">仅草稿可编辑；保存草稿后可去「推荐实验室」执行 A/B 对比，再审核发布。</p>
           </div>
           <div class="head-actions">
-            <button v-if="canEditSelected" type="button" class="default-btn" :disabled="saving" @click="saveDraft">保存草稿</button>
-            <button v-if="canEditSelected" type="button" class="primary-btn" :disabled="saving" @click="publishSelected">发布生效</button>
-            <button v-if="selectedStrategy.status === 'retired'" type="button" class="default-btn" @click="rollbackTo(selectedStrategy)">回滚至此版本</button>
+            <button v-if="canEditSelected" type="button" class="default-btn" :disabled="saving || !canEdit" title="需要策略编辑权限" @click="saveDraft">保存草稿</button>
+            <button v-if="canEditSelected" type="button" class="primary-btn" :disabled="saving || !canPublish" title="需要策略发布权限" @click="publishSelected">发布生效</button>
+            <button v-if="selectedStrategy.status === 'retired'" type="button" class="default-btn" :disabled="!canRollback" title="需要策略回滚权限" @click="rollbackTo(selectedStrategy)">回滚至此版本</button>
           </div>
         </div>
 
@@ -283,11 +344,25 @@ onMounted(loadAll)
     </div>
 
     <div v-else class="tax-wrap">
+      <section v-if="taxDiff" class="test-card">
+        <h3>词库发布</h3>
+        <p>线上版本 {{ taxDiff.publishedVersion || '尚未发布' }}，草稿 {{ taxDiff.draftCount }} 条</p>
+        <p v-if="taxDiff.added.length">新增 {{ taxDiff.added.join('、') }}</p>
+        <p v-if="taxDiff.modified.length">修改 {{ taxDiff.modified.join('、') }}</p>
+        <p v-if="taxDiff.removed.length">移除 {{ taxDiff.removed.join('、') }}</p>
+        <button type="button" class="primary-btn" :disabled="saving || !canEdit || !taxDiff.hasChanges" title="需要词库编辑权限和待发布变更" @click="releaseTaxonomy()">发布词库</button>
+        <ul v-if="taxVersions.length">
+          <li v-for="version in taxVersions" :key="version.id">
+            {{ version.versionNo }}（{{ version.termCount }} 条）
+            <button v-if="version.status === 'retired'" type="button" class="link-btn" :disabled="saving || !canRollback" @click="releaseTaxonomy(version)">回滚</button>
+          </li>
+        </ul>
+      </section>
       <section class="test-card">
         <div class="test-row">
           <input v-model="testQuery" placeholder="输入测试术语或自然语言需求（如：机器视觉缺陷检测）" @keyup.enter="runTaxTest" />
           <button type="button" class="primary-btn" @click="runTaxTest">测试扩展效果</button>
-          <button type="button" class="default-btn" @click="openTaxCreate">+ 新增术语</button>
+          <button type="button" class="default-btn" :disabled="!canEdit" title="需要词库编辑权限" @click="openTaxCreate">+ 新增术语</button>
         </div>
         <div v-if="testResult" class="test-out">
           <span>原始词：{{ testResult.original?.join('、') || '-' }}</span>
@@ -321,8 +396,8 @@ onMounted(loadAll)
                 <td>{{ t.enAbbr || '-' }}</td>
                 <td>{{ t.enabled ? '启用' : '停用' }}</td>
                 <td>
-                  <button type="button" class="link-btn" @click="openTaxEdit(t)">编辑</button>
-                  <button type="button" class="link-btn warn" @click="removeTax(t)">删除</button>
+                  <button type="button" class="link-btn" :disabled="!canEdit" @click="openTaxEdit(t)">编辑</button>
+                  <button type="button" class="link-btn warn" :disabled="!canEdit" @click="removeTax(t)">删除</button>
                 </td>
               </tr>
             </tbody>
@@ -331,30 +406,31 @@ onMounted(loadAll)
       </section>
     </div>
 
-    <div v-if="taxModal" class="modal-mask" @click.self="taxModal = false">
-      <div class="modal">
-        <div class="modal-head"><h3>{{ taxEditId ? '编辑术语' : '新增术语' }}</h3><button type="button" class="close-btn" @click="taxModal = false">×</button></div>
-        <div class="modal-body">
-          <label>标准术语 *</label><input v-model="taxForm.standardTerm" />
-          <label>行业分类</label><input v-model="taxForm.category" />
-          <label>关系类型</label>
-          <select v-model="taxForm.relationType">
-            <option value="synonym">同义词 (synonym)</option>
-            <option value="related">关联词 (related)</option>
-            <option value="hypernym">上位概念 (hypernym)</option>
-            <option value="hyponym">下位概念 (hyponym)</option>
-            <option value="abbr">英文缩写 (abbr)</option>
-          </select>
-          <label>同义词（逗号分隔）</label><input v-model="taxForm.synonyms" />
-          <label>关联词（逗号分隔）</label><input v-model="taxForm.relatedTerms" />
-          <label>英文缩写</label><input v-model="taxForm.enAbbr" />
-        </div>
-        <div class="modal-foot">
-          <button type="button" class="default-btn" @click="taxModal = false">取消</button>
-          <button type="button" class="primary-btn" @click="saveTax">保存</button>
-        </div>
-      </div>
-    </div>
+    <BaseModal
+      :visible="taxModal"
+      :title="taxEditId ? '编辑术语' : '新增术语'"
+      size="md"
+      body-class="tax-form-body"
+      @close="taxModal = false"
+    >
+      <label>标准术语 *</label><input v-model="taxForm.standardTerm" />
+      <label>行业分类</label><input v-model="taxForm.category" />
+      <label>关系类型</label>
+      <select v-model="taxForm.relationType">
+        <option value="synonym">同义词 (synonym)</option>
+        <option value="related">关联词 (related)</option>
+        <option value="hypernym">上位概念 (hypernym)</option>
+        <option value="hyponym">下位概念 (hyponym)</option>
+        <option value="abbr">英文缩写 (abbr)</option>
+      </select>
+      <label>同义词（逗号分隔）</label><input v-model="taxForm.synonyms" />
+      <label>关联词（逗号分隔）</label><input v-model="taxForm.relatedTerms" />
+      <label>英文缩写</label><input v-model="taxForm.enAbbr" />
+      <template #footer>
+        <button type="button" class="default-btn" @click="taxModal = false">取消</button>
+        <button type="button" class="primary-btn" @click="saveTax">保存</button>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -405,17 +481,8 @@ table th { background: #f8fafc; font-weight: 600; }
 .empty { text-align: center !important; color: #94a3b8 !important; padding: 24px 0 !important; }
 .link-btn { border: 0; background: transparent; color: #1677ff; font-size: 12.5px; margin-right: 8px; }
 .link-btn.warn { color: #e11d48; }
-
-.modal-mask { position: fixed; inset: 0; z-index: 600; display: flex; align-items: center; justify-content: center; background: rgba(15, 23, 42, 0.36); }
-.modal { width: 460px; border-radius: 12px; background: #fff; overflow: hidden; }
-.modal-head { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; border-bottom: 1px solid #edf1f5; }
-.modal-head h3 { margin: 0; font-size: 16px; }
-.close-btn { border: 0; background: transparent; font-size: 24px; color: #94a3b8; }
-.modal-body { padding: 16px 20px; }
-.modal-body label { display: block; margin: 10px 0 6px; font-size: 13px; font-weight: 600; }
-.modal-body input, .modal-body select { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #dbe2ec; border-radius: 6px; font-size: 13px; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid #edf1f5; }
-
+:deep(.tax-form-body label) { display: block; margin: 12px 0 6px; }
+:deep(.tax-form-body label:first-child) { margin-top: 0; }
 @media (max-width: 1180px) {
   .strat-layout, .params-grid { grid-template-columns: 1fr; }
 }

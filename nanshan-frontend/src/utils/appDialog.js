@@ -69,11 +69,9 @@ export function confirmDialog({
   })
 }
 
-export function alertDialog({
-  title = '提示',
-  message,
-  confirmText = '知道了',
-} = {}) {
+export function alertDialog(options = {}) {
+  const { title = '提示', message, confirmText = '知道了' } =
+    typeof options === 'string' ? { message: options } : options
   return openDialog({
     type: 'alert',
     title,

@@ -912,6 +912,7 @@ const exportData = async () => {
   try {
     const size = 50
     const rows = []
+    let total = 0
 
     for (let page = 1; page <= 20; page += 1) {
       const data = await api('/admin/achievements', {
@@ -926,6 +927,7 @@ const exportData = async () => {
 
       const list = (data && data.list) || []
 
+      total = Number(data?.total || 0)
       rows.push(...list)
 
       if (list.length < size) break
@@ -933,7 +935,7 @@ const exportData = async () => {
       if (data.total && rows.length >= data.total) break
     }
 
-    if (page >= 20) {
+    if (total > rows.length) {
       await alertDialog({
         title: '导出提示',
         message: '导出数据超过1000条上限，仅导出前1000条。如需完整数据请缩小筛选范围或联系管理员。',
@@ -1361,10 +1363,15 @@ onMounted(() => {
     </section>
 
 
-    <div v-if="formVisible" class="modal-mask" @click.self="!formSaving && (formVisible = false)">
-      <div class="modal form-modal">
-        <div class="modal-header"><h3>{{ formMode === 'create' ? '新增成果' : '编辑成果' }}<span v-if="formMode === 'edit' && formActions.statusLabel" class="form-status-label">{{ formActions.statusLabel }}</span></h3><button type="button" class="close-button" @click="formVisible = false">×</button></div>
-        <div class="form-content" :class="{ 'org-admin-form': !isPlatformAdmin }">
+    <BaseModal
+      :visible="formVisible"
+      :title="formMode === 'create' ? '新增成果' : '编辑成果'"
+      :badge="formMode === 'edit' && formActions.statusLabel ? formActions.statusLabel : ''"
+      width="880px"
+      :busy="formSaving"
+      :body-class="['form-content', { 'org-admin-form': !isPlatformAdmin }]"
+      @close="formVisible = false"
+    >
           <p v-if="formLoading" class="modal-state">加载中…</p>
           <template v-else>
             <section class="form-section">
@@ -1470,42 +1477,22 @@ onMounted(() => {
             <p v-if="formActions.hint" class="form-action-hint">{{ formActions.hint }}</p>
             <p v-if="formError" class="audit-error">{{ formError }}</p>
           </template>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="default-button" :disabled="formSaving" @click="formVisible = false">取消</button>
-          <button v-if="formActions.canSaveDraft" type="button" class="default-button" :disabled="formLoading || formSaving" @click="saveAchievement('draft')">{{ formSaving ? '保存中…' : '保存草稿' }}</button>
-          <button v-if="formActions.canSaveContent" type="button" class="primary-button" :disabled="formLoading || formSaving" @click="saveAchievement(null)">{{ formSaving ? '保存中…' : '保存修改' }}</button>
-          <button v-if="formActions.canPublish" type="button" class="primary-button" :disabled="formLoading || formSaving" @click="saveAchievement('publish')">{{ formSaving ? '保存中…' : '直接发布' }}</button>
-          <button v-if="formActions.canSubmit" type="button" class="primary-button" :disabled="formLoading || formSaving" @click="saveAchievement('submit')">{{ formSaving ? '保存中…' : '提交审核' }}</button>
-        </div>
-      </div>
-    </div>
+      <template #footer>
+        <button type="button" class="default-btn" :disabled="formSaving" @click="formVisible = false">取消</button>
+        <button v-if="formActions.canSaveDraft" type="button" class="default-btn" :disabled="formLoading || formSaving" @click="saveAchievement('draft')">{{ formSaving ? '保存中…' : '保存草稿' }}</button>
+        <button v-if="formActions.canSaveContent" type="button" class="primary-btn" :disabled="formLoading || formSaving" @click="saveAchievement(null)">{{ formSaving ? '保存中…' : '保存修改' }}</button>
+        <button v-if="formActions.canPublish" type="button" class="primary-btn" :disabled="formLoading || formSaving" @click="saveAchievement('publish')">{{ formSaving ? '保存中…' : '直接发布' }}</button>
+        <button v-if="formActions.canSubmit" type="button" class="primary-btn" :disabled="formLoading || formSaving" @click="saveAchievement('submit')">{{ formSaving ? '保存中…' : '提交审核' }}</button>
+      </template>
+    </BaseModal>
 
-    <div
-      v-if="modalVisible"
-      class="modal-mask"
-      @click.self="closeModal"
+    <BaseModal
+      :visible="modalVisible"
+      :title="modalMode === 'view' ? '成果详情' : '成果审核'"
+      size="xl"
+      :busy="modalMode === 'audit' && auditSubmitting"
+      @close="closeModal"
     >
-
-      <div class="modal">
-
-        <div class="modal-header">
-          <h3>
-            {{
-              modalMode === 'view'
-                ? '成果详情'
-                : '成果审核'
-            }}
-          </h3>
-
-          <button
-            type="button"
-            class="close-button"
-            @click="closeModal"
-          >
-            ×
-          </button>
-        </div>
 
 
         <div
@@ -1639,46 +1626,41 @@ onMounted(() => {
         </div>
 
 
-        <div class="modal-footer">
+      <template #footer>
+        <button
+          type="button"
+          class="default-btn"
+          :disabled="
+            modalMode === 'audit' && auditSubmitting
+          "
+          @click="closeModal"
+        >
+          取消
+        </button>
+
+        <template
+          v-if="modalMode === 'audit'"
+        >
+          <button
+            type="button"
+            class="reject-btn"
+            :disabled="auditSubmitting"
+            @click="handleReject"
+          >
+            审核驳回
+          </button>
 
           <button
             type="button"
-            class="default-button"
-            :disabled="
-              modalMode === 'audit' && auditSubmitting
-            "
-            @click="closeModal"
+            class="primary-btn"
+            :disabled="auditSubmitting"
+            @click="handleApprove"
           >
-            取消
+            审核通过
           </button>
-
-          <template
-            v-if="modalMode === 'audit'"
-          >
-            <button
-              type="button"
-              class="reject-button"
-              :disabled="auditSubmitting"
-              @click="handleReject"
-            >
-              审核驳回
-            </button>
-
-            <button
-              type="button"
-              class="primary-button"
-              :disabled="auditSubmitting"
-              @click="handleApprove"
-            >
-              审核通过
-            </button>
-          </template>
-
-        </div>
-
-      </div>
-
-    </div>
+        </template>
+      </template>
+    </BaseModal>
 
   </div>
 </template>
@@ -1724,10 +1706,7 @@ onMounted(() => {
 
 .filter-item input,
 .filter-item select,
-.pagination select,
-.modal input,
-.modal select,
-.modal textarea {
+.pagination select {
   width: 100%;
   height: 40px;
   padding: 0 13px;
@@ -1739,10 +1718,7 @@ onMounted(() => {
 }
 
 .filter-item input:focus,
-.filter-item select:focus,
-.modal input:focus,
-.modal select:focus,
-.modal textarea:focus {
+.filter-item select:focus {
   border-color: #1677ff;
 }
 
@@ -2073,69 +2049,11 @@ tbody tr:hover {
 }
 
 
-.modal-mask {
-  position: fixed;
-  z-index: 500;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(15, 28, 48, 0.36);
-}
-
-.modal {
-  width: 780px;
-  max-width: calc(100vw - 48px);
-  max-height: 86vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: 12px;
-  background: white;
-  box-shadow:
-    0 25px 80px rgba(20, 40, 70, 0.22);
-}
-
-.modal-header {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 60px;
-  padding: 0 24px;
-  border-bottom: 1px solid #edf1f5;
-  background: #ffffff;
-}
-
-.modal-header h3 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-size: 18px;
-}
-
-.form-status-label {
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: #edf4ff;
-  color: #317dea;
-  font-size: 12px;
-  font-weight: 600;
-}
-
 .form-action-hint {
   margin: 4px 0 0;
-  color: #7d8897;
+  color: #64748b;
   font-size: 12px;
   line-height: 1.6;
-}
-
-.close-button {
-  border: 0;
-  background: transparent;
-  color: #8b96a5;
-  font-size: 25px;
 }
 
 .detail-content {
@@ -2301,16 +2219,6 @@ tbody tr:hover {
   font-size: 13px;
 }
 
-.modal-footer {
-  flex-shrink: 0;
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  padding: 14px 24px;
-  border-top: 1px solid #edf1f5;
-  background: #ffffff;
-}
-
 @media (max-width: 1500px) {
   .filter-grid {
     grid-template-columns:
@@ -2323,15 +2231,10 @@ tbody tr:hover {
     gap: 18px 20px;
   }
 }
-.form-modal { width: 880px; max-width: calc(100vw - 48px); max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
-.form-content { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px; }
-.form-content label { display: block; margin: 12px 0 6px; color: #334155; font-size: 13px; font-weight: 600; }
-.form-content input, .form-content select, .form-content textarea { box-sizing: border-box; width: 100%; padding: 9px 12px; border: 1px solid #d5dfe9; border-radius: 6px; background: #ffffff; color: #1e293b; font: inherit; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
-.form-content input:focus, .form-content select:focus, .form-content textarea:focus { outline: none; border-color: #1677ff; box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.12); }
-.form-content input:disabled, .form-content select:disabled { background: #f1f5f9; color: #64748b; cursor: not-allowed; }
-.form-content textarea { resize: vertical; line-height: 1.65; }
+:deep(.form-content label) { display: block; margin: 12px 0 6px; }
+:deep(.form-content input[type='checkbox']) { width: auto; margin: 0; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; }
-.form-section { margin-bottom: 16px; padding: 16px 20px; border: 1px solid #e8eef5; border-radius: 10px; background: #f8fafc; }
+.form-section { margin-bottom: 16px; padding: 16px 20px; border: 1px solid #e2ecfc; border-radius: 12px; background: #f8fbff; }
 .form-section:last-of-type { margin-bottom: 4px; }
 .form-section h4 { margin: 0 0 6px; padding-left: 10px; border-left: 3px solid #1677ff; color: #0f172a; font-size: 14px; font-weight: 600; }
 .form-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }

@@ -185,6 +185,7 @@ class ChatRequest(BaseModel):
 
 class InternalChatRequest(ChatRequest):
     executionId: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+    recommendationId: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
 
 
 class ChatResponse(BaseModel):

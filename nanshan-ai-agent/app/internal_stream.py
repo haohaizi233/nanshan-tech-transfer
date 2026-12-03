@@ -107,7 +107,7 @@ def prepare_stream(body, request, *, slots, executor, run, timeout_seconds):
                 if request.headers.get("X-AI-Usage-Events") == "1"
                 else None
             )
-            with usage_observer(send_usage):
+            with usage_observer(send_usage, {"executionId": execution_id, "recommendationId": getattr(body, "recommendationId", None), "scene": "chat"}):
                 result = run(body, execution_id, deadline_at, observer)
             if time.monotonic() >= deadline_at:
                 raise TimeoutError()

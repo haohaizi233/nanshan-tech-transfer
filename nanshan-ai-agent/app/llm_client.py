@@ -5,13 +5,14 @@ import re
 import threading
 import time
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import requests
 
 from app.config import settings
 from app.llm_log import enqueue_llm_log, parse_error_fields
 from app.runtime_budget import remaining_seconds
-from app.runtime_trace import current_stage, current_trace_id, trace_count, trace_llm_usage, trace_stage
+from app.runtime_trace import current_stage, current_trace_id, spool_llm_usage, trace_count, trace_llm_usage, trace_stage
 
 
 class LLMError(Exception):
@@ -162,6 +163,7 @@ def _log_upstream_error(response, attempt: int) -> str:
 
 def _record_llm_call_event(
     *,
+    call_id: str,
     model: str,
     url: str,
     started_at: float,
@@ -170,8 +172,6 @@ def _record_llm_call_event(
     error_category: str | None = None,
 ) -> None:
     """采集单次模型调用的结构化计量事件（不记录 Prompt/响应隐私）。"""
-    import uuid
-
     u = usage if isinstance(usage, dict) else {}
     pt = u.get("prompt_tokens") if u.get("prompt_tokens") is not None else u.get("input_tokens")
     ct = u.get("completion_tokens") if u.get("completion_tokens") is not None else u.get("output_tokens")
@@ -184,7 +184,7 @@ def _record_llm_call_event(
     has_reported = any(isinstance(v, int) and v >= 0 for v in (pt, ct, tt))
     trace_llm_usage(
         {
-            "llmCallId": f"llm-{uuid.uuid4().hex}",
+            "llmCallId": call_id,
             "requestId": current_trace_id() or None,
             "stage": current_stage(),
             "provider": urlsplit(url).hostname or "",
@@ -359,6 +359,20 @@ def _call_llm(
             raise LLMError("AI 请求已超过总时限", reason="timeout")
         attempt_timeout = min(timeout, remaining) if remaining is not None else timeout
         attempt_started = time.monotonic()
+        call_id = f"llm-{uuid4().hex}"
+        spool_llm_usage(
+            {
+                "llmCallId": call_id,
+                "requestId": current_trace_id() or None,
+                "stage": current_stage(),
+                "provider": urlsplit(api_url).hostname or "",
+                "model": model,
+                "status": "unavailable",
+                "usageSource": "unavailable",
+                "errorCategory": "attempt_outcome_unknown",
+            },
+            wait_seconds=max(attempt_timeout * 2, 120),
+        )
         try:
             response = requests.post(
                 api_url,
@@ -372,8 +386,10 @@ def _call_llm(
             last_status = response.status_code
             # 网关瞬时错误（5xx/429）退避重试；4xx 属请求本身有问题，重试无意义。
             if response.status_code >= 400:
+                response_data = _safe_json(response)
                 _record_llm_call_event(
-                    model=model, url=api_url, started_at=attempt_started, status="failed", error_category="http_error",
+                    call_id=call_id, model=model, url=api_url, started_at=attempt_started, status="failed",
+                    error_category="http_error", usage=(response_data or {}).get("usage"),
                 )
                 last_upstream = _log_upstream_error(response, attempt)
                 last_reason = "http_error"
@@ -431,6 +447,7 @@ def _call_llm(
             retryable = classify_llm_error(last_status, last_reason) == "transient"
             if response is None:
                 _record_llm_call_event(
+                    call_id=call_id,
                     model=model,
                     url=api_url,
                     started_at=attempt_started,
@@ -463,6 +480,7 @@ def _call_llm(
         content = strip_thinking(content)
         _trace_usage(usage)
         _record_llm_call_event(
+            call_id=call_id,
             model=str(result.get("model") or model),
             url=api_url,
             started_at=attempt_started,
@@ -486,7 +504,7 @@ def _call_llm(
         TypeError,
     ) as exc:
         _record_llm_call_event(
-            model=model, url=api_url, started_at=attempt_started, status="failed",
+            call_id=call_id, model=model, url=api_url, started_at=attempt_started, status="failed",
             usage=usage, error_category="invalid_response",
         )
         body = _snippet(response.text)

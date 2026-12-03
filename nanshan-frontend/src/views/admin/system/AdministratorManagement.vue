@@ -1,4 +1,5 @@
 <script setup>
+import { canAdmin } from "../../../utils/adminAccess"
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../../../api/client'
@@ -69,6 +70,7 @@ const reset = () => {
 }
 
 const openCreate = () => {
+  if (!canAdmin('system.admin.grant')) return
   modalMode.value = 'create'
   Object.assign(form, {
     userId: null,
@@ -82,6 +84,7 @@ const openCreate = () => {
 }
 
 const openEdit = (item) => {
+  if (!canAdmin('system.admin.grant')) return
   modalMode.value = 'edit'
   Object.assign(form, {
     userId: item.userId,
@@ -95,6 +98,7 @@ const openEdit = (item) => {
 }
 
 const submitForm = async () => {
+  if (!canAdmin('system.admin.grant')) return
   saving.value = true
   try {
     if (modalMode.value === 'create') {
@@ -104,7 +108,7 @@ const submitForm = async () => {
         targetResource: targetRes,
         title: '新增管理员二次认证',
         description: `正在为账号 ${targetRes} 授予后台角色 ${form.roleCode}，请完成二次身份认证。`,
-        requestPayload: { roleCode: form.roleCode, dataScope: form.dataScope }
+        requestPayload: { ...form }
       })
       await api('/admin/system/administrators', {
         method: 'POST',
@@ -117,7 +121,7 @@ const submitForm = async () => {
         targetResource: String(form.userId),
         title: '修改管理员授权二次认证',
         description: `正在变更管理员 ${form.userNoOrId || form.userId} 的角色/范围，请完成二次身份认证。`,
-        requestPayload: { roleCode: form.roleCode, dataScope: form.dataScope }
+        requestPayload: { roleCode: form.roleCode, dataScope: form.dataScope, department: form.department }
       })
       await api(`/admin/system/administrators/${form.userId}`, {
         method: 'PATCH',
@@ -140,6 +144,7 @@ const submitForm = async () => {
 }
 
 const toggleStatus = async (item) => {
+  if (!canAdmin('system.admin.disable')) return
   const isEnable = item.status === 'disabled'
   try {
     const { stepUpGrant } = await requestAdminStepUp({
@@ -162,6 +167,7 @@ const toggleStatus = async (item) => {
 }
 
 const revokeSessions = async (item) => {
+  if (!canAdmin('system.admin.session.revoke')) return
   try {
     const { stepUpGrant } = await requestAdminStepUp({
       purpose: 'admin_revoke_sessions',
@@ -223,7 +229,7 @@ onMounted(loadAll)
       </select>
       <button type="button" class="primary-btn" @click="loadAll">查询</button>
       <button type="button" class="default-btn" @click="reset">重置</button>
-      <button type="button" class="primary-btn" @click="openCreate">+ 新增授权</button>
+      <button type="button" class="primary-btn" :disabled="!canAdmin('system.admin.grant')" title="需要 system.admin.grant 权限" @click="openCreate">+ 新增授权</button>
     </section>
 
     <div v-if="errorMsg" class="error-banner">{{ errorMsg }}</div>
@@ -264,11 +270,11 @@ onMounted(loadAll)
               </td>
               <td>
                 <button type="button" class="link-btn" @click="openDetail(item)">查看</button>
-                <button type="button" class="link-btn" @click="openEdit(item)">编辑</button>
-                <button type="button" class="link-btn" @click="toggleStatus(item)">
+                <button type="button" class="link-btn" :disabled="!canAdmin('system.admin.grant')" title="需要 system.admin.grant 权限" @click="openEdit(item)">编辑</button>
+                <button type="button" class="link-btn" :disabled="!canAdmin('system.admin.disable')" title="需要 system.admin.disable 权限" @click="toggleStatus(item)">
                   {{ item.status === 'active' ? '停用' : '启用' }}
                 </button>
-                <button type="button" class="link-btn warn" @click="revokeSessions(item)">强退</button>
+                <button type="button" class="link-btn warn" :disabled="!canAdmin('system.admin.session.revoke')" title="需要 system.admin.session.revoke 权限" @click="revokeSessions(item)">强退</button>
               </td>
             </tr>
           </tbody>
@@ -276,67 +282,58 @@ onMounted(loadAll)
       </SmartTable>
     </section>
 
-    <div v-if="modalVisible" class="modal-mask" @click.self="modalVisible = false">
-      <div class="modal">
-        <div class="modal-head">
-          <h3>{{ modalMode === 'create' ? '授予后台管理员权限' : '编辑管理员授权' }}</h3>
-          <button type="button" class="close-btn" @click="modalVisible = false">×</button>
-        </div>
-        <div class="modal-body">
-          <label>目标用户编号或 ID *</label>
-          <input v-model="form.userNoOrId" :disabled="modalMode === 'edit'" placeholder="如 U202600001 或用户 ID" />
-          <label>分配后台角色 *</label>
-          <select v-model="form.roleCode">
-            <option v-for="r in roles" :key="r.code" :value="r.code">{{ r.name }} ({{ r.code }})</option>
-          </select>
-          <label>所属部门</label>
-          <input v-model="form.department" placeholder="如 平台运营部" />
-          <label>数据范围</label>
-          <select v-model="form.dataScope">
-            <option value="all">全平台数据</option>
-            <option value="org">所属机构数据</option>
-            <option value="self">仅本人数据</option>
-          </select>
-          <label>授权/变更原因 *</label>
-          <input v-model="form.reason" placeholder="必填，将记入安全审计日志" />
-        </div>
-        <div class="modal-foot">
-          <button type="button" class="default-btn" @click="modalVisible = false">取消</button>
-          <button type="button" class="primary-btn" :disabled="saving" @click="submitForm">
-            {{ saving ? '提交中…' : '确认提交' }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <BaseModal
+      :visible="modalVisible"
+      :title="modalMode === 'create' ? '授予后台管理员权限' : '编辑管理员授权'"
+      size="md"
+      :busy="saving"
+      body-class="admin-form-body"
+      @close="modalVisible = false"
+    >
+      <label>目标用户编号或 ID *</label>
+      <input v-model="form.userNoOrId" :disabled="modalMode === 'edit'" placeholder="如 U202600001 或用户 ID" />
+      <label>分配后台角色 *</label>
+      <select v-model="form.roleCode">
+        <option v-for="r in roles" :key="r.code" :value="r.code">{{ r.name }} ({{ r.code }})</option>
+      </select>
+      <label>所属部门</label>
+      <input v-model="form.department" placeholder="如 平台运营部" />
+      <label>数据范围</label>
+      <select v-model="form.dataScope">
+        <option value="all">全平台数据</option>
+        <option value="org">所属机构数据</option>
+        <option value="self">仅本人数据</option>
+      </select>
+      <label>授权/变更原因 *</label>
+      <input v-model="form.reason" placeholder="必填，将记入安全审计日志" />
+      <template #footer>
+        <button type="button" class="default-btn" :disabled="saving" @click="modalVisible = false">取消</button>
+        <button type="button" class="primary-btn" :disabled="saving || !canAdmin('system.admin.grant')" title="需要 system.admin.grant 权限" @click="submitForm">
+          {{ saving ? '提交中…' : '确认提交' }}
+        </button>
+      </template>
+    </BaseModal>
 
-    <div v-if="drawerVisible" class="drawer-mask" @click.self="drawerVisible = false">
-      <aside class="drawer">
-        <div class="drawer-head">
-          <h3>管理员详情</h3>
-          <button type="button" class="close-btn" @click="drawerVisible = false">×</button>
+    <BaseDrawer :visible="drawerVisible" title="管理员详情" size="md" @close="drawerVisible = false">
+      <p v-if="detailLoading" class="empty">加载中…</p>
+      <template v-else-if="detail && !detail.error">
+        <div class="kv"><span>账号编号</span><strong>{{ detail.userNo }}</strong></div>
+        <div class="kv"><span>姓名</span><strong>{{ detail.displayName }}</strong></div>
+        <div class="kv"><span>角色</span><strong>{{ detail.roleName }} ({{ detail.roleCode }})</strong></div>
+        <div class="kv"><span>会话版本</span><strong>v{{ detail.sessionVersion }}</strong></div>
+        <div class="kv"><span>授权原因</span><strong>{{ detail.grantReason || '-' }}</strong></div>
+        <div class="kv"><span>安全手机 / 邮箱</span><strong>{{ detail.maskedPhone }} / {{ detail.maskedEmail }}</strong></div>
+        <div class="actions-row">
+          <button type="button" class="primary-btn" @click="goLogs(detail.userId)">查看 TA 的操作日志</button>
         </div>
-        <div class="drawer-body">
-          <p v-if="detailLoading" class="empty">加载中…</p>
-          <template v-else-if="detail && !detail.error">
-            <div class="kv"><span>账号编号</span><strong>{{ detail.userNo }}</strong></div>
-            <div class="kv"><span>姓名</span><strong>{{ detail.displayName }}</strong></div>
-            <div class="kv"><span>角色</span><strong>{{ detail.roleName }} ({{ detail.roleCode }})</strong></div>
-            <div class="kv"><span>会话版本</span><strong>v{{ detail.sessionVersion }}</strong></div>
-            <div class="kv"><span>授权原因</span><strong>{{ detail.grantReason || '-' }}</strong></div>
-            <div class="kv"><span>安全手机 / 邮箱</span><strong>{{ detail.maskedPhone }} / {{ detail.maskedEmail }}</strong></div>
-            <div class="actions-row">
-              <button type="button" class="primary-btn" @click="goLogs(detail.userId)">查看 TA 的操作日志</button>
-            </div>
-            <h4>近期登录会话</h4>
-            <div v-for="s in detail.sessions" :key="s.sid" class="sess-item">
-              <span>{{ s.sid }}…</span>
-              <span>{{ s.status }}</span>
-              <span>{{ fmtTime(s.createdAt) }}</span>
-            </div>
-          </template>
+        <h4>近期登录会话</h4>
+        <div v-for="s in detail.sessions" :key="s.sid" class="sess-item">
+          <span>{{ s.sid }}…</span>
+          <span>{{ s.status }}</span>
+          <span>{{ fmtTime(s.createdAt) }}</span>
         </div>
-      </aside>
-    </div>
+      </template>
+    </BaseDrawer>
   </div>
 </template>
 
@@ -365,19 +362,8 @@ table th { background: #f8fafc; font-weight: 600; }
 .link-btn { border: 0; background: transparent; color: #1677ff; font-size: 12.5px; margin-right: 8px; }
 .link-btn.warn { color: #d97706; }
 
-.modal-mask, .drawer-mask { position: fixed; inset: 0; z-index: 600; display: flex; align-items: center; justify-content: center; background: rgba(15, 23, 42, 0.36); }
-.drawer-mask { justify-content: flex-end; }
-.modal { width: 480px; max-width: 92vw; border-radius: 12px; background: #fff; overflow: hidden; }
-.modal-head, .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid #edf1f5; }
-.modal-head h3, .drawer-head h3 { margin: 0; font-size: 16px; }
-.close-btn { border: 0; background: transparent; font-size: 24px; color: #94a3b8; }
-.modal-body { padding: 16px 20px; }
-.modal-body label { display: block; margin: 10px 0 6px; font-size: 13px; font-weight: 600; color: #334155; }
-.modal-body input, .modal-body select { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #dbe2ec; border-radius: 6px; font-size: 13px; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid #edf1f5; }
-
-.drawer { width: 480px; max-width: 92vw; height: 100%; background: #fff; display: flex; flex-direction: column; }
-.drawer-body { flex: 1; overflow-y: auto; padding: 18px 22px; }
+:deep(.admin-form-body label) { display: block; margin: 12px 0 6px; }
+:deep(.admin-form-body label:first-child) { margin-top: 0; }
 .kv { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; }
 .kv span { color: #64748b; }
 .actions-row { margin: 16px 0; }

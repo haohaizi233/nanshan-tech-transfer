@@ -1,4 +1,5 @@
 <script setup>
+import { canAdmin } from "../../../utils/adminAccess"
 import { onMounted, ref } from 'vue'
 import { api } from '../../../api/client'
 import { useAbortable } from '../../../api/useAbortable'
@@ -28,6 +29,7 @@ const loadStrategies = async () => {
 }
 
 const runSingle = async () => {
+  if (!canAdmin('ai.lab.execute')) return
   if (!query.value.trim()) {
     await alertDialog('请输入测试需求')
     return
@@ -48,6 +50,7 @@ const runSingle = async () => {
 }
 
 const runCompare = async () => {
+  if (!canAdmin('ai.lab.execute')) return
   if (!query.value.trim() || !strategyAId.value || !strategyBId.value) {
     await alertDialog('请输入测试需求并选择对比策略 A/B')
     return
@@ -95,10 +98,10 @@ onMounted(loadStrategies)
         <option v-for="s in strategies" :key="s.id" :value="s.id">{{ s.versionNo }} - {{ s.name }}</option>
       </select>
       <div class="btn-row">
-        <button type="button" class="primary-btn" :disabled="running" @click="runSingle">
+        <button type="button" class="primary-btn" :disabled="running || !canAdmin('ai.lab.execute')" title="需要 ai.lab.execute 权限" @click="runSingle">
           {{ running ? '执行中…' : '开始单次测试' }}
         </button>
-        <button type="button" class="default-btn" :disabled="running" @click="runCompare">A/B 策略对比</button>
+        <button type="button" class="default-btn" :disabled="running || !canAdmin('ai.lab.execute')" title="需要 ai.lab.execute 权限" @click="runCompare">A/B 策略对比</button>
       </div>
       <p class="iso-note">实验请求直接检索已发布公开资源，完全隔离于真实用户会话与线上运营统计。</p>
     </section>

@@ -5,12 +5,15 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import db
 
+logger = logging.getLogger(__name__)
 
-def record_llm_usage_event(event: dict[str, Any], *, cursor_factory: Any = None) -> bool:
+
+def record_llm_usage_event(event: dict[str, Any], *, cursor_factory: Any = None, raise_on_error: bool = False) -> bool:
     """按 llm_call_id 幂等写入 LLM Token 计量事件（重复回传不重复计费）。"""
     call_id = str(event.get("llmCallId") or "").strip()[:96]
     if not call_id:
@@ -27,7 +30,23 @@ def record_llm_usage_event(event: dict[str, Any], *, cursor_factory: Any = None)
                     provider, model, prompt_tokens, completion_tokens, cached_tokens, total_tokens,
                     usage_source, latency_ms, status, error_category)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                   ON CONFLICT (llm_call_id) DO NOTHING""",
+                   ON CONFLICT (llm_call_id) DO UPDATE SET
+                     recommendation_id=COALESCE(ai_llm_usage_event.recommendation_id, EXCLUDED.recommendation_id),
+                     execution_id=COALESCE(ai_llm_usage_event.execution_id, EXCLUDED.execution_id),
+                     prompt_tokens=COALESCE(ai_llm_usage_event.prompt_tokens, EXCLUDED.prompt_tokens),
+                     completion_tokens=COALESCE(ai_llm_usage_event.completion_tokens, EXCLUDED.completion_tokens),
+                     cached_tokens=COALESCE(ai_llm_usage_event.cached_tokens, EXCLUDED.cached_tokens),
+                     total_tokens=COALESCE(ai_llm_usage_event.total_tokens, EXCLUDED.total_tokens),
+                     latency_ms=COALESCE(ai_llm_usage_event.latency_ms, EXCLUDED.latency_ms),
+                     usage_source=CASE WHEN ai_llm_usage_event.usage_source = 'unavailable'
+                                       THEN EXCLUDED.usage_source ELSE ai_llm_usage_event.usage_source END,
+                     status=CASE WHEN ai_llm_usage_event.status = 'unavailable'
+                                 THEN EXCLUDED.status ELSE ai_llm_usage_event.status END,
+                     error_category=CASE WHEN ai_llm_usage_event.status = 'unavailable'
+                                         THEN EXCLUDED.error_category ELSE ai_llm_usage_event.error_category END
+                   WHERE (ai_llm_usage_event.status = 'unavailable' AND EXCLUDED.status <> 'unavailable')
+                      OR (ai_llm_usage_event.recommendation_id IS NULL AND EXCLUDED.recommendation_id IS NOT NULL)
+                      OR (ai_llm_usage_event.execution_id IS NULL AND EXCLUDED.execution_id IS NOT NULL)""",
                 (
                     call_id,
                     event.get("recommendationId"),
@@ -48,7 +67,10 @@ def record_llm_usage_event(event: dict[str, Any], *, cursor_factory: Any = None)
                 ),
             )
             return bool(cur.rowcount)
-    except Exception:
+    except Exception as exc:
+        if raise_on_error:
+            raise
+        logger.warning("LLM usage persistence failed: %s", type(exc).__name__)
         return False
 
 

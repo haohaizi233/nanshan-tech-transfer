@@ -1,4 +1,5 @@
 <script setup>
+import { canAdmin } from "../../../utils/adminAccess"
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../../../api/client'
 import { requestAdminStepUp } from '../../../utils/adminStepUp'
@@ -71,6 +72,7 @@ const toggleGroup = (group) => {
 }
 
 const saveRole = async () => {
+  if (!canAdmin('system.role.update')) return
   if (!selectedRole.value || isSuperAdmin.value) return
   saving.value = true
   try {
@@ -79,7 +81,7 @@ const saveRole = async () => {
       targetResource: selectedRole.value.code,
       title: '修改角色权限二次认证',
       description: `正在更新角色「${selectedRole.value.name} (${selectedRole.value.code})」的权限配置。`,
-      requestPayload: { permissions: editPerms.value }
+      requestPayload: { name: editName.value, description: editDesc.value, permissions: [...editPerms.value] }
     })
     await api(`/admin/system/roles/${selectedRole.value.code}`, {
       method: 'PATCH',
@@ -96,6 +98,7 @@ const saveRole = async () => {
 }
 
 const submitCreate = async () => {
+  if (!canAdmin('system.role.create')) return
   saving.value = true
   try {
     await api('/admin/system/roles', {
@@ -121,7 +124,7 @@ onMounted(loadAll)
     <aside class="role-sidebar">
       <div class="side-head">
         <h3>平台角色</h3>
-        <button type="button" class="mini-btn" @click="createVisible = true">+ 新增</button>
+        <button type="button" class="mini-btn" :disabled="!canAdmin('system.role.create')" title="需要 system.role.create 权限" @click="createVisible = true">+ 新增</button>
       </div>
       <div v-if="loading && !roles.length" class="state">加载中…</div>
       <button
@@ -151,7 +154,7 @@ onMounted(loadAll)
             v-if="!isSuperAdmin"
             type="button"
             class="primary-btn"
-            :disabled="saving"
+            :disabled="saving || !canAdmin('system.role.update')" title="需要 system.role.update 权限"
             @click="saveRole"
           >
             {{ saving ? '保存中…' : '保存权限矩阵' }}
@@ -192,26 +195,25 @@ onMounted(loadAll)
       </template>
     </section>
 
-    <div v-if="createVisible" class="modal-mask" @click.self="createVisible = false">
-      <div class="modal">
-        <div class="modal-head">
-          <h3>新增自定义角色</h3>
-          <button type="button" class="close-btn" @click="createVisible = false">×</button>
-        </div>
-        <div class="modal-body">
-          <label>角色编码 *</label>
-          <input v-model="createForm.code" placeholder="小写字母/数字/下划线，如 data_analyst" />
-          <label>角色名称 *</label>
-          <input v-model="createForm.name" placeholder="如 数据分析员" />
-          <label>说明</label>
-          <input v-model="createForm.description" placeholder="描述职责范围" />
-        </div>
-        <div class="modal-foot">
-          <button type="button" class="default-btn" @click="createVisible = false">取消</button>
-          <button type="button" class="primary-btn" :disabled="saving" @click="submitCreate">创建</button>
-        </div>
-      </div>
-    </div>
+    <BaseModal
+      :visible="createVisible"
+      title="新增自定义角色"
+      size="sm"
+      :busy="saving"
+      body-class="role-form-body"
+      @close="createVisible = false"
+    >
+      <label>角色编码 *</label>
+      <input v-model="createForm.code" placeholder="小写字母/数字/下划线，如 data_analyst" />
+      <label>角色名称 *</label>
+      <input v-model="createForm.name" placeholder="如 数据分析员" />
+      <label>说明</label>
+      <input v-model="createForm.description" placeholder="描述职责范围" />
+      <template #footer>
+        <button type="button" class="default-btn" :disabled="saving" @click="createVisible = false">取消</button>
+        <button type="button" class="primary-btn" :disabled="saving || !canAdmin('system.role.create')" title="需要 system.role.create 权限" @click="submitCreate">创建</button>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -244,15 +246,8 @@ onMounted(loadAll)
 .perm-item { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #334155; cursor: pointer; }
 .perm-item small { margin-left: auto; color: #94a3b8; font-size: 11px; }
 
-.modal-mask { position: fixed; inset: 0; z-index: 600; display: flex; align-items: center; justify-content: center; background: rgba(15, 23, 42, 0.36); }
-.modal { width: 440px; border-radius: 12px; background: #fff; overflow: hidden; }
-.modal-head { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; border-bottom: 1px solid #edf1f5; }
-.modal-head h3 { margin: 0; font-size: 16px; }
-.close-btn { border: 0; background: transparent; font-size: 24px; color: #94a3b8; }
-.modal-body { padding: 16px 20px; }
-.modal-body label { display: block; margin: 10px 0 6px; font-size: 13px; font-weight: 600; }
-.modal-body input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #dbe2ec; border-radius: 6px; font-size: 13px; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid #edf1f5; }
+:deep(.role-form-body label) { display: block; margin: 12px 0 6px; }
+:deep(.role-form-body label:first-child) { margin-top: 0; }
 .state { color: #94a3b8; text-align: center; padding: 20px; }
 
 @media (max-width: 1100px) {

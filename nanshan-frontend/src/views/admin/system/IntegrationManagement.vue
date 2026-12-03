@@ -1,4 +1,5 @@
 <script setup>
+import { canAdmin } from "../../../utils/adminAccess"
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../../../api/client'
 import { useAbortable } from '../../../api/useAbortable'
@@ -183,7 +184,7 @@ onMounted(loadList)
           <button v-if="item.id === 'wechat_auth' && !item.configured" type="button" class="service-button outline" @click="showWechatSetup">
             <span class="setup-icon" aria-hidden="true"></span>去配置
           </button>
-          <button v-else type="button" class="service-button" :disabled="checking[item.id]" :title="`${item.name}连接检测`" @click="runCheck(item)">
+          <button v-else type="button" class="service-button" :disabled="checking[item.id] || !canAdmin('system.integration.test')" :title="canAdmin('system.integration.test') ? `${item.name}连接检测` : '需要第三方服务检测权限'" @click="runCheck(item)">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path :d="symbols.activity" /></svg>
             {{ checking[item.id] ? '检测中…' : '连接检测' }}
           </button>

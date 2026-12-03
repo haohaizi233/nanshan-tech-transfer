@@ -1,10 +1,12 @@
 import { reactive } from 'vue'
+import { api } from '../api/client.js'
 
 export const adminStepUpState = reactive({
   visible: false,
   purpose: '',
   targetResource: '',
   requestDigest: '',
+  operation: null,
   title: '安全二次认证',
   description: '',
   resolve: null,
@@ -66,11 +68,18 @@ export async function requestAdminStepUp({
   description = '执行该高危管理操作前，请先完成二次身份认证。',
   requestPayload = null,
 }) {
-  const requestDigest = await computeAdminRequestDigest(purpose, requestPayload)
+  if (adminStepUpState.visible) throw new Error('请先完成当前二次认证')
+  const operation = { ...requestPayload }
+  const prepared = await api('/me/security/step-up/prepare', {
+    method: 'POST',
+    body: { purpose, targetResource: String(targetResource ?? ''), operation },
+  })
+  if (adminStepUpState.visible) throw new Error('请先完成当前二次认证')
   return new Promise((resolve, reject) => {
     adminStepUpState.purpose = String(purpose || '')
-    adminStepUpState.targetResource = String(targetResource ?? '')
-    adminStepUpState.requestDigest = requestDigest
+    adminStepUpState.targetResource = prepared.targetResource
+    adminStepUpState.requestDigest = prepared.requestDigest
+    adminStepUpState.operation = operation
     adminStepUpState.title = title
     adminStepUpState.description = description
     adminStepUpState.resolve = resolve
@@ -84,6 +93,7 @@ export function resolveAdminStepUp(result) {
   adminStepUpState.visible = false
   adminStepUpState.resolve = null
   adminStepUpState.reject = null
+  adminStepUpState.operation = null
   if (fn) fn(result)
 }
 
@@ -92,6 +102,7 @@ export function cancelAdminStepUp(reason = '用户取消二次认证') {
   adminStepUpState.visible = false
   adminStepUpState.resolve = null
   adminStepUpState.reject = null
+  adminStepUpState.operation = null
   if (fn) {
     const err = new Error(reason)
     err.cancelled = true

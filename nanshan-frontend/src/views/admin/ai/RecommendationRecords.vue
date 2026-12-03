@@ -166,60 +166,52 @@ onMounted(loadList)
       </div>
     </section>
 
-    <div v-if="drawerVisible" class="drawer-mask" @click.self="drawerVisible = false">
-      <aside class="drawer">
-        <div class="drawer-head">
-          <h3>推荐执行详情</h3>
-          <button type="button" class="close-btn" @click="drawerVisible = false">×</button>
+    <BaseDrawer :visible="drawerVisible" title="推荐执行详情" size="lg" @close="drawerVisible = false">
+      <p v-if="detailLoading" class="state">加载中…</p>
+      <p v-else-if="detail?.error" class="state err">{{ detail.error }}</p>
+      <template v-else-if="detail">
+        <div class="section">
+          <h4>任务基本信息</h4>
+          <div class="kv-grid">
+            <div><span>Turn ID</span><strong>{{ detail.turnId }}</strong></div>
+            <div><span>推荐场景</span><strong>{{ detail.scene }}</strong></div>
+            <div><span>任务状态</span><strong>{{ statusMeta(detail.status).label }}</strong></div>
+            <div><span>执行模式</span><strong>{{ detail.executionMode }}</strong></div>
+            <div><span>执行耗时</span><strong>{{ detail.latencyMs ? `${detail.latencyMs} ms` : '未采集' }}</strong></div>
+            <div><span>策略版本</span><strong>{{ detail.strategyVersion === 'uncollected' ? '未采集' : detail.strategyVersion }}</strong></div>
+            <div><span>创建时间</span><strong>{{ fmtTime(detail.createdAt) }}</strong></div>
+            <div><span>完成时间</span><strong>{{ fmtTime(detail.updatedAt) }}</strong></div>
+          </div>
         </div>
-        <div class="drawer-body">
-          <p v-if="detailLoading" class="state">加载中…</p>
-          <p v-else-if="detail?.error" class="state err">{{ detail.error }}</p>
-          <template v-else-if="detail">
-            <div class="section">
-              <h4>任务基本信息</h4>
-              <div class="kv-grid">
-                <div><span>Turn ID</span><strong>{{ detail.turnId }}</strong></div>
-                <div><span>推荐场景</span><strong>{{ detail.scene }}</strong></div>
-                <div><span>任务状态</span><strong>{{ statusMeta(detail.status).label }}</strong></div>
-                <div><span>执行模式</span><strong>{{ detail.executionMode }}</strong></div>
-                <div><span>执行耗时</span><strong>{{ detail.latencyMs ? `${detail.latencyMs} ms` : '未采集' }}</strong></div>
-                <div><span>策略版本</span><strong>{{ detail.strategyVersion === 'uncollected' ? '未采集' : detail.strategyVersion }}</strong></div>
-                <div><span>创建时间</span><strong>{{ fmtTime(detail.createdAt) }}</strong></div>
-                <div><span>完成时间</span><strong>{{ fmtTime(detail.updatedAt) }}</strong></div>
-              </div>
-            </div>
 
-            <div class="section">
-              <h4>脱敏需求摘要 & Query Plan</h4>
-              <p class="prose">{{ detail.querySummary || '-' }}</p>
-              <p class="note">Query Plan 结构化字段：{{ detail.queryPlanStatus === 'uncollected' ? '未采集（历史轮次未写入）' : detail.queryPlanStatus }}</p>
-            </div>
-
-            <div class="section">
-              <h4>最终推荐结果（{{ detail.resultCount }} 条）</h4>
-              <p v-if="!detail.results?.length" class="note">本次未返回推荐卡片</p>
-              <div v-else class="card-list">
-                <div v-for="(c, idx) in detail.results" :key="idx" class="res-card">
-                  <div class="res-title">#{{ idx + 1 }} {{ c.title || c.name || '未命名资源' }}</div>
-                  <div class="res-meta">{{ c.type || c.targetType || '-' }} · {{ c.orgName || c.institutionName || '-' }}</div>
-                  <div v-if="c.reason || c.matchReason" class="res-reason">{{ c.reason || c.matchReason }}</div>
-                </div>
-              </div>
-            </div>
-
-            <div class="section">
-              <h4>技术诊断</h4>
-              <p class="note">当前阶段：{{ detail.stage === 'uncollected' ? '未采集' : detail.stage }}</p>
-              <p class="note">阶段时间线：{{ detail.stageTraceStatus === 'uncollected' ? '未采集' : detail.stageTraceStatus }}</p>
-              <p v-if="detail.errorCode || detail.errorMessage" class="err-box">
-                错误码：{{ detail.errorCode || '-' }} | {{ detail.errorMessage || '-' }}
-              </p>
-            </div>
-          </template>
+        <div class="section">
+          <h4>脱敏需求摘要 & Query Plan</h4>
+          <p class="prose">{{ detail.querySummary || '-' }}</p>
+          <p class="note">Query Plan 结构化字段：{{ detail.queryPlanStatus === 'uncollected' ? '未采集（历史轮次未写入）' : detail.queryPlanStatus }}</p>
         </div>
-      </aside>
-    </div>
+
+        <div class="section">
+          <h4>最终推荐结果（{{ detail.resultCount }} 条）</h4>
+          <p v-if="!detail.results?.length" class="note">本次未返回推荐卡片</p>
+          <div v-else class="card-list">
+            <div v-for="(c, idx) in detail.results" :key="idx" class="res-card">
+              <div class="res-title">#{{ idx + 1 }} {{ c.title || c.name || '未命名资源' }}</div>
+              <div class="res-meta">{{ c.type || c.targetType || '-' }} · {{ c.orgName || c.institutionName || '-' }}</div>
+              <div v-if="c.reason || c.matchReason" class="res-reason">{{ c.reason || c.matchReason }}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <h4>技术诊断</h4>
+          <p class="note">当前阶段：{{ detail.stage === 'uncollected' ? '未采集' : detail.stage }}</p>
+          <p class="note">阶段时间线：{{ detail.stageTraceStatus === 'uncollected' ? '未采集' : detail.stageTraceStatus }}</p>
+          <p v-if="detail.errorCode || detail.errorMessage" class="err-box">
+            错误码：{{ detail.errorCode || '-' }} | {{ detail.errorMessage || '-' }}
+          </p>
+        </div>
+      </template>
+    </BaseDrawer>
   </div>
 </template>
 
@@ -353,48 +345,12 @@ table th {
   cursor: not-allowed;
 }
 
-.drawer-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 600;
-  display: flex;
-  justify-content: flex-end;
-  background: rgba(15, 23, 42, 0.36);
-}
-
-.drawer {
-  width: 560px;
-  max-width: 94vw;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  background: #ffffff;
-  box-shadow: -12px 0 36px rgba(15, 23, 42, 0.16);
-}
-
-.drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 22px;
-  border-bottom: 1px solid #edf1f5;
-}
-
-.drawer-head h3 { margin: 0; font-size: 16px; color: #0f172a; }
-.close-btn { border: 0; background: transparent; font-size: 24px; color: #94a3b8; }
-
-.drawer-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 18px 22px;
-}
-
 .section {
   margin-bottom: 18px;
   padding: 14px 16px;
-  border: 1px solid #e8eef5;
-  border-radius: 10px;
-  background: #f8fafc;
+  border: 1px solid #e2ecfc;
+  border-radius: 12px;
+  background: #f8fbff;
 }
 
 .section h4 {

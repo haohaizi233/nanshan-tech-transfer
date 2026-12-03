@@ -18,6 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from config import settings
+from core.llm_usage import record_llm_usage_event
 from db import close_pool, get_cursor
 from modules.ai import chat_runs
 from modules.ai.chat_runner import execute_run, private_response
@@ -54,6 +55,35 @@ def probe_agent():
             )
     except Exception:
         return False
+
+
+def drain_usage_outbox():
+    parsed = urlparse(settings.AI_CHAT_STREAM_URL)
+    url = f"{parsed.scheme}://{parsed.netloc}/internal/ai/usage-outbox"
+    headers = {"X-AI-Service-Key": settings.AI_INTERNAL_SERVICE_KEY, "Content-Type": "application/json"}
+    try:
+        request = urllib.request.Request(url, headers=headers)
+        with private_response(request, time.monotonic() + 2) as response:
+            batch = json.loads(response.read(128 * 1024))
+        acknowledgements = []
+        for row in batch["items"][:50]:
+            event = row["event"]
+            call_id = event.get("llmCallId")
+            if not isinstance(call_id, str) or not call_id.startswith("llm-") or len(call_id) > 96:
+                raise ValueError("invalid usage call ID")
+            record_llm_usage_event(event, raise_on_error=True)
+            acknowledgements.append({"llmCallId": call_id, "revision": row["revision"]})
+        if acknowledgements:
+            ack = urllib.request.Request(
+                url + "/ack", headers=headers, data=json.dumps({"items": acknowledgements}).encode(), method="POST"
+            )
+            with private_response(ack, time.monotonic() + 2):
+                pass
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            logger.warning("LLM usage outbox transport failed: %s", exc.code)
+    except Exception as exc:
+        logger.warning("LLM usage outbox delivery deferred: %s", type(exc).__name__)
 
 
 def main():
@@ -107,6 +137,7 @@ def main():
                             chat_runs.heartbeat_worker(worker_id, probe_agent())
                         except Exception:
                             logger.exception("chat worker heartbeat failed")
+                        drain_usage_outbox()
                     last_housekeeping = now
                 if not args.reaper_only and len(futures) < settings.AI_CHAT_GLOBAL_SLOTS:
                     try:

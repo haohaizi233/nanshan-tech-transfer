@@ -304,35 +304,22 @@ const submitReject = async () => {
       </section>
 
 
-      <div v-if="rejectVisible" class="modal-mask" @click.self="closeReject">
+      <BaseModal :visible="rejectVisible" title="审核驳回" size="sm" :busy="submitting" @close="closeReject">
+        <label class="reject-label">驳回原因（必填）</label>
+        <textarea
+          v-model="rejectReason"
+          rows="5"
+          placeholder="请填写驳回原因，将反馈给需求提交人"
+        ></textarea>
+        <p v-if="actionError" class="error-text">{{ actionError }}</p>
 
-        <div class="modal">
-
-          <div class="modal-header">
-            <h3>审核驳回</h3>
-            <button type="button" @click="closeReject">×</button>
-          </div>
-
-          <div class="modal-body">
-            <label class="reject-label">驳回原因（必填）</label>
-            <textarea
-              v-model="rejectReason"
-              rows="5"
-              placeholder="请填写驳回原因，将反馈给需求提交人"
-            ></textarea>
-            <p v-if="actionError" class="error-text">{{ actionError }}</p>
-          </div>
-
-          <div class="modal-footer">
-            <button type="button" class="back-btn" :disabled="submitting" @click="closeReject">取消</button>
-            <button type="button" class="reject-btn" :disabled="submitting" @click="submitReject">
-              {{ submitting ? '提交中…' : '确认驳回' }}
-            </button>
-          </div>
-
-        </div>
-
-      </div>
+        <template #footer>
+          <button type="button" class="back-btn" :disabled="submitting" @click="closeReject">取消</button>
+          <button type="button" class="reject-btn" :disabled="submitting" @click="submitReject">
+            {{ submitting ? '提交中…' : '确认驳回' }}
+          </button>
+        </template>
+      </BaseModal>
 
     </template>
 
@@ -725,88 +712,15 @@ button:disabled {
   color: #596577;
 }
 
-.modal-mask {
-  position: fixed;
-  z-index: 600;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(12, 26, 46, 0.38);
-}
-
-.modal {
-  width: 620px;
-  border-radius: 10px;
-  background: white;
-  box-shadow: 0 20px 70px rgba(20, 40, 70, 0.2);
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 62px;
-  padding: 0 24px;
-  border-bottom: 1px solid #edf1f5;
-}
-
-.modal-header h3 {
-  margin: 0;
-}
-
-.modal-header button {
-  border: 0;
-  background: transparent;
-  color: #8d98a7;
-  font-size: 24px;
-}
-
-.modal-body {
-  padding: 25px 24px 10px;
-}
-
 .reject-label {
   display: block;
   margin-bottom: 8px;
-  color: #283447;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.modal-body textarea {
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid #dce4ee;
-  border-radius: 5px;
-  outline: none;
-  resize: vertical;
-  font-size: 13px;
-  font-family: inherit;
-}
-
-.modal-body textarea:focus {
-  border-color: #1677ff;
 }
 
 .error-text {
   margin: 10px 0 0;
-  color: #ed5663;
+  color: #dc2626;
   font-size: 13px;
-}
-
-.modal-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  padding: 17px 24px;
-  border-top: 1px solid #edf1f5;
-}
-
-.modal-footer button {
-  min-width: 90px;
-  height: 39px;
-  border-radius: 5px;
 }
 
 @media print {

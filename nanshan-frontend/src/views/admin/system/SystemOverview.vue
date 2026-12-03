@@ -229,36 +229,29 @@ onBeforeUnmount(() => {
       </SmartTable>
     </section>
 
-    <div v-if="drawerVisible" class="drawer-mask" @click.self="drawerVisible = false">
-      <aside class="drawer">
-        <div class="drawer-head">
-          <div>
-            <h3>{{ selectedService?.name }} — 诊断详情</h3>
-            <span class="status-pill" :class="statusMeta(selectedService?.status).cls">
-              {{ statusMeta(selectedService?.status).label }}
-            </span>
-          </div>
-          <button type="button" class="close-btn" @click="drawerVisible = false">×</button>
+    <BaseDrawer
+      :visible="drawerVisible"
+      :title="`${selectedService?.name || ''} — 诊断详情`"
+      :badge="statusMeta(selectedService?.status).label"
+      size="md"
+      @close="drawerVisible = false"
+    >
+      <div class="detail-row">
+        <span class="detail-k">服务类型</span>
+        <span class="detail-v">{{ selectedService?.type }}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-k">异常说明</span>
+        <span class="detail-v">{{ selectedService?.reason || '无异常' }}</span>
+      </div>
+      <h4 class="sub-title">实时探针清单</h4>
+      <div class="check-list">
+        <div v-for="item in workerChecklist" :key="item.label" class="check-item">
+          <span class="check-k">{{ item.label }}</span>
+          <span class="check-v">{{ item.value }}</span>
         </div>
-        <div class="drawer-body">
-          <div class="detail-row">
-            <span class="detail-k">服务类型</span>
-            <span class="detail-v">{{ selectedService?.type }}</span>
-          </div>
-          <div class="detail-row">
-            <span class="detail-k">异常说明</span>
-            <span class="detail-v">{{ selectedService?.reason || '无异常' }}</span>
-          </div>
-          <h4 class="sub-title">实时探针清单</h4>
-          <div class="check-list">
-            <div v-for="item in workerChecklist" :key="item.label" class="check-item">
-              <span class="check-k">{{ item.label }}</span>
-              <span class="check-v">{{ item.value }}</span>
-            </div>
-          </div>
-        </div>
-      </aside>
-    </div>
+      </div>
+    </BaseDrawer>
   </div>
 </template>
 
@@ -438,52 +431,6 @@ table th {
   background: transparent;
   color: #1677ff;
   font-size: 13px;
-}
-
-.drawer-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 600;
-  display: flex;
-  justify-content: flex-end;
-  background: rgba(15, 23, 42, 0.36);
-}
-
-.drawer {
-  width: 500px;
-  max-width: 92vw;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  background: #ffffff;
-  box-shadow: -12px 0 36px rgba(15, 23, 42, 0.16);
-}
-
-.drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 22px;
-  border-bottom: 1px solid #edf1f5;
-}
-
-.drawer-head h3 {
-  margin: 0 0 6px;
-  font-size: 16px;
-  color: #0f172a;
-}
-
-.close-btn {
-  border: 0;
-  background: transparent;
-  font-size: 24px;
-  color: #94a3b8;
-}
-
-.drawer-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 18px 22px;
 }
 
 .detail-row {

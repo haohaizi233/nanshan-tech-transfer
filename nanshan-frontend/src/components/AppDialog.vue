@@ -132,7 +132,9 @@ const onKeydown = (event) => {
             aria-label="关闭"
             @click="cancelDialog"
           >
-            ×
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <path d="M5 5l10 10M15 5 5 15" />
+            </svg>
           </button>
         </header>
 
@@ -189,16 +191,22 @@ const onKeydown = (event) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
-  background: rgba(20, 34, 52, 0.42);
+  padding: 24px 20px;
+  background: rgba(10, 22, 48, 0.44);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }
 
 .app-dialog {
   width: min(460px, 100%);
   overflow: hidden;
-  border-radius: 10px;
-  background: #fff;
-  box-shadow: 0 12px 36px rgba(20, 34, 52, 0.2);
+  border: 1px solid #dbe7fb;
+  border-radius: 20px;
+  background: #ffffff;
+  color: #101d3b;
+  box-shadow:
+    0 24px 60px -12px rgba(10, 28, 69, 0.24),
+    0 4px 16px -4px rgba(10, 28, 69, 0.08);
 }
 
 .app-dialog-header,
@@ -206,35 +214,49 @@ const onKeydown = (event) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px;
 }
 
 .app-dialog-header {
-  border-bottom: 1px solid #edf1f5;
+  padding: 18px 24px;
+  border-bottom: 1px solid #e2ecfc;
+  background: linear-gradient(115deg, #f8fbff 0%, #eef5ff 100%);
 }
 
 .app-dialog-header h2 {
   margin: 0;
-  color: #253347;
+  color: #101d3b;
   font-size: 17px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .app-dialog-close {
-  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
   background: transparent;
-  color: #7c8797;
-  font-size: 24px;
-  line-height: 1;
+  color: #5a7194;
+  cursor: pointer;
+  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.app-dialog-close:hover {
+  border-color: #d6e4fa;
+  background: #ffffff;
+  color: #101d3b;
 }
 
 .app-dialog-body {
-  padding: 20px;
+  padding: 22px 24px;
 }
 
 .app-dialog-body > p:first-child {
   margin: 0;
-  color: #3c495c;
+  color: #243858;
   font-size: 14px;
   line-height: 1.7;
   white-space: pre-wrap;
@@ -247,48 +269,68 @@ const onKeydown = (event) => {
   margin-top: 12px;
   padding: 10px 12px;
   resize: vertical;
-  border: 1px solid #d9e1ea;
-  border-radius: 6px;
-  color: #253347;
+  border: 1px solid #d5e2f5;
+  border-radius: 10px;
+  background: #fbfdff;
+  color: #101d3b;
+  font-size: 14px;
   outline: none;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .app-dialog-body textarea:focus {
   border-color: #1677ff;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.14);
 }
 
 .app-dialog-error {
   margin: 10px 0 0;
-  color: #ef5360;
+  color: #dc2626;
   font-size: 13px;
 }
 
 .app-dialog-footer {
   justify-content: flex-end;
-  gap: 12px;
-  border-top: 1px solid #edf1f5;
+  gap: 10px;
+  padding: 14px 24px;
+  border-top: 1px solid #e6eefb;
+  background: #f8fbff;
 }
 
 .app-dialog-footer button {
   min-width: 88px;
-  height: 36px;
-  border-radius: 5px;
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
 }
 
 .app-dialog-cancel {
-  border: 1px solid #d9e1ea;
-  background: #fff;
-  color: #4b5b70;
+  border: 1px solid #cbd9f0;
+  background: #ffffff;
+  color: #334a6e;
+}
+
+.app-dialog-cancel:hover {
+  border-color: #93b5eb;
+  background: #f3f8ff;
+  color: #101d3b;
 }
 
 .app-dialog-confirm {
   border: 0;
-  background: #1677ff;
-  color: #fff;
+  background: linear-gradient(135deg, #1690ff 0%, #0a66f5 100%);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(10, 102, 245, 0.25);
 }
 
 .app-dialog-confirm.danger {
-  background: #ef5360;
+  background: linear-gradient(135deg, #f43f5e 0%, #dc2626 100%);
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.22);
 }
 
 .app-dialog-progress {

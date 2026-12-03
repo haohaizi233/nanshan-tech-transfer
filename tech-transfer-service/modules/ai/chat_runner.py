@@ -296,6 +296,8 @@ def execute_run(run):
             "executionId": run["execution_id"],
             "context": run["context_snapshot"],
         }
+        if run.get("recommendation_id"):
+            payload["recommendationId"] = run["recommendation_id"]
         if snapshot:
             if snapshot.get("strategyVersion"):
                 payload["strategyVersion"] = snapshot["strategyVersion"]

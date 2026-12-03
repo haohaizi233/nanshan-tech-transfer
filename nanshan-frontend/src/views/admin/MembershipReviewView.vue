@@ -626,21 +626,14 @@ const reject = async item => {
       </div>
     </section>
 
-    <div
-      v-if="detailVisible"
-      class="modal-mask"
-      @click.self="closeDetail"
+    <BaseModal
+      :visible="detailVisible"
+      :title="`${kindLabel(itemKind(currentItem))}详情`"
+      size="lg"
+      :busy="acting"
+      @close="closeDetail"
     >
-      <div class="modal">
-        <div class="modal-header">
-          <h3>{{ kindLabel(itemKind(currentItem)) }}详情</h3>
-
-          <button @click="closeDetail">
-            ×
-          </button>
-        </div>
-
-        <div class="detail-grid">
+      <div class="detail-grid">
           <div>
             <label>申请ID</label>
             <strong>{{ currentItem.id }}</strong>
@@ -764,34 +757,34 @@ const reject = async item => {
           </div>
         </div>
 
-        <div class="modal-footer">
-          <button
-            v-if="currentItem.status === 'pending'"
-            class="primary-btn"
-            :disabled="acting"
-            @click="approve(currentItem)"
-          >
-            通过
-          </button>
+      <template #footer>
+        <button
+          v-if="currentItem.status === 'pending'"
+          class="primary-btn"
+          :disabled="acting"
+          @click="approve(currentItem)"
+        >
+          通过
+        </button>
 
-          <button
-            v-if="currentItem.status === 'pending'"
-            class="danger-btn"
-            :disabled="acting"
-            @click="reject(currentItem)"
-          >
-            驳回
-          </button>
+        <button
+          v-if="currentItem.status === 'pending'"
+          class="danger-btn"
+          :disabled="acting"
+          @click="reject(currentItem)"
+        >
+          驳回
+        </button>
 
-          <button
-            class="default-btn"
-            @click="closeDetail"
-          >
-            关闭
-          </button>
-        </div>
-      </div>
-    </div>
+        <button
+          class="default-btn"
+          :disabled="acting"
+          @click="closeDetail"
+        >
+          关闭
+        </button>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -1076,76 +1069,26 @@ tbody tr:hover {
   padding: 0 4px;
 }
 
-.modal-mask {
-  position: fixed;
-  z-index: 800;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background:
-    rgba(15, 28, 48, 0.38);
-}
-
-.modal {
-  width: 650px;
-  max-height: 82vh;
-  overflow-y: auto;
-  border-radius: 10px;
-  background: white;
-  box-shadow:
-    0 25px 80px rgba(20, 40, 70, 0.2);
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 62px;
-  padding: 0 24px;
-  border-bottom: 1px solid #edf1f5;
-}
-
-.modal-header h3 {
-  margin: 0;
-}
-
-.modal-header button {
-  border: 0;
-  background: transparent;
-  color: #8994a4;
-  font-size: 24px;
-}
-
 .detail-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 22px;
-  padding: 26px;
+  gap: 20px;
 }
 
 .detail-grid label {
   display: block;
-  margin-bottom: 8px;
-  color: #8994a4;
+  margin-bottom: 6px;
+  color: #64748b;
   font-size: 12px;
 }
 
 .detail-grid strong {
-  color: #3c495c;
+  color: #1e293b;
   font-weight: 500;
   word-break: break-all;
 }
 
 .full {
   grid-column: 1 / -1;
-}
-
-.modal-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  padding: 17px 24px;
-  border-top: 1px solid #edf1f5;
 }
 </style>

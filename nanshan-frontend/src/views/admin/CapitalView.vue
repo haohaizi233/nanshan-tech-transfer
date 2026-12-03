@@ -485,32 +485,32 @@ const goPage = page => {
       </div>
     </section>
 
-    <div v-if="modalVisible" class="mask" @click.self="closeModal">
-      <section class="modal">
-        <header>
-          <h2>{{ modalMode === 'create' ? '新增资本对接资源' : '编辑资本对接资源' }}</h2>
-          <button type="button" @click="closeModal">×</button>
-        </header>
-        <p v-if="modalError" class="error-text">{{ modalError }}</p>
-        <div class="form-grid">
-          <label class="full">名称<input v-model="form.name" /></label>
-          <label>地区<input v-model="form.region" /></label>
-          <label>排序<input v-model="form.sortOrder" type="number" /></label>
-          <label v-if="isPlatformModule">依托单位<input v-model="form.unit" /></label>
-          <label v-if="isPlatformModule">联系人<input v-model="form.contact" /></label>
-          <label v-if="isPlatformModule">联系方式<input v-model="form.phone" /></label>
-          <label>标签<input v-model="form.label" /></label>
-          <label v-if="isPlatformModule" class="full">平台功能<textarea v-model="form.functionText" rows="4" /></label>
-          <label class="full">简介<textarea v-model="form.intro" rows="3" /></label>
-        </div>
-        <footer>
-          <button type="button" class="default-btn" @click="closeModal">取消</button>
-          <button type="button" class="primary-btn" :disabled="saving" @click="save">
-            {{ saving ? '保存中…' : '保存' }}
-          </button>
-        </footer>
-      </section>
-    </div>
+    <BaseModal
+      :visible="modalVisible"
+      :title="modalMode === 'create' ? '新增资本对接资源' : '编辑资本对接资源'"
+      size="md"
+      :busy="saving"
+      @close="closeModal"
+    >
+      <p v-if="modalError" class="error-text">{{ modalError }}</p>
+      <div class="form-grid">
+        <label class="full">名称<input v-model="form.name" /></label>
+        <label>地区<input v-model="form.region" /></label>
+        <label>排序<input v-model="form.sortOrder" type="number" /></label>
+        <label v-if="isPlatformModule">依托单位<input v-model="form.unit" /></label>
+        <label v-if="isPlatformModule">联系人<input v-model="form.contact" /></label>
+        <label v-if="isPlatformModule">联系方式<input v-model="form.phone" /></label>
+        <label>标签<input v-model="form.label" /></label>
+        <label v-if="isPlatformModule" class="full">平台功能<textarea v-model="form.functionText" rows="4" /></label>
+        <label class="full">简介<textarea v-model="form.intro" rows="3" /></label>
+      </div>
+      <template #footer>
+        <button type="button" class="default-btn" :disabled="saving" @click="closeModal">取消</button>
+        <button type="button" class="primary-btn" :disabled="saving" @click="save">
+          {{ saving ? '保存中…' : '保存' }}
+        </button>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -568,12 +568,7 @@ td button:disabled { color: #9aa6b6; cursor: not-allowed; }
 .pager { display: flex; align-items: center; gap: 8px; padding-top: 14px; color: #8a95a5; font-size: 13px; }
 .pager button { min-width: 32px; height: 32px; border: 1px solid #e5eaf1; background: #fff; border-radius: 6px; }
 .pager button.active { border-color: #1a7fff; color: #1a7fff; }
-.mask { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: rgba(18, 32, 48, 0.35); }
-.modal { width: 640px; max-width: calc(100vw - 40px); background: #fff; border-radius: 12px; }
-.modal header, .modal footer { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; }
-.modal header h2 { margin: 0; font-size: 18px; }
-.modal header button { border: 0; background: transparent; font-size: 22px; }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 20px 12px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .form-grid .full { grid-column: 1 / -1; }
-.form-grid label { display: flex; flex-direction: column; gap: 6px; color: #536073; font-size: 13px; }
+.form-grid label { display: flex; flex-direction: column; gap: 6px; }
 </style>
