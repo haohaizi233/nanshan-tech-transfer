@@ -314,14 +314,25 @@ def _patch_db(monkeypatch, state):
 
 
 def test_all_admin_routes_declared_and_default_deny():
-    missing = []
-    for r in app.routes:
-        path = getattr(r, "path", "")
-        if path.startswith("/api/tech-transfer/v1/admin"):
-            for m in getattr(r, "methods", set()) - {"HEAD", "OPTIONS"}:
-                if (m, path) not in rbac_enforcer.ADMIN_ROUTE_PERMISSIONS:
-                    missing.append((m, path))
-    assert missing == []
+    from core.rbac_enforcer import DataPolicy
+    from core.step_up_policy import ADMIN_STEP_UP_PURPOSES, get_security_operation_policy
+
+    registered = {
+        (method.upper(), path)
+        for path, operations in app.openapi()["paths"].items()
+        if path.startswith("/api/tech-transfer/v1/admin/")
+        for method in operations.keys() & {"get", "post", "patch", "put", "delete"}
+    }
+    assert registered
+    rules = rbac_enforcer.ADMIN_ROUTE_PERMISSIONS
+    assert registered <= rules.keys()
+    assert all(isinstance(rules[key].data_policy, DataPolicy) for key in registered)
+    step_up_rules = {rules[key].step_up_purpose: rules[key] for key in registered if rules[key].step_up_purpose}
+    assert step_up_rules.keys() == ADMIN_STEP_UP_PURPOSES
+    for purpose, rule in step_up_rules.items():
+        policy = get_security_operation_policy(purpose)
+        assert policy.requires_request_digest
+        assert policy.required_permission == rule.permission
 
     ctx = rbac_enforcer.AuthorizationContext(
         user_id=1,

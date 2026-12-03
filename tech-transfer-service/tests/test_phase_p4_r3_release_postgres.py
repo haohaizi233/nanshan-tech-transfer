@@ -337,3 +337,23 @@ def test_capital_gate_fails_closed_when_live_config_is_unreadable(authenticated_
     with migrated_db, migrated_db.cursor() as cur:
         cur.execute("ALTER TABLE unavailable_test_config RENAME TO platform_config_version")
     assert authenticated_admin.get("/api/invest-orgs").status_code == 403
+
+
+def test_concurrent_role_update_consumes_grant_once(authenticated_admin, migrated_db):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    client = authenticated_admin
+    preview = _prepare(client, "admin_role_update", "auditor", ROLE_UPDATE)
+    grant = _issue(client, "admin_role_update", preview, ROLE_UPDATE)
+    start = Barrier(2)
+
+    def save():
+        start.wait(timeout=10)
+        return client.patch(f"{API}/admin/system/roles/auditor", json=ROLE_UPDATE, headers=grant).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(lambda _: save(), range(2))) == [200, 403]
+    with migrated_db.cursor() as cur:
+        cur.execute("SELECT status FROM step_up_grant WHERE purpose = 'admin_role_update'")
+        assert cur.fetchall() == [("consumed",)]

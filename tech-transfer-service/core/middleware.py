@@ -282,7 +282,7 @@ def admin_identity(request: Request) -> dict[str, Any]:
 
     route = request.scope.get("route")
     path_template = getattr(route, "path", None)
-    if request.url.path.startswith("/api/tech-transfer/v1/admin/"):
+    if (path_template or request.url.path).startswith("/api/tech-transfer/v1/admin/"):
         enforce_route_permission(ctx, request.method, path_template or "")
 
     return {
@@ -326,7 +326,7 @@ def backend_identity(request: Request) -> dict[str, Any]:
     ctx = resolve_authorization_context(user["userId"])
     route = request.scope.get("route")
     path_template = getattr(route, "path", None)
-    is_admin_route = request.url.path.startswith("/api/tech-transfer/v1/admin/")
+    is_admin_route = (path_template or request.url.path).startswith("/api/tech-transfer/v1/admin/")
     if ctx is not None:
         if is_admin_route:
             enforce_route_permission(ctx, request.method, path_template or "")

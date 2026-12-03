@@ -281,6 +281,7 @@ def test_a01_a03_a04_a05_a06_a07_a08_a09_a10_a11_admin_step_up_api_and_consumpti
             {"userId": 1},
             purpose="admin_disable",
             target_resource="50",
+            operation_context={},
         )
     assert getattr(e_purp.value, "http_status", None) == 403
 
@@ -377,7 +378,14 @@ def test_a01_a03_a04_a05_a06_a07_a08_a09_a10_a11_admin_step_up_api_and_consumpti
     )
     req2 = SimpleNamespace(headers={"Authorization": f"Bearer {tok}", "X-Step-Up-Grant": grant2})
     with pytest.raises(Exception) as e_ver:
-        step_up.require_admin_step_up(cur, req2, {"userId": 1}, purpose="admin_disable", target_resource="50")
+        step_up.require_admin_step_up(
+            cur,
+            req2,
+            {"userId": 1},
+            purpose="admin_disable",
+            target_resource="50",
+            operation_context={"role_code": "platform_operator", "status": "active", "authorization_version": 1},
+        )
     assert getattr(e_ver.value, "http_status", None) == 403
 
 

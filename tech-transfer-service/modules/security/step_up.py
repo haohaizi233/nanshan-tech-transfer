@@ -39,7 +39,6 @@ from core.step_up_policy import (
     ALL_STEP_UP_PURPOSES,
     SECURITY_OPERATION_POLICIES,
     SecurityOperationPolicy,
-    compute_admin_request_digest,
     get_security_operation_policy,
 )
 from db import get_cursor
@@ -1211,7 +1210,7 @@ def require_admin_step_up(
     purpose: str,
     target_resource: Any,
     body: dict[str, Any] | None = None,
-    operation_context: dict[str, Any] | None = None,
+    operation_context: dict[str, Any],
 ) -> dict[str, Any]:
     """管理端高危操作强制二次身份认证与一次性消费。"""
     grant_token = ""
@@ -1221,13 +1220,8 @@ def require_admin_step_up(
         grant_token = str(body.get("stepUpGrant") or "").strip()
 
     session_ctx = session_context_from_request(request, int(actor["userId"])) if request is not None else None
-    if operation_context is not None:
-        expected_digest = compute_operation_context_digest(purpose, target_resource, operation_context)
-    else:
-        expected_digest = compute_admin_request_digest(purpose, body)
+    expected_digest = compute_operation_context_digest(purpose, target_resource, operation_context)
     if _preview_purpose.get() == purpose:
-        if operation_context is None or expected_digest is None:
-            raise RuntimeError("admin step-up operation has no authoritative context")
         preview_context: dict[str, Any] = {
             str(key): operation_context[key]
             for key in ("activeVersion", "targetVersion", "paramsHash", "contentHash")
