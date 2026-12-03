@@ -188,7 +188,14 @@ def _run_ai_chat(body: ChatRequest, request_id: str | None = None, deadline_at: 
     deadline_token = set_deadline(remaining)
     try:
         with request_trace(request_id), stage_observer(observer), trace_stage("request"):
-            return _process_ai_chat(body)
+            try:
+                result = _process_ai_chat(body)
+            except HTTPException as exc:
+                usages = get_llm_usages()
+                if usages and isinstance(exc.detail, dict):
+                    exc.detail = {**exc.detail, "llmUsages": usages}
+                raise
+            return result.model_copy(update={"llmUsages": get_llm_usages() or None})
     finally:
         reset_deadline(deadline_token)
 
@@ -288,7 +295,6 @@ def _respond(route, request, records, facts=None):
     return ChatResponse(
         success=True, intent=route.intent, message=msg,
         data=cards, queryPlan=route.model_dump(),
-        llmUsages=get_llm_usages() or None,
     )
 
 
@@ -299,7 +305,6 @@ def _clarification(message):
         intent="out_of_scope",
         message=message,
         data=[],
-        llmUsages=get_llm_usages() or None,
     )
 
 

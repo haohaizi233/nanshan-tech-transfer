@@ -8,6 +8,20 @@ from app import llm_client
 from app.runtime_trace import emit_stage, get_llm_usages, request_trace
 
 
+def test_request_boundary_attaches_usage_to_evaluation_response(monkeypatch):
+    from app import main
+    from app.runtime_trace import trace_llm_usage
+    from app.schemas import ChatRequest, ChatResponse
+
+    def evaluate(_request):
+        trace_llm_usage({"llmCallId": "llm-eval", "totalTokens": 19})
+        return ChatResponse(success=True, intent="evaluate_achievement", message="Evaluation", data=[])
+
+    monkeypatch.setattr(main, "_process_ai_chat", evaluate)
+    result = main._run_ai_chat(ChatRequest(message="评估成果"))
+    assert result.llmUsages == [{"llmCallId": "llm-eval", "totalTokens": 19}]
+
+
 def test_agent_llm_client_captures_provider_reported_and_unavailable_usages(monkeypatch):
     responses = [
         SimpleNamespace(

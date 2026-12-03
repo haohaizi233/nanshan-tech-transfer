@@ -48,7 +48,7 @@ _EVENT_METADATA_ALLOWLIST: dict[str, frozenset[str]] = {
     "demand_viewed": frozenset({"source", "position", "targetType"}),
     "search_executed": frozenset({"source", "searchType", "resultCount"}),
     "ai_match_requested": frozenset({"source", "turnId", "resultCount"}),
-    "ai_result_clicked": frozenset({"source", "turnId", "position", "targetType"}),
+    "ai_result_clicked": frozenset({"source", "turnId", "recommendationId", "scene", "position", "targetType"}),
     "recommendation_impression": frozenset({"source", "turnId", "resultCount"}),
     "recommendation_feedback": frozenset({"source", "turnId", "feedbackType", "reasonCode"}),
     "cooperation_requested": frozenset({"source", "targetType"}),

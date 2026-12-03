@@ -4,6 +4,7 @@ import random
 import re
 import threading
 import time
+from urllib.parse import urlsplit
 
 import requests
 
@@ -186,7 +187,7 @@ def _record_llm_call_event(
             "llmCallId": f"llm-{uuid.uuid4().hex}",
             "requestId": current_trace_id() or None,
             "stage": current_stage(),
-            "provider": str(url or "").split("/")[2] if "://" in str(url or "") else "",
+            "provider": urlsplit(url).hostname or "",
             "model": str(model or ""),
             "promptTokens": int(pt) if isinstance(pt, int) and pt >= 0 else None,
             "completionTokens": int(ct) if isinstance(ct, int) and ct >= 0 else None,
@@ -357,6 +358,7 @@ def _call_llm(
         if remaining is not None and remaining <= 0:
             raise LLMError("AI 请求已超过总时限", reason="timeout")
         attempt_timeout = min(timeout, remaining) if remaining is not None else timeout
+        attempt_started = time.monotonic()
         try:
             response = requests.post(
                 api_url,
@@ -370,6 +372,9 @@ def _call_llm(
             last_status = response.status_code
             # 网关瞬时错误（5xx/429）退避重试；4xx 属请求本身有问题，重试无意义。
             if response.status_code >= 400:
+                _record_llm_call_event(
+                    model=model, url=api_url, started_at=attempt_started, status="failed", error_category="http_error",
+                )
                 last_upstream = _log_upstream_error(response, attempt)
                 last_reason = "http_error"
                 _write_call_log(
@@ -424,22 +429,16 @@ def _call_llm(
                 last_status = response.status_code
                 last_reason = "http_error"
             retryable = classify_llm_error(last_status, last_reason) == "transient"
-            if retryable and attempt < _RETRY_TIMES - 1 and _sleep_before_retry(attempt):
+            if response is None:
                 _record_llm_call_event(
                     model=model,
                     url=api_url,
-                    started_at=time.monotonic(),
+                    started_at=attempt_started,
                     status="failed",
                     error_category=last_reason,
                 )
+            if retryable and attempt < _RETRY_TIMES - 1 and _sleep_before_retry(attempt):
                 continue
-            _record_llm_call_event(
-                model=model,
-                url=api_url,
-                started_at=time.monotonic(),
-                status="failed",
-                error_category=last_reason,
-            )
             extra = f" upstream={last_upstream!r}" if last_upstream else ""
             raise LLMError(
                 f"调用大模型接口失败: {exc}{extra}",
@@ -456,17 +455,17 @@ def _call_llm(
             reason=last_reason,
         )
 
+    usage = {}
     try:
         result = response.json()
-
+        usage = result.get("usage") if isinstance(result, dict) and isinstance(result.get("usage"), dict) else {}
         content = result["choices"][0]["message"]["content"]
         content = strip_thinking(content)
-        usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
         _trace_usage(usage)
         _record_llm_call_event(
             model=str(result.get("model") or model),
             url=api_url,
-            started_at=time.monotonic(),
+            started_at=attempt_started,
             status="succeeded",
             usage=usage,
         )
@@ -486,6 +485,10 @@ def _call_llm(
         IndexError,
         TypeError,
     ) as exc:
+        _record_llm_call_event(
+            model=model, url=api_url, started_at=attempt_started, status="failed",
+            usage=usage, error_category="invalid_response",
+        )
         body = _snippet(response.text)
         _write_call_log(
             ok=False,

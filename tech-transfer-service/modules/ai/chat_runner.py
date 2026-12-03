@@ -12,6 +12,7 @@ from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 
 from config import settings
+from core.llm_usage import persist_agent_llm_usages
 from modules.ai import chat_runs
 from modules.ai.chat_context import validate_query_plan
 
@@ -187,7 +188,7 @@ def validate_result(result):
     return result
 
 
-def consume_stream(stream, execution_id, deadline, on_stage, clock=time.monotonic):
+def consume_stream(stream, execution_id, deadline, on_stage, clock=time.monotonic, *, on_usage=None):
     total = 0
     terminal = None
     previous_sequence = 0
@@ -224,6 +225,11 @@ def consume_stream(stream, execution_id, deadline, on_stage, clock=time.monotoni
                 continue
             if on_stage(stage, sequence) is False:
                 raise StreamError("execution ownership lost", reason="lease_lost")
+        elif kind == "usage":
+            usage = event.get("usage")
+            if on_usage is None or not isinstance(usage, dict) or not isinstance(usage.get("llmCallId"), str):
+                raise StreamError("invalid usage event")
+            on_usage([usage])
         elif kind == "result":
             terminal = validate_result(event.get("result"))
         elif kind == "error":
@@ -236,7 +242,7 @@ def consume_stream(stream, execution_id, deadline, on_stage, clock=time.monotoni
     return terminal
 
 
-def post_agent(url, service_key, payload, budget, on_stage):
+def post_agent(url, service_key, payload, budget, on_stage, *, on_usage=None):
     deadline = time.monotonic() + max(0.01, budget)
     request = urllib.request.Request(
         url,
@@ -249,13 +255,23 @@ def post_agent(url, service_key, payload, budget, on_stage):
         },
         method="POST",
     )
+    if on_usage is not None:
+        request.add_header("X-AI-Usage-Events", "1")
     with private_response(request, deadline) as response:
-        return consume_stream(response, payload["executionId"], deadline, on_stage)
+        return consume_stream(response, payload["executionId"], deadline, on_stage, on_usage=on_usage)
 
 
 def execute_run(run):
     stop = threading.Event()
     lost = threading.Event()
+
+    def persist_usage(usages):
+        persist_agent_llm_usages(
+            usages,
+            recommendation_id=run.get("recommendation_id"),
+            execution_id=run.get("execution_id"),
+            scene=str(run.get("scene") or "chat"),
+        )
 
     def renew():
         while not stop.wait(settings.AI_CHAT_RENEW_SECONDS):
@@ -295,22 +311,13 @@ def execute_run(run):
             payload,
             remaining,
             lambda stage, sequence: not lost.is_set() and chat_runs.update_stage(run, stage, sequence),
+            on_usage=persist_usage,
         )
+        persist_usage(result.get("llmUsages"))
         if lost.is_set():
             return "ownership_lost"
         if not chat_runs.finish_run(run, result=result):
             return "ownership_lost"
-        try:
-            from core.llm_usage import persist_agent_llm_usages
-
-            persist_agent_llm_usages(
-                result.get("llmUsages") if isinstance(result, dict) else None,
-                recommendation_id=run.get("recommendation_id"),
-                execution_id=run.get("execution_id"),
-                scene=str(run.get("scene") or "chat"),
-            )
-        except Exception:
-            pass
         persisted = chat_runs.get_run(run["user_id"], run["turn_id"])
         return persisted["status"] if persisted else "ownership_lost"
     except StreamError as exc:

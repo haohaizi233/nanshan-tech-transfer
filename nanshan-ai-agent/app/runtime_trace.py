@@ -10,6 +10,7 @@ _trace_id = ContextVar("ai_trace_id", default="")
 _stage_observer = ContextVar("ai_stage_observer", default=None)
 _current_stage = ContextVar("ai_current_stage", default="unknown")
 _llm_usages: ContextVar[list[dict] | None] = ContextVar("ai_llm_usages", default=None)
+_usage_observer = ContextVar("ai_usage_observer", default=None)
 _logger = logging.getLogger("nanshan.ai.trace")
 
 # 阶段级计数白名单：只允许业务可解释的指标名进日志，避免任意 key 注入。
@@ -65,10 +66,22 @@ def current_stage() -> str:
     return _current_stage.get()
 
 
+@contextmanager
+def usage_observer(observer):
+    token = _usage_observer.set(observer)
+    try:
+        yield
+    finally:
+        _usage_observer.reset(token)
+
+
 def trace_llm_usage(entry: dict) -> None:
     bucket = _llm_usages.get()
     if bucket is not None and isinstance(entry, dict):
         bucket.append(entry)
+        observer = _usage_observer.get()
+        if observer is not None:
+            observer(entry)
 
 
 def get_llm_usages() -> list[dict]:

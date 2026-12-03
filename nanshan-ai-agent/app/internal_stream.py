@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from starlette.responses import StreamingResponse
 
 from app.config import settings
+from app.runtime_trace import usage_observer
 
 
 logger = logging.getLogger("nanshan.ai.agent")
@@ -101,7 +102,13 @@ def prepare_stream(body, request, *, slots, executor, run, timeout_seconds):
 
     def execute():
         try:
-            result = run(body, execution_id, deadline_at, observer)
+            send_usage = (
+                (lambda entry: publish({"type": "usage", "usage": entry}))
+                if request.headers.get("X-AI-Usage-Events") == "1"
+                else None
+            )
+            with usage_observer(send_usage):
+                result = run(body, execution_id, deadline_at, observer)
             if time.monotonic() >= deadline_at:
                 raise TimeoutError()
             final = {"type": "result", "executionId": execution_id, "result": result.model_dump(exclude_none=True)}

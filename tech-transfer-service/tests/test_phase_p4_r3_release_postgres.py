@@ -192,3 +192,43 @@ def test_card_attribution_checks_both_impression_routes(authenticated_admin, mig
     with migrated_db, migrated_db.cursor() as cur:
         cur.execute("SELECT recommendation_id, target_type, target_id FROM ai_recommendation_impression")
         assert cur.fetchall() == [("rec-valid", "achievement", 77)]
+
+
+def test_funnel_requires_same_card_and_in_window_predecessors(authenticated_admin, migrated_db):
+    from modules.recommendation_ops.ops_service import get_ai_funnel
+
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute("SELECT user_id FROM admin_user_role WHERE role_code = 'super_admin'")
+        user_id = cur.fetchone()[0]
+        for ref, age in (("strict", 1), ("different-card", 1), ("late", 5), ("historical", 30)):
+            cur.execute(
+                """INSERT INTO ai_chat_turn (user_id, turn_id, recommendation_id, user_message, status, cards,
+                                             created_at, completed_at)
+                   VALUES (%s, %s, %s, 'fixture', 'succeeded',
+                     '[{"id":77,"card_type":"achievement"},{"id":78,"card_type":"achievement"}]',
+                     NOW() - make_interval(days => %s), NOW() - make_interval(days => %s))""",
+                (user_id, ref, ref, age, age),
+            )
+            cur.execute(
+                """INSERT INTO ai_recommendation_impression
+                    (recommendation_id,user_id,target_type,target_id,created_at)
+                   VALUES (%s,%s,'achievement',77,NOW() - INTERVAL '1 hour')""",
+                (ref, user_id),
+            )
+            cur.execute(
+                """INSERT INTO product_event (event_name, actor_user_id, target_type, target_id, metadata)
+                   VALUES ('ai_result_clicked', %s, 'achievement', %s,
+                     jsonb_build_object('recommendationId', %s::text, 'source', 'api'))""",
+                (user_id, 78 if ref == "different-card" else 77, ref),
+            )
+    funnel = get_ai_funnel(7, attribution_window_days=2)
+    stages = {stage["key"]: stage["count"] for stage in funnel["stages"]}
+    assert stages == {
+        "requested": 3,
+        "completed": 3,
+        "with_results": 3,
+        "impression": 2,
+        "clicked": 1,
+        "cooperation": 0,
+    }
+    assert funnel["rawCounts"]["clicks"] == 2

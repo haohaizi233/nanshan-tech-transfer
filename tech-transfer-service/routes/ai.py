@@ -27,6 +27,7 @@ from core.errors import (
 )
 from core.idempotency import cache_response as cache_idem_response
 from core.idempotency import idempotent_create
+from core.llm_usage import persist_agent_llm_usages
 from core.middleware import identity
 from core.pagination import parse_page_args
 from core.rate_limit import check_user_rate
@@ -494,13 +495,21 @@ def _forward_to_agent(
             return data
         except urllib.error.HTTPError as exc:
             last_exc = exc
-            body = _read_http_error_body(exc)
+            body = _read_http_error_body(exc, limit=64 * 1024)
+            try:
+                error_payload = json.loads(body)
+            except ValueError:
+                error_payload = None
+            detail = error_payload.get("detail") if isinstance(error_payload, dict) else None
+            if isinstance(detail, dict):
+                persist_agent_llm_usages(detail.pop("llmUsages", None))
+                body = json.dumps(error_payload, ensure_ascii=False)
             last_http = (exc.code, body)
             logger.warning(
                 "[ai/chat] agent http error status=%s attempt=%s body=%s",
                 exc.code,
                 attempt + 1,
-                body,
+                _safe_snippet(body),
             )
             # 上层模型已经在 agent 内重试过；再转一圈只会把浏览器空等拉长。
             preview = _parse_agent_error_details(exc.code, body)
@@ -623,6 +632,10 @@ def ai_chat(body: AiChatRequest, user: dict = Depends(identity), request: Reques
             )
         raise
     # 入库：用户提问 + 助手回复（含卡片快照）
+    persist_agent_llm_usages(
+        result.pop("llmUsages", None),
+        recommendation_id=turn.get("recommendationId") if turn_id else None,
+    )
     agent_message = (result or {}).get("message") or ""
     data = (result or {}).get("data")
     cards = [c for c in data if isinstance(c, dict)] if isinstance(data, list) else None
@@ -818,7 +831,6 @@ def ai_match(body: AiMatchRequest, user: dict = Depends(identity)):
 
     from psycopg2.extras import Json
 
-    from core.llm_usage import persist_agent_llm_usages
     from db import get_cursor
     from modules.analytics.service import record_product_event
 

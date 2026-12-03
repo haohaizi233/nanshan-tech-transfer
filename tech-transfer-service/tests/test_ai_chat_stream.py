@@ -25,6 +25,17 @@ def test_stream_requires_terminal_validated_result_and_persists_real_stages():
     assert stages == [("routing", 1)]
 
 
+def test_stream_delivers_usage_before_agent_failure():
+    from modules.ai.chat_runner import StreamError, consume_stream
+
+    usage = {"llmCallId": "llm-exec-test", "usageSource": "provider_reported", "totalTokens": 24}
+    stream = io.BytesIO(event("usage", usage=usage) + event("error", reason="router_error"))
+    persisted = []
+    with pytest.raises(StreamError, match="agent error"):
+        consume_stream(stream, "exec", 100, lambda *_: None, clock=lambda: 1, on_usage=persisted.extend)
+    assert persisted == [usage]
+
+
 @pytest.mark.parametrize(
     "raw",
     [
