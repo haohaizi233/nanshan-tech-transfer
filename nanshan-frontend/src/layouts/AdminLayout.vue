@@ -86,7 +86,7 @@ const toggleSidebar = () => {
 </script>
 
 <template>
-  <div class="admin-layout" :class="{ 'integrations-layout': route.name === 'system-integrations' }">
+  <div class="admin-layout">
     <AdminSidebar
       :collapsed="collapsed"
       :notification="notification"
@@ -135,10 +135,6 @@ const toggleSidebar = () => {
   background: radial-gradient(ellipse at 91% 2%, #bed8fb 0%, transparent 55%),
     radial-gradient(ellipse at 66% 92%, #cfe2ff 0%, transparent 64%),
     linear-gradient(135deg, #edf4fe, #e4edfc);
-}
-
-.integrations-layout .admin-content {
-  padding: 0;
 }
 
 :global(html:has(.admin-layout)) {
