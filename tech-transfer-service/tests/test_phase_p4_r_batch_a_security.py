@@ -416,6 +416,7 @@ def test_rbac_upsert_bypass_closed_last_super_admin_and_step_up(monkeypatch):
             "session_fingerprint": fp,
             "session_id": sid,
             "target_fingerprint": tfp,
+            "request_digest": step_up.compute_admin_request_digest(purpose, {"roleCode": "auditor"}),
             "status": "active",
             "expires_at": time.time() + 300,
         }

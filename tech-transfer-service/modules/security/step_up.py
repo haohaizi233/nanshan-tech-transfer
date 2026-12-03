@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import secrets
 import time
 import uuid
@@ -781,6 +782,10 @@ def _resolve_session_binding(
     return (session_fingerprint or ""), None, None
 
 
+def _valid_request_digest(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
 def issue_step_up_grant(
     user_id: int,
     *,
@@ -798,6 +803,7 @@ def issue_step_up_grant(
 ) -> dict[str, Any]:
     """核验二次认证凭据后签发绑定用户、现代会话、用途与目标联系人的短期单次 Step-up Grant。"""
     policy = get_security_operation_policy(purpose)
+    clean_digest = (request_digest or "").strip() or None
     if purpose not in ALL_STEP_UP_PURPOSES:
         raise bad_request("不支持的二次认证用途")
     if (
@@ -884,6 +890,9 @@ def issue_step_up_grant(
             ):
                 raise BizError(TT_ADMIN_40301[0], "当前账号缺少执行该管理操作的权限", 403)
             authz_ver = int(auth_ctx.authorization_version)
+
+        if policy.requires_request_digest and not _valid_request_digest(request_digest):
+            raise bad_request("该敏感操作必须绑定有效的 SHA-256 请求摘要")
 
         if purpose == "rebind_phone":
             existing_phone = _get_verified_contact_for_step_up(cur, user_id, "phone")
@@ -980,7 +989,6 @@ def issue_step_up_grant(
         grant_hash = hashlib.sha256(grant_token.encode("utf-8")).hexdigest()
         grant_id = str(uuid.uuid4())
         ttl = policy.grant_ttl_seconds
-        clean_digest = (request_digest or "").strip() or None
 
         cur.execute(
             "UPDATE step_up_grant SET status='revoked' WHERE user_id=%s AND purpose=%s AND status='active'",
@@ -1126,11 +1134,15 @@ def validate_step_up_grant(
         if row_authz_ver is not None and int(row_authz_ver) != int(auth_ctx.authorization_version):
             cur.execute("UPDATE step_up_grant SET status='revoked' WHERE id=%s", (row["id"],))
             raise BizError("TT_COMMON_40301", "管理员授权版本已变更，请重新完成二次认证", 403)
-        stored_digest = row.get("request_digest")
-        if stored_digest:
-            expected_digest = (request_digest or "").strip()
-            if not expected_digest or not hmac.compare_digest(str(stored_digest), expected_digest):
-                raise BizError("TT_COMMON_40301", "二次身份认证绑定的请求参数与当前提交不一致", 403)
+    stored_digest = row.get("request_digest")
+    if policy.requires_request_digest and (
+        not _valid_request_digest(stored_digest) or not _valid_request_digest(request_digest)
+    ):
+        raise BizError("TT_COMMON_40301", "二次身份认证缺少有效的请求绑定，请重新验证", 403)
+    if stored_digest and purpose.startswith("admin_"):
+        expected_digest = (request_digest or "").strip()
+        if not expected_digest or not hmac.compare_digest(str(stored_digest), expected_digest):
+            raise BizError("TT_COMMON_40301", "二次身份认证绑定的请求参数与当前提交不一致", 403)
 
     if consume:
         cur.execute(
