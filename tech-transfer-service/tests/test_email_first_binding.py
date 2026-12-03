@@ -35,6 +35,7 @@ from modules.security.step_up import (
     session_context_from_request,
     start_step_up_challenge,
 )
+from tests.p4_r2_schema_patch import apply_r2_schema_patch
 
 PG_DSN = os.getenv("SMS_TEST_POSTGRES_DSN") or (
     "postgresql://postgres:postgres123@127.0.0.1:5432/postgres" if os.getenv("SMS_TEST_POSTGRES") == "1" else None
@@ -245,6 +246,7 @@ def pg_redis_env():
                 "039_phase_r_hotfix.sql",
             ):
                 _apply_sql(cur, schema, (MIGRATION_DIR / mig).read_text(encoding="utf-8"))
+            apply_r2_schema_patch(cur)
 
         def _factory(commit: bool = False):
             return _schema_cursor(PG_DSN, schema, commit=commit)
@@ -545,6 +547,7 @@ def test_migration_037_revokes_untargeted_active_grants_and_enforces_check():
                 "036_email_security_gateway.sql",
             ):
                 _apply_sql(cur, schema, (MIGRATION_DIR / mig).read_text(encoding="utf-8"))
+            apply_r2_schema_patch(cur)
 
             cur.execute("INSERT INTO app_user (id, user_no, status) VALUES (1, 'U1', 'active')")
             g_active_no_target = str(uuid.uuid4())

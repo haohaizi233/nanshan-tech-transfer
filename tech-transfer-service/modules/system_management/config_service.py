@@ -19,7 +19,14 @@ from fastapi import Request
 from psycopg2.extras import Json
 
 from config import settings
-from core.errors import BizError, bad_request, conflict, not_found
+from core.errors import bad_request, conflict, not_found
+from core.platform_config import (
+    ALLOWED_CONFIG_KEYS,
+    CONFIG_SCHEMA,
+)
+from core.platform_config import (
+    get_effective_platform_config as _core_get_effective_platform_config,
+)
 from db import get_cursor
 from modules.audit.service import record as audit_record
 from modules.identity.wechat import (
@@ -29,80 +36,6 @@ from modules.identity.wechat import (
     get_wechat_web_config_status,
 )
 from modules.security.step_up import require_admin_step_up
-
-CONFIG_SCHEMA: list[dict[str, Any]] = [
-    {
-        "key": "platformName",
-        "group": "基础信息",
-        "label": "平台名称",
-        "type": "string",
-        "default": "南山科转通",
-        "maxLen": 40,
-    },
-    {
-        "key": "platformIntro",
-        "group": "基础信息",
-        "label": "平台简介",
-        "type": "string",
-        "default": "南山区科技成果转化与产学研合作服务平台",
-        "maxLen": 200,
-    },
-    {"key": "serviceHotline", "group": "基础信息", "label": "服务热线", "type": "string", "default": "", "maxLen": 40},
-    {"key": "supportEmail", "group": "基础信息", "label": "客服邮箱", "type": "string", "default": "", "maxLen": 80},
-    {
-        "key": "serviceHours",
-        "group": "基础信息",
-        "label": "客服服务时间",
-        "type": "string",
-        "default": "工作日 09:00-18:00",
-        "maxLen": 60,
-    },
-    {
-        "key": "userAgreementVersion",
-        "group": "基础信息",
-        "label": "用户协议版本",
-        "type": "string",
-        "default": "v1.0",
-        "maxLen": 20,
-    },
-    {
-        "key": "privacyPolicyVersion",
-        "group": "基础信息",
-        "label": "隐私政策版本",
-        "type": "string",
-        "default": "v1.0",
-        "maxLen": 20,
-    },
-    {
-        "key": "cooperationValidDays",
-        "group": "业务规则",
-        "label": "合作对接有效期(天)",
-        "type": "int",
-        "default": 30,
-        "min": 1,
-        "max": 365,
-    },
-    {
-        "key": "maxPendingCooperationPerUser",
-        "group": "业务规则",
-        "label": "单用户最大待处理对接数",
-        "type": "int",
-        "default": 10,
-        "min": 1,
-        "max": 100,
-    },
-    {
-        "key": "enableNewUserRegistration",
-        "group": "功能开关",
-        "label": "开放新用户注册",
-        "type": "bool",
-        "default": True,
-    },
-    {"key": "enableCapitalService", "group": "功能开关", "label": "开放资本对接服务", "type": "bool", "default": True},
-    {"key": "enableAiEvaluation", "group": "功能开关", "label": "开放 AI 成果评价", "type": "bool", "default": True},
-]
-
-ALLOWED_CONFIG_KEYS = {item["key"]: item for item in CONFIG_SCHEMA}
 
 
 def _validate_config_data(raw: Any) -> dict[str, Any]:
@@ -165,43 +98,13 @@ def get_platform_config_state() -> dict[str, Any]:
     }
 
 
-_TRUSTED_CFG_LOCK = Lock()
-_LAST_TRUSTED_CFG: dict[str, Any] | None = None
-
-
 def get_effective_platform_config(cur: Any = None, *, fail_closed_on_error: bool = False) -> dict[str, Any]:
     """统一服务端业务配置读取器：DB 异常时优先回退最近可信快照，绝不静默恢复已停用功能。"""
-    global _LAST_TRUSTED_CFG
-    defaults = {k: v["default"] for k, v in ALLOWED_CONFIG_KEYS.items()}
-
-    def _query(c: Any) -> dict[str, Any]:
-        c.execute(
-            "SELECT version_no, config_data FROM platform_config_version WHERE status = 'published' ORDER BY id DESC LIMIT 1"
-        )
-        row = c.fetchone()
-        data = {**defaults, **(row.get("config_data") or {})} if row else defaults
-        return {"versionNo": row["version_no"] if row else "default", "config": data, "degraded": False}
-
-    try:
-        if cur is not None:
-            res = _query(cur)
-        else:
-            with get_cursor() as db_cur:
-                res = _query(db_cur)
-        with _TRUSTED_CFG_LOCK:
-            _LAST_TRUSTED_CFG = {"versionNo": res["versionNo"], "config": dict(res["config"])}
-        return res
-    except Exception:
-        with _TRUSTED_CFG_LOCK:
-            if _LAST_TRUSTED_CFG is not None:
-                return {
-                    "versionNo": _LAST_TRUSTED_CFG["versionNo"],
-                    "config": dict(_LAST_TRUSTED_CFG["config"]),
-                    "degraded": True,
-                }
-        if fail_closed_on_error:
-            raise BizError("TT_COMMON_50301", "平台配置服务暂不可用，请稍后重试", 503) from None
-        return {"versionNo": "default", "config": defaults, "degraded": True}
+    return _core_get_effective_platform_config(
+        cur,
+        fail_closed_on_error=fail_closed_on_error,
+        cursor_factory=get_cursor,
+    )
 
 
 def get_public_platform_config() -> dict[str, Any]:
@@ -618,19 +521,27 @@ def check_integration(actor: dict, integration_id: str, request_id: str | None =
     dimensions: dict[str, str] = {}
     if integration_id == "sendcloud_sms":
         ok = bool(getattr(settings, "SENDCLOUD_SMS_USER", "") and getattr(settings, "SENDCLOUD_SMS_KEY", ""))
-        status = "healthy" if ok else "not_configured"
-        message = "短信凭证与模板配置完整（未触发真实短信发送）" if ok else "缺少 SendCloud 短信凭证"
+        status = "configured" if ok else "not_configured"
+        message = (
+            "短信凭证与模板配置完整（未触发真实短信发送，未探测连通性与认证）" if ok else "缺少 SendCloud 短信凭证"
+        )
         dimensions = {
             "configurationStatus": "configured" if ok else "not_configured",
             "connectivityStatus": "not_probed",
             "authenticationStatus": "not_probed",
+            "capabilityStatus": "not_probed",
         }
     elif integration_id == "sendcloud_email":
         host = str(getattr(settings, "SMTP_HOST", "") or "")
         port = int(getattr(settings, "SMTP_PORT", 0) or 0)
         if not host or not port:
             status, message = "not_configured", "未配置 SMTP 主机或端口"
-            dimensions = {"configurationStatus": "not_configured", "connectivityStatus": "not_probed"}
+            dimensions = {
+                "configurationStatus": "not_configured",
+                "connectivityStatus": "not_probed",
+                "authenticationStatus": "not_probed",
+                "capabilityStatus": "not_probed",
+            }
         else:
             try:
                 with socket.create_connection((host, port), timeout=2.5):
@@ -639,14 +550,26 @@ def check_integration(actor: dict, integration_id: str, request_id: str | None =
                         "configurationStatus": "configured",
                         "connectivityStatus": "reachable",
                         "authenticationStatus": "not_probed",
+                        "capabilityStatus": "not_probed",
                     }
             except Exception as exc:
                 status, message = "unavailable", f"SMTP TCP 连通失败: {type(exc).__name__}"
-                dimensions = {"configurationStatus": "configured", "connectivityStatus": "unreachable"}
+                dimensions = {
+                    "configurationStatus": "configured",
+                    "connectivityStatus": "unreachable",
+                    "authenticationStatus": "not_probed",
+                    "capabilityStatus": "unavailable",
+                }
     elif integration_id == "ai_model_service":
         url = str(getattr(settings, "AI_CHAT_STREAM_URL", "") or "").strip()
         if not url:
             status, message = "not_configured", "未配置 AI Agent 地址"
+            dimensions = {
+                "configurationStatus": "not_configured",
+                "connectivityStatus": "not_probed",
+                "authenticationStatus": "not_probed",
+                "capabilityStatus": "not_probed",
+            }
         else:
             parsed = urlparse(url)
             ready_url = f"{parsed.scheme}://{parsed.netloc}/internal/ai/ready"
@@ -657,19 +580,49 @@ def check_integration(actor: dict, integration_id: str, request_id: str | None =
                 with urllib.request.urlopen(req, timeout=2.0) as resp:
                     status = "healthy" if resp.status == 200 else "degraded"
                     message = f"Agent 内部就绪探针 HTTP {resp.status}"
+                    dimensions = {
+                        "configurationStatus": "configured",
+                        "connectivityStatus": "reachable",
+                        "authenticationStatus": "authenticated" if resp.status == 200 else "failed",
+                        "capabilityStatus": "available" if resp.status == 200 else "degraded",
+                    }
             except Exception as exc:
                 status, message = "unavailable", f"Agent 探测失败: {type(exc).__name__}"
+                dimensions = {
+                    "configurationStatus": "configured",
+                    "connectivityStatus": "unreachable",
+                    "authenticationStatus": "not_probed",
+                    "capabilityStatus": "unavailable",
+                }
     elif integration_id == "redis":
         if not getattr(settings, "REDIS_ENABLED", False):
             status, message = "disabled", "Redis 未启用"
+            dimensions = {
+                "configurationStatus": "disabled",
+                "connectivityStatus": "not_probed",
+                "authenticationStatus": "not_probed",
+                "capabilityStatus": "disabled",
+            }
         else:
             try:
                 import redis as redis_lib
 
                 ok = bool(redis_lib.Redis.from_url(settings.REDIS_URL, socket_connect_timeout=1.5).ping())
                 status, message = ("healthy", "Redis PING 成功") if ok else ("unavailable", "Redis PING 返回 False")
+                dimensions = {
+                    "configurationStatus": "configured",
+                    "connectivityStatus": "reachable" if ok else "unreachable",
+                    "authenticationStatus": "authenticated" if ok else "failed",
+                    "capabilityStatus": "available" if ok else "unavailable",
+                }
             except Exception as exc:
                 status, message = "unavailable", f"Redis 连接失败: {type(exc).__name__}"
+                dimensions = {
+                    "configurationStatus": "configured",
+                    "connectivityStatus": "unreachable",
+                    "authenticationStatus": "not_probed",
+                    "capabilityStatus": "unavailable",
+                }
     elif integration_id == "file_storage":
         try:
             root = settings.media_root_path
@@ -678,8 +631,20 @@ def check_integration(actor: dict, integration_id: str, request_id: str | None =
             probe.write_text("ok", encoding="utf-8")
             probe.unlink(missing_ok=True)
             status, message = "healthy", "媒体目录读写探测正常"
+            dimensions = {
+                "configurationStatus": "configured",
+                "connectivityStatus": "reachable",
+                "authenticationStatus": "not_applicable",
+                "capabilityStatus": "available",
+            }
         except Exception as exc:
             status, message = "unavailable", f"媒体目录不可写: {type(exc).__name__}"
+            dimensions = {
+                "configurationStatus": "configured",
+                "connectivityStatus": "unreachable",
+                "authenticationStatus": "not_applicable",
+                "capabilityStatus": "unavailable",
+            }
     elif integration_id == "wechat_auth":
         wx_res = check_wechat_miniapp_health(request_id=request_id)
         audit_record(

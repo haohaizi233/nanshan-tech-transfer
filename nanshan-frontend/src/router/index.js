@@ -4,7 +4,7 @@ import {
 } from 'vue-router'
 
 import { api, getSavedUser, getToken } from '../api/client'
-import { canAccessAdminPath } from '../utils/adminPermissions'
+import { PERMISSION_STATES, canAccessAdminPath } from '../utils/adminPermissions'
 import LoginView from '../views/auth/LoginView.vue'
 import RegisterView from '../views/auth/RegisterView.vue'
 
@@ -341,22 +341,43 @@ const router = createRouter({
 let cachedPermCtx = null
 let cachedPermToken = ''
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'nanshan_admin_authz_version' || e.key === 'nanshan_admin_token') {
+      cachedPermCtx = null
+      cachedPermToken = ''
+    }
+  })
+}
+
+export function invalidateRouterPermCache() {
+  cachedPermCtx = null
+  cachedPermToken = ''
+}
+
 async function resolveRouterPermCtx() {
   const token = getToken()
   if (!token) {
     cachedPermCtx = null
     cachedPermToken = ''
-    return null
+    return { loadState: PERMISSION_STATES.EXPIRED, permissions: [] }
   }
-  if (cachedPermToken === token && cachedPermCtx) {
+  if (cachedPermToken === token && cachedPermCtx && cachedPermCtx.loadState === PERMISSION_STATES.READY) {
     return cachedPermCtx
   }
   try {
-    cachedPermCtx = await api('/admin/me/permissions', { skipErrorToast: true })
+    const data = await api('/admin/me/permissions', { skipErrorToast: true })
+    cachedPermCtx = { ...data, loadState: PERMISSION_STATES.READY }
     cachedPermToken = token
+    if (typeof localStorage !== 'undefined' && data?.authorizationVersion != null) {
+      localStorage.setItem('nanshan_admin_authz_version', String(data.authorizationVersion))
+    }
     return cachedPermCtx
-  } catch {
-    return null
+  } catch (err) {
+    if (err?.status === 401) {
+      return { loadState: PERMISSION_STATES.EXPIRED, permissions: [] }
+    }
+    return { loadState: PERMISSION_STATES.FAILED, permissions: [] }
   }
 }
 
@@ -383,7 +404,10 @@ router.beforeEach(async to => {
   }
   if (!isOrgAdminOnly() && to.path.startsWith('/admin')) {
     const ctx = await resolveRouterPermCtx()
-    if (ctx && !canAccessAdminPath(to.path, ctx) && to.path !== '/admin/security') {
+    if (ctx?.loadState === PERMISSION_STATES.EXPIRED) {
+      return { path: '/login', query: { redirect: to.fullPath } }
+    }
+    if (!canAccessAdminPath(to.path, ctx) && to.path !== '/admin/security') {
       return { path: '/admin/security' }
     }
   }

@@ -45,6 +45,7 @@ from modules.security.state_machine import (
     transition_delivery_state,
 )
 from modules.security.step_up import issue_step_up_grant, session_context_from_request, start_step_up_challenge
+from tests.p4_r2_schema_patch import apply_r2_schema_patch
 
 PG_DSN = os.getenv("SMS_TEST_POSTGRES_DSN") or (
     "postgresql://postgres:postgres123@127.0.0.1:5432/postgres" if os.getenv("SMS_TEST_POSTGRES") == "1" else None
@@ -265,6 +266,7 @@ def pg_redis():
                 "039_phase_r_hotfix.sql",
             ):
                 _apply_sql(cur, schema, (MIGRATION_DIR / mig).read_text(encoding="utf-8"))
+            apply_r2_schema_patch(cur)
 
         def _factory(commit: bool = False):
             return _schema_cursor(PG_DSN, schema, commit=commit)

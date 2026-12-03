@@ -1611,8 +1611,12 @@ class TestFindOrCreateUser:
         assert identity.userId == 1
         assert "org_admin" in identity.roles
 
+    @patch(
+        "core.platform_config.get_effective_platform_config",
+        return_value={"config": {"enableNewUserRegistration": True}},
+    )
     @patch("modules.identity.service.get_cursor")
-    def test_new_external_identity_creates_user(self, mock_gc):
+    def test_new_external_identity_creates_user(self, mock_gc, _mock_cfg):
         cur = _cur()
         cur.fetchone.side_effect = [None, {"m": 0}, {"id": 7}, None]
         cur.fetchall.return_value = [{"role_code": "user"}]

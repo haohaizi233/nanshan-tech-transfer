@@ -25,6 +25,7 @@ from modules.security.email_risk import EmailRiskEngine
 from modules.security.provider import MockEmailProvider, reset_providers_for_test
 from modules.security.rate_limiter import limiter
 from modules.security.step_up import issue_step_up_grant, session_context_from_request
+from tests.p4_r2_schema_patch import apply_r2_schema_patch
 
 PG_DSN = os.getenv("SMS_TEST_POSTGRES_DSN") or (
     "postgresql://postgres:postgres123@127.0.0.1:5432/postgres" if os.getenv("SMS_TEST_POSTGRES") == "1" else None
@@ -224,6 +225,7 @@ def pg_redis():
                 "039_phase_r_hotfix.sql",
             ):
                 _apply_sql(cur, schema, (MIGRATION_DIR / mig).read_text(encoding="utf-8"))
+            apply_r2_schema_patch(cur)
 
         def _factory(commit: bool = False):
             return _schema_cursor(PG_DSN, schema, commit=commit)

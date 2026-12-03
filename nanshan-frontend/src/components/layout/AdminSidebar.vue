@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, getSavedUser, getToken } from '../../api/client'
-import { filterMenuByPermissions } from '../../utils/adminPermissions'
+import { PERMISSION_STATES, filterMenuByPermissions } from '../../utils/adminPermissions'
 
 const MENU_ICONS = {
   overview: 0,
@@ -112,14 +112,15 @@ const menuList = [
   }
 ]
 
-const permCtx = ref(null)
+const permCtx = ref({ loadState: PERMISSION_STATES.LOADING, permissions: [] })
 
 onMounted(async () => {
   if (!getToken() || isOrgAdminOnly.value) return
   try {
-    permCtx.value = await api('/admin/me/permissions', { skipErrorToast: true })
+    const data = await api('/admin/me/permissions', { skipErrorToast: true })
+    permCtx.value = { ...data, loadState: PERMISSION_STATES.READY }
   } catch {
-    permCtx.value = null
+    permCtx.value = { loadState: PERMISSION_STATES.FAILED, permissions: [] }
   }
 })
 

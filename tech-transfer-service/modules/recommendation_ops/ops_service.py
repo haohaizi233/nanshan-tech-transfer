@@ -1346,7 +1346,12 @@ def get_ai_funnel(
                 "count": impressions if (data_status == "ok" and impression_table_ready) else None,
                 "collected": bool(data_status == "ok" and impression_table_ready),
             },
-            {"key": "clicked", "label": "点击推荐", "count": clicks if data_status == "ok" else None, "collected": data_status == "ok"},
+            {
+                "key": "clicked",
+                "label": "点击推荐",
+                "count": clicks if data_status == "ok" else None,
+                "collected": data_status == "ok",
+            },
             {
                 "key": "cooperation",
                 "label": "发起合作归因",
@@ -1426,7 +1431,9 @@ def get_ai_usage(days: int = 7) -> dict[str, Any]:
                     {
                         "model": str(r.get("model") or "unknown"),
                         "calls": int(r.get("calls") or 0),
-                        "successRate": round(int(r.get("ok_calls") or 0) / int(r["calls"]), 4) if r.get("calls") else None,
+                        "successRate": round(int(r.get("ok_calls") or 0) / int(r["calls"]), 4)
+                        if r.get("calls")
+                        else None,
                         "totalTokens": int(r.get("tokens") or 0) if reported_calls > 0 else None,
                         "avgLatencyMs": int(r["avg_latency_ms"]) if r.get("avg_latency_ms") is not None else None,
                     }

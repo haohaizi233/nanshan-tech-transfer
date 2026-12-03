@@ -90,7 +90,9 @@ def card_view_counts(body: AiCardViewCountsRequest, user: dict = Depends(identit
     return success({"list": get_card_view_counts([card.model_dump() for card in body.cards])})
 
 
-def _verify_recommendation_card_access(user_id: int, ref_id: str | None, target_type: str, target_id: int) -> tuple[str, str]:
+def _verify_recommendation_card_access(
+    user_id: int, ref_id: str | None, target_type: str, target_id: int
+) -> tuple[str, str]:
     """校验推荐记录归属当前用户，且目标卡片确实属于该次推荐结果（无场景豁免）。"""
     from core.errors import bad_request, not_found
     from db import get_cursor
