@@ -40,6 +40,7 @@ from modules.security.step_up import (
     issue_step_up_grant,
     session_context_from_request,
 )
+from tests.p4_r2_schema_patch import apply_r2_schema_patch
 
 PG_DSN = os.getenv("SMS_TEST_POSTGRES_DSN") or (
     "postgresql://postgres:postgres123@127.0.0.1:5432/postgres" if os.getenv("SMS_TEST_POSTGRES") == "1" else None
@@ -190,6 +191,7 @@ def pg_schema():
                 "039_phase_r_hotfix.sql",
             ):
                 _apply_sql(cur, schema, (MIGRATION_DIR / mig).read_text(encoding="utf-8"))
+            apply_r2_schema_patch(cur)
             # 幂等重跑 036 与 037 验证无报错
             _apply_sql(cur, schema, (MIGRATION_DIR / "036_email_security_gateway.sql").read_text(encoding="utf-8"))
             _apply_sql(cur, schema, (MIGRATION_DIR / "037_phase_r_security_hardening.sql").read_text(encoding="utf-8"))
@@ -281,6 +283,7 @@ def test_migration_036_upgrade_converges_historical_dirty_rows():
                 "035_sms_delivery_diagnostics.sql",
             ):
                 _apply_sql(cur, schema, (MIGRATION_DIR / mig).read_text(encoding="utf-8"))
+            apply_r2_schema_patch(cur)
             cur.execute("INSERT INTO app_user(id, user_no, status) VALUES (1, 'U0001', 'active')")
             # 制造历史已过期 pending 及同用户同用途多条激活 pending 脏数据
             cur.execute(
@@ -539,6 +542,7 @@ def run_pg_redis_benchmark(iterations: int = 30) -> dict[str, object]:
                 "039_phase_r_hotfix.sql",
             ):
                 _apply_sql(cur, schema, (MIGRATION_DIR / mig).read_text(encoding="utf-8"))
+            apply_r2_schema_patch(cur)
 
         with ExitStack() as stack:
             _patch_all_get_cursor(stack, PG_DSN, schema)

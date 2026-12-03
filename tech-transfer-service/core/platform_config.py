@@ -5,8 +5,8 @@ from __future__ import annotations
 from threading import Lock
 from typing import Any
 
+import db
 from core.errors import BizError
-from db import get_cursor
 
 CONFIG_SCHEMA: list[dict[str, Any]] = [
     {
@@ -95,7 +95,7 @@ def get_effective_platform_config(
     """统一服务端业务配置读取器：DB 异常时优先回退最近可信快照，绝不静默恢复已停用功能。"""
     global _LAST_TRUSTED_CFG
     defaults = {k: v["default"] for k, v in ALLOWED_CONFIG_KEYS.items()}
-    factory = cursor_factory or get_cursor
+    factory = cursor_factory or db.get_cursor
 
     def _query(c: Any) -> dict[str, Any]:
         c.execute(
