@@ -276,6 +276,7 @@ class CooperationCreateRequest(RequestBody):
     intentType: str | None = None
     message: str | None = None
     contactShareConsent: bool = Field(..., description="必须为 true")
+    recommendationId: str | None = Field(default=None, max_length=64, description="关联推荐请求标识")
 
 
 class CooperationCompleteRequest(VersionBody):
@@ -347,9 +348,22 @@ class AiCardClickRequest(RequestBody):
     """R9.1 AI 推荐结果点击事件上报：仅结构化归因字段，禁止自由文本。"""
 
     turnId: str | None = Field(default=None, max_length=128)
+    recommendationId: str | None = Field(default=None, max_length=64)
     position: int | None = Field(default=None, ge=1, le=1000)
     targetType: Literal["achievement", "demand"]
     targetId: int = Field(..., ge=1)
+
+
+class AiCardImpressionRequest(RequestBody):
+    """P4-R2 真实推荐卡片可视区曝光上报（幂等）。"""
+
+    recommendationId: str | None = Field(default=None, max_length=64)
+    turnId: str | None = Field(default=None, max_length=128)
+    targetType: Literal["achievement", "demand"]
+    targetId: int = Field(..., ge=1)
+    position: int | None = Field(default=None, ge=1, le=1000)
+    scene: str | None = Field(default="chat", max_length=32)
+    clientSource: str | None = Field(default="h5", max_length=24)
 
 
 class PatentSearchHistoryRequest(RequestBody):

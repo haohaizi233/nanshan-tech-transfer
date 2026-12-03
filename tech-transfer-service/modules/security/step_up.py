@@ -363,7 +363,9 @@ def start_step_up_challenge(
 
         if purpose.startswith("admin_"):
             auth_ctx = resolve_authorization_context(user_id, cur=cur)
-            if auth_ctx is None or (policy.required_permission and not has_permission(auth_ctx, policy.required_permission)):
+            if auth_ctx is None or (
+                policy.required_permission and not has_permission(auth_ctx, policy.required_permission)
+            ):
                 raise BizError(TT_ADMIN_40301[0], "当前账号无权发起该管理操作的二次认证", 403)
         elif purpose in {"bind_email", "rebind_email"}:
             existing_email = _get_verified_contact_for_step_up(cur, user_id, "email")
@@ -877,7 +879,9 @@ def issue_step_up_grant(
         authz_ver: int | None = None
         if purpose.startswith("admin_"):
             auth_ctx = resolve_authorization_context(user_id, cur=cur)
-            if auth_ctx is None or (policy.required_permission and not has_permission(auth_ctx, policy.required_permission)):
+            if auth_ctx is None or (
+                policy.required_permission and not has_permission(auth_ctx, policy.required_permission)
+            ):
                 raise BizError(TT_ADMIN_40301[0], "当前账号缺少执行该管理操作的权限", 403)
             authz_ver = int(auth_ctx.authorization_version)
 
@@ -1113,7 +1117,9 @@ def validate_step_up_grant(
 
     if purpose.startswith("admin_"):
         auth_ctx = resolve_authorization_context(user_id, cur=cur)
-        if auth_ctx is None or (policy.required_permission and not has_permission(auth_ctx, policy.required_permission)):
+        if auth_ctx is None or (
+            policy.required_permission and not has_permission(auth_ctx, policy.required_permission)
+        ):
             cur.execute("UPDATE step_up_grant SET status='revoked' WHERE id=%s", (row["id"],))
             raise BizError("TT_COMMON_40301", "当前管理员授权已失效或权限不足，二次认证凭证已作废", 403)
         row_authz_ver = row.get("authorization_version")

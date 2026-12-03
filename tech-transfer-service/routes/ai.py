@@ -32,6 +32,7 @@ from core.pagination import parse_page_args
 from core.rate_limit import check_user_rate
 from core.request_schemas import (
     AiCardClickRequest,
+    AiCardImpressionRequest,
     AiCardViewCountsRequest,
     AiChatRequest,
     AiMatchRequest,
@@ -89,37 +90,46 @@ def card_view_counts(body: AiCardViewCountsRequest, user: dict = Depends(identit
     return success({"list": get_card_view_counts([card.model_dump() for card in body.cards])})
 
 
-@router.post("/ai/cards/click")
-def ai_card_clicked(body: AiCardClickRequest, user: dict = Depends(identity)):
-    """R9.1 AI 推荐结果点击采集（R9.4 归因分母的分子来源，校验用户归属与推荐卡片一致性）。"""
+def _verify_recommendation_card_access(user_id: int, ref_id: str | None, target_type: str, target_id: int) -> tuple[str, str]:
+    """校验推荐记录归属当前用户，且目标卡片确实属于该次推荐结果（无场景豁免）。"""
     from core.errors import bad_request, not_found
     from db import get_cursor
+
+    clean_ref = str(ref_id or "").strip()
+    if not clean_ref:
+        raise bad_request("缺少有效的推荐标识 recommendationId / turnId")
+    with get_cursor() as cur:
+        cur.execute(
+            """SELECT id, recommendation_id, cards, scene
+               FROM ai_chat_turn
+               WHERE user_id = %s AND (turn_id = %s OR recommendation_id = %s)
+               LIMIT 1""",
+            (user_id, clean_ref, clean_ref),
+        )
+        turn = cur.fetchone()
+        if not turn:
+            raise not_found("推荐记录不存在或无权归因")
+        rec_id = str(turn.get("recommendation_id") or f"rec-{turn['id']}")
+        cards = turn.get("cards") if isinstance(turn.get("cards"), list) else []
+        if cards:
+            matched = any(
+                isinstance(c, dict)
+                and str(c.get("id")) == str(target_id)
+                and (not c.get("card_type") or c.get("card_type") == target_type)
+                for c in cards
+            )
+            if not matched:
+                raise bad_request("目标卡片不属于当前推荐结果")
+        return rec_id, str(turn.get("scene") or "chat")
+
+
+@router.post("/ai/cards/click")
+def ai_card_clicked(body: AiCardClickRequest, user: dict = Depends(identity)):
+    """R9.1 AI 推荐结果点击采集（校验用户归属与推荐卡片一致性，禁止伪造标识绕过）。"""
     from modules.analytics.service import record_product_event
 
-    rec_id = None
-    if body.turnId and not str(body.turnId).startswith("match-"):
-        with get_cursor() as cur:
-            cur.execute(
-                """SELECT id, recommendation_id, cards
-                   FROM ai_chat_turn
-                   WHERE user_id = %s AND (turn_id = %s OR recommendation_id = %s)
-                   LIMIT 1""",
-                (user["userId"], body.turnId, body.turnId),
-            )
-            turn = cur.fetchone()
-            if not turn:
-                raise not_found("推荐记录不存在或无权归因")
-            rec_id = turn.get("recommendation_id") or f"rec-{turn['id']}"
-            cards = turn.get("cards") if isinstance(turn.get("cards"), list) else []
-            if cards:
-                matched = any(
-                    isinstance(c, dict)
-                    and str(c.get("id")) == str(body.targetId)
-                    and (not c.get("card_type") or c.get("card_type") == body.targetType)
-                    for c in cards
-                )
-                if not matched:
-                    raise bad_request("点击目标不属于当前推荐结果")
+    ref_id = body.recommendationId or body.turnId
+    rec_id, rec_scene = _verify_recommendation_card_access(user["userId"], ref_id, body.targetType, body.targetId)
 
     record_product_event(
         "ai_result_clicked",
@@ -128,13 +138,40 @@ def ai_card_clicked(body: AiCardClickRequest, user: dict = Depends(identity)):
         target_id=body.targetId,
         metadata={
             "source": "api",
-            "turnId": body.turnId,
-            "recommendationId": rec_id or body.turnId,
+            "turnId": body.turnId or rec_id,
+            "recommendationId": rec_id,
+            "scene": rec_scene,
             "position": body.position,
             "targetType": body.targetType,
         },
     )
-    return success({"ok": True, "recommendationId": rec_id or body.turnId})
+    return success({"ok": True, "recommendationId": rec_id})
+
+
+@router.post("/ai/cards/impression")
+def ai_card_impression(body: AiCardImpressionRequest, user: dict = Depends(identity)):
+    """P4-R2 真实推荐卡片可视区曝光采集（按 recommendationId + userId + target 幂等去重）。"""
+    from db import get_cursor
+
+    ref_id = body.recommendationId or body.turnId
+    rec_id, rec_scene = _verify_recommendation_card_access(user["userId"], ref_id, body.targetType, body.targetId)
+    with get_cursor(commit=True) as cur:
+        cur.execute(
+            """INSERT INTO ai_recommendation_impression
+               (recommendation_id, user_id, target_type, target_id, position, scene, client_source)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (recommendation_id, user_id, target_type, target_id) DO NOTHING""",
+            (
+                rec_id,
+                user["userId"],
+                body.targetType,
+                body.targetId,
+                int(body.position or 1),
+                str(body.scene or rec_scene)[:32],
+                str(body.clientSource or "h5")[:24],
+            ),
+        )
+    return success({"ok": True, "recommendationId": rec_id})
 
 
 # ── 成果评估（异步任务）──────────────────────────────────────
@@ -798,12 +835,43 @@ def ai_match(body: AiMatchRequest, user: dict = Depends(identity)):
     except Exception:
         logger.exception("[ai/match] 聊天记录入库失败 user_id=%s", user["userId"])
 
-    # R9.1 真实业务事件：AI 匹配请求（R9.4 点击率分母），使用全局唯一 recommendationId。
+    import hashlib
     import uuid
 
+    from psycopg2.extras import Json
+
+    from db import get_cursor
     from modules.analytics.service import record_product_event
 
     rec_id = f"match-{uuid.uuid4().hex}"
+    req_fp = hashlib.sha256(f"match:{demand['id']}:{message}".encode()).hexdigest()
+    try:
+        with get_cursor(commit=True) as cur:
+            cur.execute(
+                """INSERT INTO ai_chat_turn
+                   (user_id, turn_id, status, user_message, execution_mode, request_hash, generation,
+                    stage, reply, cards, recommendation_id, strategy_version, strategy_snapshot,
+                    taxonomy_version, scene, completed_at)
+                   VALUES (%s, %s, 'succeeded', %s, 'sync', %s, %s, 'completed', %s, %s,
+                           %s, %s, %s, %s, 'demand_match', NOW())
+                   ON CONFLICT (user_id, turn_id) DO NOTHING""",
+                (
+                    user["userId"],
+                    rec_id,
+                    f"匹配需求：{title}" if title else "匹配需求",
+                    req_fp,
+                    generation,
+                    (result or {}).get("message") or "",
+                    Json(cards),
+                    rec_id,
+                    snapshot.get("strategyVersion"),
+                    Json(snapshot),
+                    snapshot.get("taxonomyVersion"),
+                ),
+            )
+    except Exception:
+        logger.exception("[ai/match] 推荐记录落库失败 user_id=%s", user["userId"])
+
     record_product_event(
         "ai_match_requested",
         actor_user_id=user["userId"],

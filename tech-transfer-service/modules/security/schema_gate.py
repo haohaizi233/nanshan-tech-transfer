@@ -17,7 +17,7 @@ REQUIRED_APPLICATION_SCHEMA_VERSION = "047"
 REQUIRED_SECURITY_COLUMNS: dict[str, tuple[str, ...]] = {
     "app_user": ("session_version",),
     "auth_session": ("sid", "auth_time"),
-    "step_up_grant": ("session_id", "target_fingerprint", "request_digest", "authorization_version"),
+    "step_up_grant": ("session_id", "target_fingerprint"),
     "auth_challenge": (
         "send_state",
         "provider_name",
@@ -137,6 +137,8 @@ REQUIRED_APPLICATION_COLUMNS: dict[str, tuple[str, ...]] = {
     "ai_llm_usage_event": ("id", "llm_call_id", "usage_source", "status", "request_id", "error_category"),
     "ai_cooperation_attribution": ("id", "cooperation_id", "recommendation_id", "user_id", "attribution_type"),
     "ai_recommendation_impression": ("id", "recommendation_id", "user_id", "target_type", "target_id"),
+    # 047_phase_p4_r2_runtime_closure（Step-up 请求摘要与授权版本绑定）
+    "step_up_grant": ("request_digest", "authorization_version"),
 }
 
 # 应用层关键约束：(约束名, 约束类型 p=主键/u=唯一/c=检查, 检查定义须包含的词元)
