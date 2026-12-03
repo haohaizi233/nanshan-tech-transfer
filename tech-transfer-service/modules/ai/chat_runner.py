@@ -273,12 +273,22 @@ def execute_run(run):
         remaining = (run["execution_deadline"] - datetime.now(UTC)).total_seconds()
         if remaining <= 0 or lost.is_set():
             return "failed"
+        snapshot = run.get("strategy_snapshot") if isinstance(run.get("strategy_snapshot"), dict) else None
         payload = {
             "message": run["user_message"],
             "exclude_owner_user_id": run["user_id"],
             "executionId": run["execution_id"],
             "context": run["context_snapshot"],
         }
+        if snapshot:
+            if snapshot.get("strategyVersion"):
+                payload["strategyVersion"] = snapshot["strategyVersion"]
+            if isinstance(snapshot.get("strategyParams"), dict):
+                payload["strategySnapshot"] = snapshot["strategyParams"]
+            if snapshot.get("taxonomyVersion"):
+                payload["taxonomyVersion"] = snapshot["taxonomyVersion"]
+            if isinstance(snapshot.get("taxonomyTerms"), dict):
+                payload["taxonomyTerms"] = snapshot["taxonomyTerms"]
         result = post_agent(
             settings.AI_CHAT_STREAM_URL,
             settings.AI_INTERNAL_SERVICE_KEY,

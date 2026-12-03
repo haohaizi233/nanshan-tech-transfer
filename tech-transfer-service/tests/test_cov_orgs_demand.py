@@ -540,10 +540,14 @@ class TestCoopCreateIntent:
         with pytest.raises(BizError):
             create_intent(1, "U001", self._body())
 
+    @patch(
+        "modules.system_management.config_service.get_effective_platform_config",
+        return_value={"config": {"maxPendingCooperationPerUser": 10}},
+    )
     @patch("modules.cooperation.service.get_cursor")
-    def test_happy_path(self, mock_gc):
+    def test_happy_path(self, mock_gc, _mock_cfg):
         target = _fat(status="published", owner_user_id=2, org_id=1, cooperation_remaining=None)
-        cur = _cur_seq(target, None)  # load_target → active-check(None); rest = FAT
+        cur = _cur_seq(target, {"cnt": 0}, None)  # load_target → pending_cnt(0) → active-check(None); rest = FAT
         _gc(mock_gc, cur)
         from modules.cooperation.service import create_intent
 
@@ -552,19 +556,23 @@ class TestCoopCreateIntent:
         assert out["myRole"] == "initiator"
         assert "counterpartContact" in out
 
+    @patch(
+        "modules.system_management.config_service.get_effective_platform_config",
+        return_value={"config": {"maxPendingCooperationPerUser": 10}},
+    )
     @patch("modules.cooperation.service.get_cursor")
-    def test_unique_violation(self, mock_gc):
+    def test_unique_violation(self, mock_gc, _mock_cfg):
         from psycopg2.errors import UniqueViolation
 
         target = _fat(status="published", owner_user_id=2, org_id=1, cooperation_remaining=None)
-        cur = _cur_seq(target, None)
+        cur = _cur_seq(target, {"cnt": 0}, None)
         _gc(mock_gc, cur)
         orig = cur.execute.side_effect
         calls = {"n": 0}
 
         def _exec(sql, *a, **kw):
             calls["n"] += 1
-            if calls["n"] == 4:  # the INSERT INTO cooperation_intent
+            if "INSERT INTO cooperation_intent" in sql:
                 raise UniqueViolation()
             return orig(sql, *a, **kw) if callable(orig) else None
 

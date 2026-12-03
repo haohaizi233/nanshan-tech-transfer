@@ -5,6 +5,7 @@ import hashlib
 import ipaddress
 import json
 import uuid
+from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 from psycopg2.extras import Json
@@ -176,11 +177,17 @@ def submit_run(user_id, turn_id, message, reference=None):
         except BizError as exc:
             exc.details = {**(exc.details or {}), "accepted": False}
             raise
+        from core.strategy_runtime import resolve_active_strategy_snapshot
+
+        snapshot = resolve_active_strategy_snapshot(cur=cur)
+        rec_id = f"rec-{uuid.uuid4().hex}"
         cur.execute(
             """INSERT INTO ai_chat_turn(user_id, turn_id, status, user_message, execution_mode,
-                       request_hash, generation, reference, stage, queue_deadline)
+                       request_hash, generation, reference, stage, queue_deadline,
+                       recommendation_id, strategy_version, strategy_snapshot, taxonomy_version)
                        VALUES (%s, %s, 'queued', %s, 'durable', %s, %s, %s, 'queued',
-                               clock_timestamp() + %s * interval '1 second') RETURNING *""",
+                               clock_timestamp() + %s * interval '1 second',
+                               %s, %s, %s, %s) RETURNING *""",
             (
                 user_id,
                 turn_id,
@@ -189,6 +196,10 @@ def submit_run(user_id, turn_id, message, reference=None):
                 generation,
                 Json(reference) if reference else None,
                 settings.AI_CHAT_QUEUE_SECONDS,
+                rec_id,
+                snapshot.get("strategyVersion"),
+                Json(snapshot),
+                snapshot.get("taxonomyVersion"),
             ),
         )
         return run_view(cur.fetchone())
@@ -350,13 +361,21 @@ def renew_run(run):
 
 
 def update_stage(run, stage, sequence):
+    trace_entry = json.dumps(
+        [{"stage": stage, "seq": int(sequence) + 1, "at": datetime.now(UTC).isoformat()}],
+        ensure_ascii=False,
+    )
     with get_cursor(commit=True) as cur:
         if not _owned_run(cur, run):
             return False
         cur.execute(
-            """UPDATE ai_chat_turn SET stage = %s, stage_seq = %s, updated_at = clock_timestamp()
+            """UPDATE ai_chat_turn
+                       SET stage = %s,
+                           stage_seq = %s,
+                           stage_traces = COALESCE(stage_traces, '[]'::jsonb) || %s::jsonb,
+                           updated_at = clock_timestamp()
                        WHERE id = %s AND stage_seq < %s""",
-            (stage, sequence + 1, run["id"], sequence + 1),
+            (stage, sequence + 1, trace_entry, run["id"], sequence + 1),
         )
         return True
 

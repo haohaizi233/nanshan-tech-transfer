@@ -12,7 +12,7 @@ from typing import Any
 logger = logging.getLogger("nanshan.security.schema_gate")
 
 REQUIRED_SECURITY_SCHEMA_VERSION = "040"
-REQUIRED_APPLICATION_SCHEMA_VERSION = "045"
+REQUIRED_APPLICATION_SCHEMA_VERSION = "046"
 
 REQUIRED_SECURITY_COLUMNS: dict[str, tuple[str, ...]] = {
     "app_user": ("session_version",),
@@ -94,6 +94,9 @@ REQUIRED_APPLICATION_COLUMNS: dict[str, tuple[str, ...]] = {
         "error_code",
         "error_status",
         "completed_at",
+        "recommendation_id",
+        "strategy_version",
+        "scene",
     ),
     "ai_task": ("id", "task_type", "status"),
     # 043_business_events
@@ -112,16 +115,27 @@ REQUIRED_APPLICATION_COLUMNS: dict[str, tuple[str, ...]] = {
         "created_at",
     ),
     "content_report": ("id", "target_type", "target_id", "reporter_user_id", "reason", "status", "created_at"),
-    # 045_phase_p4_system_and_ai_ops（系统管理与 AI 推荐运营中心）
+    # 045_phase_p4_system_and_ai_ops + 046_phase_p4_r_runtime_integration
     "admin_role": ("code", "name", "permissions", "status"),
-    "admin_user_role": ("user_id", "role_code", "data_scope", "status"),
+    "admin_user_role": ("user_id", "role_code", "data_scope", "status", "authorization_version"),
     "platform_config_version": ("id", "version_no", "status", "config_data"),
     "system_maintenance_notice": ("id", "title", "status"),
-    "ai_strategy_version": ("id", "version_no", "name", "status", "params"),
+    "ai_strategy_version": ("id", "version_no", "name", "status", "params", "params_hash"),
     "ai_taxonomy_term": ("id", "standard_term", "category", "relation_type", "enabled"),
-    "ai_recommendation_feedback": ("id", "turn_id", "user_id", "feedback_type", "status"),
+    "ai_recommendation_feedback": (
+        "id",
+        "turn_id",
+        "recommendation_id",
+        "user_id",
+        "feedback_type",
+        "status",
+        "revision",
+    ),
     "ai_eval_sample": ("id", "dataset_version", "query_summary", "relevance_grade"),
     "ai_lab_run": ("id", "run_type", "query_text", "created_at"),
+    "ai_taxonomy_version": ("id", "version_no", "status", "terms_snapshot"),
+    "ai_llm_usage_event": ("id", "llm_call_id", "usage_source", "status"),
+    "ai_cooperation_attribution": ("id", "cooperation_id", "recommendation_id", "user_id", "attribution_type"),
 }
 
 # 应用层关键约束：(约束名, 约束类型 p=主键/u=唯一/c=检查, 检查定义须包含的词元)

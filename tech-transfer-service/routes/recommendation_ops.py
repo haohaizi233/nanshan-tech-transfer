@@ -18,6 +18,7 @@ from modules.recommendation_ops.ops_service import (
     list_strategies,
     list_taxonomy,
     publish_strategy,
+    publish_taxonomy_version,
     record_recommendation_impression,
     rollback_strategy,
     run_lab_comparison,
@@ -129,16 +130,24 @@ def admin_ai_strategies_validate(strategy_id: int, admin: dict = Depends(admin_i
 
 @router.post("/admin/ai/strategies/{strategy_id}/publish", tags=["admin-ai"])
 def admin_ai_strategies_publish(
-    strategy_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+    strategy_id: int, request: Request, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
 ):
-    return success(publish_strategy(admin, strategy_id, body.get("reason") or "", request_id=get_request_id()))
+    return success(
+        publish_strategy(
+            admin, strategy_id, body.get("reason") or "", request_id=get_request_id(), request=request, body=body
+        )
+    )
 
 
 @router.post("/admin/ai/strategies/{strategy_id}/rollback", tags=["admin-ai"])
 def admin_ai_strategies_rollback(
-    strategy_id: int, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
+    strategy_id: int, request: Request, body: dict = Depends(json_body), admin: dict = Depends(admin_identity)
 ):
-    return success(rollback_strategy(admin, strategy_id, body.get("reason") or "", request_id=get_request_id()))
+    return success(
+        rollback_strategy(
+            admin, strategy_id, body.get("reason") or "", request_id=get_request_id(), request=request, body=body
+        )
+    )
 
 
 @router.get("/admin/ai/taxonomy", tags=["admin-ai"])
@@ -164,6 +173,11 @@ def admin_ai_taxonomy_delete(term_id: int, admin: dict = Depends(admin_identity)
 @router.post("/admin/ai/taxonomy/test", tags=["admin-ai"])
 def admin_ai_taxonomy_test(body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
     return success(test_taxonomy_expansion(body.get("query") or "", body.get("maxExpanded") or 4))
+
+
+@router.post("/admin/ai/taxonomy/publish", tags=["admin-ai"])
+def admin_ai_taxonomy_publish(body: dict = Depends(json_body), admin: dict = Depends(admin_identity)):
+    return success(publish_taxonomy_version(admin, body.get("reason") or "", request_id=get_request_id()))
 
 
 # ── 推荐实验室（Batch E）──────────────────────────────────────

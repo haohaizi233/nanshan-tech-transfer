@@ -91,11 +91,35 @@ def card_view_counts(body: AiCardViewCountsRequest, user: dict = Depends(identit
 
 @router.post("/ai/cards/click")
 def ai_card_clicked(body: AiCardClickRequest, user: dict = Depends(identity)):
-    """R9.1 AI 推荐结果点击采集（R9.4 归因分母的分子来源）。
-
-    仅接收/落库结构化归因字段；自由文本在 schema 层即被拒绝，元数据白名单二次收敛。
-    """
+    """R9.1 AI 推荐结果点击采集（R9.4 归因分母的分子来源，校验用户归属与推荐卡片一致性）。"""
+    from core.errors import bad_request, not_found
+    from db import get_cursor
     from modules.analytics.service import record_product_event
+
+    rec_id = None
+    if body.turnId and not str(body.turnId).startswith("match-"):
+        with get_cursor() as cur:
+            cur.execute(
+                """SELECT id, recommendation_id, cards
+                   FROM ai_chat_turn
+                   WHERE user_id = %s AND (turn_id = %s OR recommendation_id = %s)
+                   LIMIT 1""",
+                (user["userId"], body.turnId, body.turnId),
+            )
+            turn = cur.fetchone()
+            if not turn:
+                raise not_found("推荐记录不存在或无权归因")
+            rec_id = turn.get("recommendation_id") or f"rec-{turn['id']}"
+            cards = turn.get("cards") if isinstance(turn.get("cards"), list) else []
+            if cards:
+                matched = any(
+                    isinstance(c, dict)
+                    and str(c.get("id")) == str(body.targetId)
+                    and (not c.get("card_type") or c.get("card_type") == body.targetType)
+                    for c in cards
+                )
+                if not matched:
+                    raise bad_request("点击目标不属于当前推荐结果")
 
     record_product_event(
         "ai_result_clicked",
@@ -105,16 +129,23 @@ def ai_card_clicked(body: AiCardClickRequest, user: dict = Depends(identity)):
         metadata={
             "source": "api",
             "turnId": body.turnId,
+            "recommendationId": rec_id or body.turnId,
             "position": body.position,
             "targetType": body.targetType,
         },
     )
-    return success({"ok": True})
+    return success({"ok": True, "recommendationId": rec_id or body.turnId})
 
 
 # ── 成果评估（异步任务）──────────────────────────────────────
 @router.post("/ai/evaluation-tasks", status_code=202)
 def evaluation_tasks_create(request: Request, body: EvaluationTaskRequest, user: dict = Depends(identity)):
+    from core.errors import forbidden
+    from modules.system_management.config_service import get_effective_platform_config
+
+    cfg = get_effective_platform_config(fail_closed_on_error=True)["config"]
+    if not cfg.get("enableAiEvaluation", True):
+        raise forbidden("AI 成果评价服务当前已停用")
     achievement_id = body.as_dict().get("achievementId")
     if not isinstance(achievement_id, int) or achievement_id <= 0:
         from core.errors import bad_request
@@ -399,13 +430,26 @@ def _wait_for_agent_retry(attempt: int, deadline: float) -> bool:
     return True
 
 
-def _forward_to_agent(message: str, exclude_user_id: int | None = None) -> dict:
+def _forward_to_agent(
+    message: str,
+    exclude_user_id: int | None = None,
+    strategy_snapshot: dict | None = None,
+) -> dict:
     budget = max(0.1, min(float(settings.AI_AGENT_TIMEOUT), settings.MAX_REQUEST_SECONDS - 1.0))
     deadline = time.monotonic() + budget
-    payload_dict = {"message": message}
+    payload_dict: dict = {"message": message}
     # 透传当前用户 id，agent 检索时排除该用户自己的成果/需求，避免自我推荐。
     if exclude_user_id is not None:
         payload_dict["exclude_owner_user_id"] = exclude_user_id
+    if isinstance(strategy_snapshot, dict):
+        if strategy_snapshot.get("strategyVersion"):
+            payload_dict["strategyVersion"] = strategy_snapshot["strategyVersion"]
+        if isinstance(strategy_snapshot.get("strategyParams"), dict):
+            payload_dict["strategySnapshot"] = strategy_snapshot["strategyParams"]
+        if strategy_snapshot.get("taxonomyVersion"):
+            payload_dict["taxonomyVersion"] = strategy_snapshot["taxonomyVersion"]
+        if isinstance(strategy_snapshot.get("taxonomyTerms"), dict):
+            payload_dict["taxonomyTerms"] = strategy_snapshot["taxonomyTerms"]
     payload = json.dumps(payload_dict).encode("utf-8")
     # 服务间身份：主服务 → ai-agent 必须携带共享密钥。
     # ai-agent 侧 /api/ai/chat 在配置了密钥时强制校验；
@@ -541,7 +585,10 @@ def ai_chat(body: AiChatRequest, user: dict = Depends(identity), request: Reques
             )
         raise exc
     try:
-        result = _forward_to_agent(user_message, exclude_user_id=user["userId"])
+        from modules.recommendation_ops.strategy_runtime import resolve_active_strategy_snapshot
+
+        snapshot = resolve_active_strategy_snapshot()
+        result = _forward_to_agent(user_message, exclude_user_id=user["userId"], strategy_snapshot=snapshot)
     except BizError as exc:
         if turn_id:
             fail_turn(
@@ -720,8 +767,11 @@ def ai_match(body: AiMatchRequest, user: dict = Depends(identity)):
     if not title and not description:
         raise bad_request("需求内容为空，无法匹配")
 
+    from modules.recommendation_ops.strategy_runtime import resolve_active_strategy_snapshot
+
     generation = capture_generation(user["userId"])
-    result = _forward_to_agent(message, exclude_user_id=user["userId"])
+    snapshot = resolve_active_strategy_snapshot()
+    result = _forward_to_agent(message, exclude_user_id=user["userId"], strategy_snapshot=snapshot)
     cards = []
     if isinstance(result, dict):
         data = result.get("data")
@@ -748,20 +798,23 @@ def ai_match(body: AiMatchRequest, user: dict = Depends(identity)):
     except Exception:
         logger.exception("[ai/match] 聊天记录入库失败 user_id=%s", user["userId"])
 
-    # R9.1 真实业务事件：AI 匹配请求（R9.4 点击率分母）。turnId 用 generation 归因，
-    # 与前端卡片点击上报的 turnId 对齐，支持请求级去重归因。
+    # R9.1 真实业务事件：AI 匹配请求（R9.4 点击率分母），使用全局唯一 recommendationId。
+    import uuid
+
     from modules.analytics.service import record_product_event
 
+    rec_id = f"match-{uuid.uuid4().hex}"
     record_product_event(
         "ai_match_requested",
         actor_user_id=user["userId"],
         target_type="demand",
         target_id=demand["id"],
-        metadata={"source": "api", "turnId": f"match-{generation}", "resultCount": len(cards)},
+        metadata={"source": "api", "turnId": rec_id, "recommendationId": rec_id, "resultCount": len(cards)},
     )
 
     return success(
         {
+            "recommendationId": rec_id,
             "demandId": demand["id"],
             "demandTitle": title,
             "intent": (result or {}).get("intent"),

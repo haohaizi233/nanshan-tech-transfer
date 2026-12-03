@@ -326,19 +326,28 @@ class TestMiddlewareIdentity:
         token = self._make_token()
         assert identity_from_access_token(token) is None
 
-    @patch("core.middleware._is_admin_role", return_value=True)
+    @patch("core.rbac_enforcer.resolve_authorization_context")
     @patch("core.middleware._user_is_active", return_value=True)
-    def test_admin_identity_valid_admin(self, mock_active, mock_admin):
+    def test_admin_identity_valid_admin(self, mock_active, mock_authz):
         from core.middleware import admin_identity
+        from core.rbac_enforcer import AuthorizationContext
 
+        mock_authz.return_value = AuthorizationContext(
+            user_id=99,
+            role_code="super_admin",
+            permissions=frozenset({"*"}),
+            data_scope="all",
+            organization_ids=(),
+            is_super_admin=True,
+        )
         token = self._make_token(user_id=99)
         req = self._make_request(f"Bearer {token}")
         actor = admin_identity(req)
         assert actor["userId"] == 99
 
-    @patch("core.middleware._is_admin_role", return_value=False)
+    @patch("core.rbac_enforcer.resolve_authorization_context", return_value=None)
     @patch("core.middleware._user_is_active", return_value=True)
-    def test_admin_identity_not_admin(self, mock_active, mock_admin):
+    def test_admin_identity_not_admin(self, mock_active, mock_authz):
         from core.errors import BizError
         from core.middleware import admin_identity
 
@@ -370,20 +379,31 @@ class TestMiddlewareIdentity:
         with pytest.raises(BizError):
             org_admin_identity(req)
 
+    @patch("core.rbac_enforcer.resolve_authorization_context")
     @patch("core.middleware._org_admin_info", return_value=([], True))
     @patch("core.middleware._user_is_active", return_value=True)
-    def test_backend_identity_system_admin(self, mock_active, mock_org):
+    def test_backend_identity_system_admin(self, mock_active, mock_org, mock_authz):
         from core.middleware import backend_identity
+        from core.rbac_enforcer import AuthorizationContext
 
+        mock_authz.return_value = AuthorizationContext(
+            user_id=99,
+            role_code="super_admin",
+            permissions=frozenset({"*"}),
+            data_scope="all",
+            organization_ids=(),
+            is_super_admin=True,
+        )
         token = self._make_token(user_id=99)
         req = self._make_request(f"Bearer {token}")
         actor = backend_identity(req)
         assert actor["isPlatformAdmin"] is True
         assert actor["orgId"] is None
 
+    @patch("core.rbac_enforcer.resolve_authorization_context", return_value=None)
     @patch("core.middleware._org_admin_info", return_value=([5, 6], False))
     @patch("core.middleware._user_is_active", return_value=True)
-    def test_backend_identity_org_admin(self, mock_active, mock_org):
+    def test_backend_identity_org_admin(self, mock_active, mock_org, mock_authz):
         from core.middleware import backend_identity
 
         token = self._make_token(user_id=10)
@@ -393,9 +413,10 @@ class TestMiddlewareIdentity:
         assert actor["orgId"] == 5
         assert actor["orgIds"] == [5, 6]
 
+    @patch("core.rbac_enforcer.resolve_authorization_context", return_value=None)
     @patch("core.middleware._org_admin_info", return_value=([], False))
     @patch("core.middleware._user_is_active", return_value=True)
-    def test_backend_identity_regular_user(self, mock_active, mock_org):
+    def test_backend_identity_regular_user(self, mock_active, mock_org, mock_authz):
         from core.errors import BizError
         from core.middleware import backend_identity
 

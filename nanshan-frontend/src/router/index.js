@@ -3,7 +3,8 @@ import {
   createWebHistory
 } from 'vue-router'
 
-import { getSavedUser, getToken } from '../api/client'
+import { api, getSavedUser, getToken } from '../api/client'
+import { canAccessAdminPath } from '../utils/adminPermissions'
 import LoginView from '../views/auth/LoginView.vue'
 import RegisterView from '../views/auth/RegisterView.vue'
 
@@ -337,7 +338,29 @@ const router = createRouter({
   routes
 })
 
-router.beforeEach(to => {
+let cachedPermCtx = null
+let cachedPermToken = ''
+
+async function resolveRouterPermCtx() {
+  const token = getToken()
+  if (!token) {
+    cachedPermCtx = null
+    cachedPermToken = ''
+    return null
+  }
+  if (cachedPermToken === token && cachedPermCtx) {
+    return cachedPermCtx
+  }
+  try {
+    cachedPermCtx = await api('/admin/me/permissions', { skipErrorToast: true })
+    cachedPermToken = token
+    return cachedPermCtx
+  } catch {
+    return null
+  }
+}
+
+router.beforeEach(async to => {
   if (to.path.startsWith('/admin') && !getToken()) {
     return { path: '/login', query: { redirect: to.fullPath } }
   }
@@ -357,6 +380,12 @@ router.beforeEach(to => {
     !orgAdminAllowedPaths.some(path => to.path === path || to.path.startsWith(path + '/'))
   ) {
     return { path: '/admin/achievements' }
+  }
+  if (!isOrgAdminOnly() && to.path.startsWith('/admin')) {
+    const ctx = await resolveRouterPermCtx()
+    if (ctx && !canAccessAdminPath(to.path, ctx) && to.path !== '/admin/security') {
+      return { path: '/admin/security' }
+    }
   }
 })
 

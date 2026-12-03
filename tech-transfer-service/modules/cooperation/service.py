@@ -559,6 +559,19 @@ def create_intent(user_id: int, user_no: str, body: dict, request_id=None):
                 raise coop_conflict("该内容正在独占对接中，暂不接受新的申请")
 
         placeholders = ",".join(["%s"] * len(ACTIVE_STATUSES))
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"coop_limit:{user_id}",))
+        from modules.system_management.config_service import get_effective_platform_config
+
+        plat_cfg = get_effective_platform_config(cur=cur, fail_closed_on_error=True)["config"]
+        max_pending = max(1, int(plat_cfg.get("maxPendingCooperationPerUser", 10) or 10))
+        cur.execute(
+            f"SELECT COUNT(*) AS cnt FROM cooperation_intent WHERE initiator_user_id=%s AND status IN ({placeholders})",
+            (user_id,) + ACTIVE_STATUSES,
+        )
+        pending_cnt = int((cur.fetchone() or {}).get("cnt") or 0)
+        if pending_cnt >= max_pending:
+            raise coop_conflict(f"您当前待处理合作对接已达上限（{max_pending} 项），请先处理后再发起")
+
         cur.execute(
             f"""
             SELECT id FROM cooperation_intent
@@ -628,6 +641,23 @@ def create_intent(user_id: int, user_no: str, body: dict, request_id=None):
                 raise coop_active_exists()
             raise
         intent_id = cur.fetchone()["id"]
+        rec_id = str(body.get("recommendationId") or "").strip()[:64]
+        if rec_id:
+            try:
+                cur.execute(
+                    "SELECT 1 FROM ai_chat_turn WHERE user_id = %s AND (recommendation_id = %s OR turn_id = %s) LIMIT 1",
+                    (user_id, rec_id, rec_id),
+                )
+                if cur.fetchone():
+                    cur.execute(
+                        """INSERT INTO ai_cooperation_attribution
+                           (cooperation_id, recommendation_id, result_type, result_id, user_id, attribution_type)
+                           VALUES (%s, %s, %s, %s, %s, 'direct')
+                           ON CONFLICT (cooperation_id, attribution_type) DO NOTHING""",
+                        (intent_id, rec_id, target_type, target_id, user_id),
+                    )
+            except Exception:
+                pass
         _insert_event(cur, intent_id, "created", None, "pending", user_id, "initiator", message)
         if target.get("owner_user_id"):
             emit_notification(

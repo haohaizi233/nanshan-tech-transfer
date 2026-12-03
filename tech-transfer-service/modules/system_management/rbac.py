@@ -13,12 +13,15 @@ import json
 import re
 from typing import Any
 
+from fastapi import Request
 from psycopg2.extras import Json
 
 from core import auth_cache
 from core.errors import bad_request, conflict, forbidden, not_found
 from db import get_cursor
 from modules.audit.service import record as audit_record
+from modules.security.rbac_enforcer import AuthorizationContext, resolve_authorization_context
+from modules.security.step_up import require_admin_step_up
 
 PERMISSION_CATALOG: list[dict[str, Any]] = [
     {
@@ -114,41 +117,61 @@ def _parse_perms(raw: Any) -> list[str]:
     return []
 
 
-def _actor_permissions(cur: Any, actor_id: int) -> tuple[str, set[str]]:
-    """查询操作者当前有效的后台角色与权限集合；未迁移用户回退到 user_role='admin' -> super_admin。"""
-    cur.execute(
-        """SELECT aur.role_code, aur.status AS aur_status, r.permissions, r.status AS role_status
-           FROM admin_user_role aur
-           JOIN admin_role r ON r.code = aur.role_code
-           WHERE aur.user_id = %s""",
-        (actor_id,),
-    )
-    row = cur.fetchone()
-    if row:
-        if row.get("aur_status") != "active" or row.get("role_status") != "active":
-            return row.get("role_code") or "", set()
-        return str(row["role_code"]), set(_parse_perms(row.get("permissions")))
+def _actor_ctx(cur: Any, actor_id: int) -> AuthorizationContext:
+    ctx = resolve_authorization_context(actor_id, cur=cur)
+    if ctx is None:
+        raise forbidden("当前账号无有效后台管理权限")
+    return ctx
 
-    cur.execute("SELECT 1 FROM user_role WHERE user_id = %s AND role_code = 'admin'", (actor_id,))
-    if cur.fetchone():
-        return "super_admin", {"*"}
-    return "", set()
+
+def _actor_permissions(cur: Any, actor_id: int) -> tuple[str, set[str]]:
+    """查询操作者当前有效的后台角色与权限集合（严格以统一授权解析为准）。"""
+    ctx = resolve_authorization_context(actor_id, cur=cur)
+    if ctx is None:
+        return "", set()
+    return ctx.role_code, set(ctx.permissions)
+
+
+def _lock_super_admin_guard(cur: Any) -> None:
+    """统一事务锁顺序：所有可能影响超管/高权管理员的写路径必须最先获取该事务锁。"""
+    cur.execute("SELECT pg_advisory_xact_lock(hashtext('nanshan:rbac:super_admin'))")
 
 
 def _assert_not_last_super_admin(cur: Any, target_user_id: int) -> None:
-    """并发锁校验：禁止停用、撤权或降级最后一个活跃的 super_admin。"""
+    """并发锁校验：禁止停用、撤权或降级最后一个有效 super_admin。"""
     cur.execute(
-        """SELECT user_id FROM admin_user_role
-           WHERE role_code = 'super_admin' AND status = 'active'
-           FOR UPDATE"""
+        """SELECT aur.user_id
+           FROM admin_user_role aur
+           JOIN admin_role r ON r.code = aur.role_code
+           JOIN app_user u ON u.id = aur.user_id
+           WHERE aur.role_code = 'super_admin'
+             AND aur.status = 'active'
+             AND r.status = 'active'
+             AND u.status = 'active'
+             AND u.deleted_at IS NULL
+           FOR UPDATE OF aur"""
     )
-    active_ids = [int(r["user_id"]) for r in (cur.fetchall() or [])]
-    if active_ids == [int(target_user_id)]:
+    active_ids = {int(r["user_id"]) for r in (cur.fetchall() or [])}
+    cur.execute(
+        """SELECT ur.user_id
+           FROM user_role ur
+           JOIN app_user u ON u.id = ur.user_id
+           WHERE ur.role_code = 'admin'
+             AND u.status = 'active'
+             AND u.deleted_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM admin_user_role aur WHERE aur.user_id = ur.user_id)"""
+    )
+    active_ids.update(int(r["user_id"]) for r in (cur.fetchall() or []))
+    if active_ids == {int(target_user_id)}:
         raise conflict("不能停用或撤销最后一个有效超级管理员", {"reason": "last_super_admin_protected"})
 
 
 def _revoke_tokens_and_cache(cur: Any, user_id: int) -> None:
     cur.execute("UPDATE app_user SET session_version = COALESCE(session_version, 1) + 1 WHERE id = %s", (user_id,))
+    cur.execute(
+        "UPDATE admin_user_role SET authorization_version = COALESCE(authorization_version, 1) + 1 WHERE user_id = %s",
+        (user_id,),
+    )
     cur.execute(
         "UPDATE auth_session SET status = 'revoked', revoked_at = NOW() WHERE user_id = %s AND status = 'active'",
         (user_id,),
@@ -235,9 +258,16 @@ def create_role(actor: dict, body: dict, request_id: str | None = None) -> dict[
     }
 
 
-def update_role(actor: dict, code: str, body: dict, request_id: str | None = None) -> dict[str, Any]:
+def update_role(
+    actor: dict,
+    code: str,
+    body: dict,
+    request_id: str | None = None,
+    request: Request | None = None,
+) -> dict[str, Any]:
     clean_code = str(code or "").strip().lower()
     with get_cursor(commit=True) as cur:
+        _lock_super_admin_guard(cur)
         cur.execute("SELECT * FROM admin_role WHERE code = %s FOR UPDATE", (clean_code,))
         role = cur.fetchone()
         if not role:
@@ -245,7 +275,10 @@ def update_role(actor: dict, code: str, body: dict, request_id: str | None = Non
         if clean_code == "super_admin":
             raise forbidden("内置超级管理员角色受保护，禁止修改权限")
 
-        _, actor_perms = _actor_permissions(cur, int(actor["userId"]))
+        actor_ctx = _actor_ctx(cur, int(actor["userId"]))
+        if not actor_ctx.is_super_admin and actor_ctx.role_code == clean_code:
+            raise forbidden("禁止修改自己当前所持有的角色权限（防间接提权）")
+
         name = str(body.get("name") or role["name"]).strip()
         description = str(body.get("description") if "description" in body else role.get("description") or "").strip()[
             :200
@@ -262,8 +295,17 @@ def update_role(actor: dict, code: str, body: dict, request_id: str | None = Non
         invalid = [p for p in perms if p not in ALL_PERMISSION_CODES]
         if invalid:
             raise bad_request(f"包含未知权限编码: {', '.join(invalid[:5])}")
-        if "*" not in actor_perms and not set(perms).issubset(actor_perms):
+        if not actor_ctx.is_super_admin and not set(perms).issubset(actor_ctx.permissions):
             raise forbidden("操作者不能授予自己未拥有的权限")
+
+        step_up_row = require_admin_step_up(
+            cur,
+            request,
+            actor,
+            purpose="admin_role_update",
+            target_resource=clean_code,
+            body=body,
+        )
 
         cur.execute(
             """UPDATE admin_role
@@ -271,13 +313,27 @@ def update_role(actor: dict, code: str, body: dict, request_id: str | None = Non
                WHERE code = %s""",
             (name, description, Json(sorted(set(perms))), clean_code),
         )
+        cur.execute(
+            """UPDATE admin_user_role
+               SET authorization_version = COALESCE(authorization_version, 1) + 1
+               WHERE role_code = %s
+               RETURNING user_id""",
+            (clean_code,),
+        )
+        for holder in cur.fetchall() or []:
+            auth_cache.invalidate_user(int(holder["user_id"]))
+
         audit_record(
             "system.role.update",
             "admin_role",
             resource_id=clean_code,
             actor_user_id=actor["userId"],
             actor_user_no=actor.get("userNo", ""),
-            details={"name": name, "permCount": len(perms)},
+            details={
+                "name": name,
+                "permCount": len(perms),
+                "stepUpGrantId": step_up_row.get("id"),
+            },
             request_id=request_id,
             cur=cur,
         )
@@ -434,7 +490,15 @@ def get_administrator_detail(user_id: int) -> dict[str, Any]:
     }
 
 
-def grant_administrator(actor: dict, body: dict, request_id: str | None = None) -> dict[str, Any]:
+_SCOPE_RANK = {"self": 1, "org": 2, "all": 3}
+
+
+def grant_administrator(
+    actor: dict,
+    body: dict,
+    request_id: str | None = None,
+    request: Request | None = None,
+) -> dict[str, Any]:
     raw_user = str(body.get("userNoOrId") or "").strip()
     role_code = str(body.get("roleCode") or "").strip().lower()
     department = str(body.get("department") or "").strip()[:64]
@@ -449,9 +513,12 @@ def grant_administrator(actor: dict, body: dict, request_id: str | None = None) 
         raise bad_request("请填写授权原因")
 
     with get_cursor(commit=True) as cur:
-        actor_role, actor_perms = _actor_permissions(cur, int(actor["userId"]))
-        if role_code == "super_admin" and actor_role != "super_admin" and "*" not in actor_perms:
+        _lock_super_admin_guard(cur)
+        actor_ctx = _actor_ctx(cur, int(actor["userId"]))
+        if role_code == "super_admin" and not actor_ctx.is_super_admin:
             raise forbidden("仅超级管理员可授予超级管理员角色")
+        if not actor_ctx.is_super_admin and _SCOPE_RANK[data_scope] > _SCOPE_RANK.get(actor_ctx.data_scope, 1):
+            raise forbidden("操作者不能授予超出自身数据范围的权限")
 
         cur.execute("SELECT code, permissions, status FROM admin_role WHERE code = %s", (role_code,))
         role_row = cur.fetchone()
@@ -459,7 +526,7 @@ def grant_administrator(actor: dict, body: dict, request_id: str | None = None) 
             raise bad_request("目标角色不存在或已停用")
 
         target_perms = set(_parse_perms(role_row.get("permissions")))
-        if "*" not in actor_perms and not target_perms.issubset(actor_perms):
+        if not actor_ctx.is_super_admin and not target_perms.issubset(actor_ctx.permissions):
             raise forbidden("操作者不能授予超出自身权限范围的角色")
 
         if raw_user.isdigit():
@@ -477,17 +544,26 @@ def grant_administrator(actor: dict, body: dict, request_id: str | None = None) 
             raise not_found("未找到可授权的活跃账号")
 
         target_id = int(target["id"])
+        if target_id == int(actor["userId"]) and not actor_ctx.is_super_admin:
+            raise forbidden("禁止对自己执行管理员授权")
+
+        cur.execute("SELECT role_code, status FROM admin_user_role WHERE user_id = %s FOR UPDATE", (target_id,))
+        if cur.fetchone():
+            raise conflict("该账号已有管理员授权记录，禁止覆盖授予，请使用编辑授权或重新启用流程")
+
+        step_up_row = require_admin_step_up(
+            cur,
+            request,
+            actor,
+            purpose="admin_grant",
+            target_resource=target_id,
+            body=body,
+        )
+
         cur.execute(
-            """INSERT INTO admin_user_role (user_id, role_code, department, data_scope, status, grant_reason, granted_by)
-               VALUES (%s, %s, %s, %s, 'active', %s, %s)
-               ON CONFLICT (user_id) DO UPDATE SET
-                 role_code = EXCLUDED.role_code,
-                 department = EXCLUDED.department,
-                 data_scope = EXCLUDED.data_scope,
-                 status = 'active',
-                 grant_reason = EXCLUDED.grant_reason,
-                 granted_by = EXCLUDED.granted_by,
-                 updated_at = NOW()""",
+            """INSERT INTO admin_user_role
+                   (user_id, role_code, department, data_scope, status, grant_reason, granted_by, authorization_version)
+               VALUES (%s, %s, %s, %s, 'active', %s, %s, 1)""",
             (target_id, role_code, department, data_scope, reason, actor["userId"]),
         )
         cur.execute(
@@ -503,9 +579,12 @@ def grant_administrator(actor: dict, body: dict, request_id: str | None = None) 
             actor_user_no=actor.get("userNo", ""),
             details={
                 "targetUserNo": target["user_no"],
-                "roleCode": role_code,
-                "dataScope": data_scope,
+                "oldRole": None,
+                "newRole": role_code,
+                "oldDataScope": None,
+                "newDataScope": data_scope,
                 "reason": reason,
+                "stepUpGrantId": step_up_row.get("id"),
             },
             request_id=request_id,
             cur=cur,
@@ -513,8 +592,15 @@ def grant_administrator(actor: dict, body: dict, request_id: str | None = None) 
     return get_administrator_detail(target_id)
 
 
-def update_administrator(actor: dict, target_id: int, body: dict, request_id: str | None = None) -> dict[str, Any]:
+def update_administrator(
+    actor: dict,
+    target_id: int,
+    body: dict,
+    request_id: str | None = None,
+    request: Request | None = None,
+) -> dict[str, Any]:
     with get_cursor(commit=True) as cur:
+        _lock_super_admin_guard(cur)
         cur.execute("SELECT * FROM admin_user_role WHERE user_id = %s FOR UPDATE", (target_id,))
         existing = cur.fetchone()
         if not existing:
@@ -530,9 +616,22 @@ def update_administrator(actor: dict, target_id: int, body: dict, request_id: st
         if data_scope not in ("all", "org", "self"):
             raise bad_request("数据范围必须为 all / org / self")
 
-        actor_role, actor_perms = _actor_permissions(cur, int(actor["userId"]))
-        if role_code == "super_admin" and actor_role != "super_admin" and "*" not in actor_perms:
-            raise forbidden("仅超级管理员可授予超级管理员角色")
+        actor_ctx = _actor_ctx(cur, int(actor["userId"]))
+        if not actor_ctx.is_super_admin:
+            if int(target_id) == int(actor["userId"]):
+                raise forbidden("禁止修改自身管理员授权")
+            if existing["role_code"] == "super_admin" or role_code == "super_admin":
+                raise forbidden("仅超级管理员可变更超级管理员授权")
+            if _SCOPE_RANK[data_scope] > _SCOPE_RANK.get(actor_ctx.data_scope, 1):
+                raise forbidden("操作者不能扩大超出自身数据范围的权限")
+
+        cur.execute("SELECT code, permissions, status FROM admin_role WHERE code = %s", (existing["role_code"],))
+        old_role_row = cur.fetchone() or {}
+        if not actor_ctx.is_super_admin and not set(_parse_perms(old_role_row.get("permissions"))).issubset(
+            actor_ctx.permissions
+        ):
+            raise forbidden("操作者无权管理权限高于自身的管理员")
+
         if existing["role_code"] == "super_admin" and role_code != "super_admin":
             _assert_not_last_super_admin(cur, target_id)
 
@@ -540,6 +639,19 @@ def update_administrator(actor: dict, target_id: int, body: dict, request_id: st
         role_row = cur.fetchone()
         if not role_row or role_row["status"] != "active":
             raise bad_request("目标角色不存在或已停用")
+        if not actor_ctx.is_super_admin and not set(_parse_perms(role_row.get("permissions"))).issubset(
+            actor_ctx.permissions
+        ):
+            raise forbidden("操作者不能授予超出自身权限范围的角色")
+
+        step_up_row = require_admin_step_up(
+            cur,
+            request,
+            actor,
+            purpose="admin_update",
+            target_resource=target_id,
+            body=body,
+        )
 
         cur.execute(
             """UPDATE admin_user_role
@@ -556,7 +668,14 @@ def update_administrator(actor: dict, target_id: int, body: dict, request_id: st
             resource_id=target_id,
             actor_user_id=actor["userId"],
             actor_user_no=actor.get("userNo", ""),
-            details={"roleCode": role_code, "dataScope": data_scope, "reason": reason},
+            details={
+                "oldRole": existing["role_code"],
+                "newRole": role_code,
+                "oldDataScope": existing.get("data_scope"),
+                "newDataScope": data_scope,
+                "reason": reason,
+                "stepUpGrantId": step_up_row.get("id"),
+            },
             request_id=request_id,
             cur=cur,
         )
@@ -564,15 +683,40 @@ def update_administrator(actor: dict, target_id: int, body: dict, request_id: st
 
 
 def disable_administrator(
-    actor: dict, target_id: int, reason: str = "", request_id: str | None = None
+    actor: dict,
+    target_id: int,
+    reason: str = "",
+    request_id: str | None = None,
+    request: Request | None = None,
+    body: dict | None = None,
 ) -> dict[str, Any]:
     with get_cursor(commit=True) as cur:
+        _lock_super_admin_guard(cur)
         cur.execute("SELECT * FROM admin_user_role WHERE user_id = %s FOR UPDATE", (target_id,))
         existing = cur.fetchone()
         if not existing:
             raise not_found("管理员授权记录不存在")
+
+        actor_ctx = _actor_ctx(cur, int(actor["userId"]))
+        if not actor_ctx.is_super_admin:
+            if existing["role_code"] == "super_admin":
+                raise forbidden("仅超级管理员可停用超级管理员")
+            cur.execute("SELECT permissions FROM admin_role WHERE code = %s", (existing["role_code"],))
+            r_row = cur.fetchone() or {}
+            if not set(_parse_perms(r_row.get("permissions"))).issubset(actor_ctx.permissions):
+                raise forbidden("操作者无权停用权限高于自身的管理员")
+
         if existing["role_code"] == "super_admin" and existing["status"] == "active":
             _assert_not_last_super_admin(cur, target_id)
+
+        step_up_row = require_admin_step_up(
+            cur,
+            request,
+            actor,
+            purpose="admin_disable",
+            target_resource=target_id,
+            body=body,
+        )
 
         cur.execute(
             "UPDATE admin_user_role SET status = 'disabled', updated_at = NOW() WHERE user_id = %s", (target_id,)
@@ -585,20 +729,57 @@ def disable_administrator(
             resource_id=target_id,
             actor_user_id=actor["userId"],
             actor_user_no=actor.get("userNo", ""),
-            details={"reason": (reason or "管理员后台停用")[:200]},
+            details={
+                "oldRole": existing["role_code"],
+                "reason": (reason or "管理员后台停用")[:200],
+                "stepUpGrantId": step_up_row.get("id"),
+            },
             request_id=request_id,
             cur=cur,
         )
     return {"userId": target_id, "status": "disabled"}
 
 
-def enable_administrator(actor: dict, target_id: int, request_id: str | None = None) -> dict[str, Any]:
+def enable_administrator(
+    actor: dict,
+    target_id: int,
+    request_id: str | None = None,
+    request: Request | None = None,
+    body: dict | None = None,
+) -> dict[str, Any]:
     with get_cursor(commit=True) as cur:
+        _lock_super_admin_guard(cur)
         cur.execute("SELECT * FROM admin_user_role WHERE user_id = %s FOR UPDATE", (target_id,))
         existing = cur.fetchone()
         if not existing:
             raise not_found("管理员授权记录不存在")
-        cur.execute("UPDATE admin_user_role SET status = 'active', updated_at = NOW() WHERE user_id = %s", (target_id,))
+
+        actor_ctx = _actor_ctx(cur, int(actor["userId"]))
+        if not actor_ctx.is_super_admin:
+            if existing["role_code"] == "super_admin":
+                raise forbidden("仅超级管理员可重新启用超级管理员")
+            cur.execute("SELECT permissions FROM admin_role WHERE code = %s", (existing["role_code"],))
+            r_row = cur.fetchone() or {}
+            if not set(_parse_perms(r_row.get("permissions"))).issubset(actor_ctx.permissions):
+                raise forbidden("操作者无权启用权限高于自身的管理员")
+
+        step_up_row = require_admin_step_up(
+            cur,
+            request,
+            actor,
+            purpose="admin_enable",
+            target_resource=target_id,
+            body=body,
+        )
+
+        cur.execute(
+            """UPDATE admin_user_role
+               SET status = 'active',
+                   authorization_version = COALESCE(authorization_version, 1) + 1,
+                   updated_at = NOW()
+               WHERE user_id = %s""",
+            (target_id,),
+        )
         cur.execute(
             "INSERT INTO user_role (user_id, role_code) VALUES (%s, 'admin') ON CONFLICT DO NOTHING", (target_id,)
         )
@@ -609,18 +790,38 @@ def enable_administrator(actor: dict, target_id: int, request_id: str | None = N
             resource_id=target_id,
             actor_user_id=actor["userId"],
             actor_user_no=actor.get("userNo", ""),
-            details={},
+            details={"roleCode": existing["role_code"], "stepUpGrantId": step_up_row.get("id")},
             request_id=request_id,
             cur=cur,
         )
     return {"userId": target_id, "status": "active"}
 
 
-def revoke_administrator_sessions(actor: dict, target_id: int, request_id: str | None = None) -> dict[str, Any]:
+def revoke_administrator_sessions(
+    actor: dict,
+    target_id: int,
+    request_id: str | None = None,
+    request: Request | None = None,
+    body: dict | None = None,
+) -> dict[str, Any]:
     with get_cursor(commit=True) as cur:
-        cur.execute("SELECT user_id FROM admin_user_role WHERE user_id = %s", (target_id,))
-        if not cur.fetchone():
+        cur.execute("SELECT user_id, role_code FROM admin_user_role WHERE user_id = %s FOR UPDATE", (target_id,))
+        existing = cur.fetchone()
+        if not existing:
             raise not_found("管理员授权记录不存在")
+
+        actor_ctx = _actor_ctx(cur, int(actor["userId"]))
+        if not actor_ctx.is_super_admin and existing["role_code"] == "super_admin":
+            raise forbidden("仅超级管理员可强制下线超级管理员会话")
+
+        step_up_row = require_admin_step_up(
+            cur,
+            request,
+            actor,
+            purpose="admin_revoke_sessions",
+            target_resource=target_id,
+            body=body,
+        )
         _revoke_tokens_and_cache(cur, target_id)
         audit_record(
             "system.admin.session.revoke",
@@ -628,7 +829,7 @@ def revoke_administrator_sessions(actor: dict, target_id: int, request_id: str |
             resource_id=target_id,
             actor_user_id=actor["userId"],
             actor_user_no=actor.get("userNo", ""),
-            details={},
+            details={"roleCode": existing["role_code"], "stepUpGrantId": step_up_row.get("id")},
             request_id=request_id,
             cur=cur,
         )

@@ -1381,11 +1381,15 @@ class TestHealthAndRequire:
 
 
 class TestSubmitRun:
+    @patch(
+        "core.strategy_runtime.resolve_active_strategy_snapshot",
+        return_value={"strategyVersion": "v1", "taxonomyVersion": "v1"},
+    )
     @patch("modules.ai.chat_runs.validate_reference")
     @patch("modules.ai.chat_runs.require_ready")
     @patch("modules.ai.chat_runs.check_user_rate")
     @patch("modules.ai.chat_runs.get_cursor")
-    def test_submit_new_run(self, mock_gc, mock_rate, mock_ready, mock_validate):
+    def test_submit_new_run(self, mock_gc, mock_rate, mock_ready, mock_validate, _mock_snap):
         from modules.ai import chat_runs
 
         cur = MagicMock()

@@ -9,13 +9,15 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from fastapi import Request
 from psycopg2.extras import Json
 
-from core.errors import bad_request, conflict, forbidden, not_found
+from core.errors import bad_request, conflict, not_found
 from db import get_cursor
 from modules.ai.privacy_sanitize import sanitize_text
 from modules.analytics.service import record_product_event
 from modules.audit.service import record as audit_record
+from modules.security.step_up import require_admin_step_up
 
 STRATEGY_PARAM_SPECS: list[dict[str, Any]] = [
     {
@@ -45,7 +47,7 @@ STRATEGY_PARAM_SPECS: list[dict[str, Any]] = [
         "type": "int",
         "min": 1,
         "max": 5,
-        "default": 2,
+        "default": 3,
         "desc": "用户原始技术词的权重乘数",
     },
     {
@@ -247,26 +249,55 @@ def validate_strategy(strategy_id: int) -> dict[str, Any]:
     return {"id": strategy_id, "valid": ok, "errors": errs, "normalizedParams": cleaned}
 
 
-def publish_strategy(actor: dict, strategy_id: int, reason: str = "", request_id: str | None = None) -> dict[str, Any]:
+def publish_strategy(
+    actor: dict,
+    strategy_id: int,
+    reason: str = "",
+    request_id: str | None = None,
+    request: Request | None = None,
+    body: dict | None = None,
+) -> dict[str, Any]:
+    from modules.recommendation_ops.strategy_runtime import compute_params_hash
+
     with get_cursor(commit=True) as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('nanshan:ai:strategy_publish'))")
         cur.execute("SELECT * FROM ai_strategy_version WHERE id = %s FOR UPDATE", (strategy_id,))
         target = cur.fetchone()
         if not target:
             raise not_found("策略版本不存在")
         if target["status"] == "published":
             return _format_strategy(target)
-        ok, errs, _ = validate_strategy_params(target.get("params") or {})
+
+        expected_active = str((body or {}).get("expectedActiveVersion") or "").strip()
+        if expected_active:
+            cur.execute("SELECT version_no FROM ai_strategy_version WHERE status = 'published' LIMIT 1")
+            cur_pub = cur.fetchone()
+            if not cur_pub or cur_pub["version_no"] != expected_active:
+                raise conflict("当前生效策略版本已发生变化，请刷新后重试")
+
+        ok, errs, cleaned_params = validate_strategy_params(target.get("params") or {})
         if not ok:
             raise bad_request("策略参数校验未通过：" + "；".join(errs))
+        params_hash = compute_params_hash(cleaned_params)
+
+        step_up_row = require_admin_step_up(
+            cur,
+            request,
+            actor,
+            purpose="admin_ai_strategy_publish",
+            target_resource=strategy_id,
+            body=body,
+        )
 
         cur.execute("UPDATE ai_strategy_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")
         cur.execute(
             """UPDATE ai_strategy_version
                SET status = 'published',
+                   params_hash = %s,
                    change_reason = COALESCE(NULLIF(%s, ''), change_reason),
                    published_by = %s, published_at = NOW(), updated_at = NOW()
                WHERE id = %s RETURNING *""",
-            (reason[:255], actor["userId"], strategy_id),
+            (params_hash, reason[:255], actor["userId"], strategy_id),
         )
         published = cur.fetchone()
         audit_record(
@@ -275,21 +306,43 @@ def publish_strategy(actor: dict, strategy_id: int, reason: str = "", request_id
             resource_id=strategy_id,
             actor_user_id=actor["userId"],
             actor_user_no=actor.get("userNo", ""),
-            details={"versionNo": published["version_no"], "reason": reason[:200]},
+            details={
+                "versionNo": published["version_no"],
+                "paramsHash": params_hash,
+                "reason": reason[:200],
+                "stepUpGrantId": step_up_row.get("id"),
+            },
             request_id=request_id,
             cur=cur,
         )
     return _format_strategy(published)
 
 
-def rollback_strategy(actor: dict, strategy_id: int, reason: str = "", request_id: str | None = None) -> dict[str, Any]:
+def rollback_strategy(
+    actor: dict,
+    strategy_id: int,
+    reason: str = "",
+    request_id: str | None = None,
+    request: Request | None = None,
+    body: dict | None = None,
+) -> dict[str, Any]:
     with get_cursor(commit=True) as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('nanshan:ai:strategy_publish'))")
         cur.execute("SELECT * FROM ai_strategy_version WHERE id = %s FOR UPDATE", (strategy_id,))
         target = cur.fetchone()
         if not target:
             raise not_found("历史策略版本不存在")
         if target["status"] in ("draft", "rejected"):
             raise bad_request("不能回滚到草稿或已驳回的策略")
+
+        step_up_row = require_admin_step_up(
+            cur,
+            request,
+            actor,
+            purpose="admin_ai_strategy_rollback",
+            target_resource=strategy_id,
+            body=body,
+        )
 
         cur.execute("UPDATE ai_strategy_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")
         cur.execute(
@@ -305,7 +358,11 @@ def rollback_strategy(actor: dict, strategy_id: int, reason: str = "", request_i
             resource_id=strategy_id,
             actor_user_id=actor["userId"],
             actor_user_no=actor.get("userNo", ""),
-            details={"versionNo": restored["version_no"], "reason": reason[:200]},
+            details={
+                "versionNo": restored["version_no"],
+                "reason": reason[:200],
+                "stepUpGrantId": step_up_row.get("id"),
+            },
             request_id=request_id,
             cur=cur,
         )
@@ -454,6 +511,57 @@ def delete_taxonomy(actor: dict, term_id: int, request_id: str | None = None) ->
     return {"id": term_id, "deleted": True}
 
 
+def publish_taxonomy_version(actor: dict, reason: str = "", request_id: str | None = None) -> dict[str, Any]:
+    """发布不可变行业词库版本快照，供策略运行时对齐使用。"""
+    with get_cursor(commit=True) as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('nanshan:ai:taxonomy_publish'))")
+        cur.execute(
+            """SELECT id, standard_term, category, relation_type, synonyms, related_terms, en_abbr, en_name
+               FROM ai_taxonomy_term
+               WHERE enabled = TRUE
+               ORDER BY id ASC"""
+        )
+        terms = [
+            {
+                "id": r["id"],
+                "standardTerm": r["standard_term"],
+                "category": r["category"],
+                "relationType": r["relation_type"],
+                "synonyms": r.get("synonyms") or [],
+                "relatedTerms": r.get("related_terms") or [],
+                "enAbbr": r.get("en_abbr") or "",
+                "enName": r.get("en_name") or "",
+            }
+            for r in (cur.fetchall() or [])
+        ]
+        ver_no = f"tax-v{datetime.now(UTC).strftime('%Y%m%d.%H%M%S')}"
+        cur.execute("UPDATE ai_taxonomy_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")
+        cur.execute(
+            """INSERT INTO ai_taxonomy_version
+               (version_no, status, terms_snapshot, change_reason, created_by, published_by, published_at)
+               VALUES (%s, 'published', %s, %s, %s, %s, NOW())
+               RETURNING id, version_no, published_at""",
+            (ver_no, Json(terms), str(reason or "词库发布")[:255], actor["userId"], actor["userId"]),
+        )
+        row = cur.fetchone()
+        audit_record(
+            "ai.taxonomy.publish",
+            "ai_taxonomy_version",
+            resource_id=row["id"],
+            actor_user_id=actor["userId"],
+            actor_user_no=actor.get("userNo", ""),
+            details={"versionNo": row["version_no"], "termCount": len(terms), "reason": str(reason or "")[:200]},
+            request_id=request_id,
+            cur=cur,
+        )
+    return {
+        "id": row["id"],
+        "versionNo": row["version_no"],
+        "termCount": len(terms),
+        "publishedAt": row["published_at"].isoformat() if hasattr(row.get("published_at"), "isoformat") else "",
+    }
+
+
 def _expand_query_terms(query: str, max_expanded: int = 4) -> dict[str, Any]:
     raw_tokens = [t.strip() for t in re.split(r"[\s,，、;；/]+", query or "") if len(t.strip()) >= 2][:6]
     expanded: list[dict[str, Any]] = []
@@ -594,6 +702,8 @@ def run_lab_single(actor: dict, body: dict, request_id: str | None = None) -> di
         )
     return {
         "runId": run_row["id"],
+        "experimentType": "recall_diagnostic",
+        "boundaryNote": "召回阶段诊断实验：验证词库扩展与 SQL 相关度权重，不包含完整 LLM 意图路由与语义重排",
         "strategy": _format_strategy(strat),
         **res,
     }
@@ -648,6 +758,8 @@ def run_lab_comparison(actor: dict, body: dict, request_id: str | None = None) -
         run_row = cur.fetchone()
     return {
         "runId": run_row["id"],
+        "experimentType": "recall_diagnostic",
+        "boundaryNote": "召回阶段诊断对照：基于同一关键词与词库比较两套权重召回差异，不包含完整 LLM 语义重排",
         "strategyA": _format_strategy(strat_a),
         "strategyB": _format_strategy(strat_b),
         **payload,
@@ -686,20 +798,26 @@ def list_lab_runs() -> dict[str, Any]:
 def record_recommendation_impression(user: dict, turn_id: str, body: dict) -> dict[str, Any]:
     uid = int(user["userId"])
     with get_cursor() as cur:
-        cur.execute("SELECT user_id, cards FROM ai_chat_turn WHERE turn_id = %s LIMIT 1", (turn_id,))
+        cur.execute(
+            """SELECT id, user_id, recommendation_id, cards
+               FROM ai_chat_turn
+               WHERE user_id = %s AND turn_id = %s
+               LIMIT 1""",
+            (uid, turn_id),
+        )
         row = cur.fetchone()
         if not row:
             raise not_found("推荐记录不存在")
-        if int(row["user_id"]) != uid:
-            raise forbidden("无权上报他人推荐曝光")
+        rec_id = row.get("recommendation_id") or (f"rec-{row['id']}" if row.get("id") is not None else turn_id)
         cnt = len(row.get("cards") or []) if isinstance(row.get("cards"), list) else int(body.get("resultCount") or 0)
     record_product_event(
         "recommendation_impression",
         actor_user_id=uid,
         target_type="ai_chat_turn",
-        metadata={"source": "ai_match", "turnId": turn_id, "resultCount": cnt},
+        target_id=row.get("id"),
+        metadata={"source": "ai_match", "turnId": turn_id, "recommendationId": rec_id, "resultCount": cnt},
     )
-    return {"recorded": True, "turnId": turn_id}
+    return {"recorded": True, "turnId": turn_id, "recommendationId": rec_id}
 
 
 def submit_recommendation_feedback(user: dict, turn_id: str, body: dict) -> dict[str, Any]:
@@ -715,35 +833,69 @@ def submit_recommendation_feedback(user: dict, turn_id: str, body: dict) -> dict
         raise bad_request("不支持的反馈原因编码")
 
     with get_cursor(commit=True) as cur:
-        cur.execute("SELECT user_id FROM ai_chat_turn WHERE turn_id = %s LIMIT 1", (turn_id,))
+        cur.execute(
+            """SELECT id, user_id, recommendation_id, cards
+               FROM ai_chat_turn
+               WHERE user_id = %s AND turn_id = %s
+               LIMIT 1""",
+            (uid, turn_id),
+        )
         turn = cur.fetchone()
         if not turn:
             raise not_found("推荐记录不存在")
-        if int(turn["user_id"]) != uid:
-            raise forbidden("无权对他人推荐提交反馈")
+        rec_id = turn.get("recommendation_id") or (f"rec-{turn['id']}" if turn.get("id") is not None else turn_id)
+
+        if result_id is not None:
+            cards = turn.get("cards") if isinstance(turn.get("cards"), list) else []
+            valid_ids = {
+                str(c.get("id") or c.get("resultId") or "")
+                for c in cards
+                if isinstance(c, dict) and (c.get("id") is not None or c.get("resultId") is not None)
+            }
+            if valid_ids and result_id not in valid_ids:
+                raise bad_request("指定 resultId 不属于当前推荐结果")
 
         cur.execute(
             """INSERT INTO ai_recommendation_feedback
-               (turn_id, user_id, result_id, feedback_type, reason_code, comment, status)
-               VALUES (%s, %s, %s, %s, %s, %s, 'pending')
+               (turn_id, recommendation_id, user_id, result_id, feedback_type, reason_code, comment, status, revision, history)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, 'pending', 1, '[]'::jsonb)
                ON CONFLICT (user_id, turn_id) DO UPDATE SET
+                 recommendation_id = EXCLUDED.recommendation_id,
                  result_id = EXCLUDED.result_id,
                  feedback_type = EXCLUDED.feedback_type,
                  reason_code = EXCLUDED.reason_code,
                  comment = EXCLUDED.comment,
+                 history = COALESCE(ai_recommendation_feedback.history, '[]'::jsonb) || jsonb_build_array(
+                     jsonb_build_object(
+                         'revision', COALESCE(ai_recommendation_feedback.revision, 1),
+                         'status', ai_recommendation_feedback.status,
+                         'rootCause', ai_recommendation_feedback.root_cause,
+                         'resolutionNote', ai_recommendation_feedback.resolution_note,
+                         'feedbackType', ai_recommendation_feedback.feedback_type,
+                         'reasonCode', ai_recommendation_feedback.reason_code
+                     )
+                 ),
+                 revision = COALESCE(ai_recommendation_feedback.revision, 1) + 1,
                  status = 'pending',
                  updated_at = NOW()
-               RETURNING id, status""",
-            (turn_id, uid, result_id, fb_type, reason_code, comment),
+               RETURNING id, status, revision""",
+            (turn_id, rec_id, uid, result_id, fb_type, reason_code, comment),
         )
         fb = cur.fetchone()
     record_product_event(
         "recommendation_feedback",
         actor_user_id=uid,
         target_type="ai_chat_turn",
-        metadata={"source": "ai_match", "turnId": turn_id, "feedbackType": fb_type, "reasonCode": reason_code},
+        target_id=turn.get("id"),
+        metadata={
+            "source": "ai_match",
+            "turnId": turn_id,
+            "recommendationId": rec_id,
+            "feedbackType": fb_type,
+            "reasonCode": reason_code,
+        },
     )
-    return {"id": fb["id"], "status": fb["status"], "turnId": turn_id}
+    return {"id": fb["id"], "status": fb["status"], "turnId": turn_id, "recommendationId": rec_id}
 
 
 def list_feedback(status: str = "", feedback_type: str = "") -> dict[str, Any]:
@@ -762,7 +914,9 @@ def list_feedback(status: str = "", feedback_type: str = "") -> dict[str, Any]:
             """SELECT f.*, t.user_message,
                       (SELECT COUNT(*) FROM ai_eval_sample s WHERE s.source_fb_id = f.id) AS sample_cnt
                FROM ai_recommendation_feedback f
-               LEFT JOIN ai_chat_turn t ON t.turn_id = f.turn_id"""
+               LEFT JOIN ai_chat_turn t
+                 ON (f.recommendation_id IS NOT NULL AND t.recommendation_id = f.recommendation_id)
+                 OR (f.recommendation_id IS NULL AND f.user_id IS NOT NULL AND t.user_id = f.user_id AND t.turn_id = f.turn_id)"""
             + where_sql
             + " ORDER BY f.created_at DESC LIMIT 100",
             params,
@@ -909,7 +1063,8 @@ def list_eval_samples() -> dict[str, Any]:
 def get_ai_funnel(days: int = 7) -> dict[str, Any]:
     window_days = max(1, min(90, int(days or 7)))
     since = datetime.now(UTC) - timedelta(days=window_days)
-    requested = completed = with_results = impressions = clicks = 0
+    requested = completed = with_results = impressions = clicks = cooperations = 0
+    data_status = "ok"
     try:
         with get_cursor() as cur:
             cur.execute(
@@ -924,7 +1079,7 @@ def get_ai_funnel(days: int = 7) -> dict[str, Any]:
                     if isinstance(cards, list) and len(cards) > 0:
                         with_results += 1
             cur.execute(
-                """SELECT event_name, COUNT(DISTINCT metadata->>'turnId') AS cnt
+                """SELECT event_name, COUNT(DISTINCT COALESCE(metadata->>'recommendationId', metadata->>'turnId')) AS cnt
                    FROM product_event
                    WHERE created_at >= %s AND event_name IN ('recommendation_impression', 'ai_result_clicked')
                    GROUP BY event_name""",
@@ -935,15 +1090,24 @@ def get_ai_funnel(days: int = 7) -> dict[str, Any]:
                     impressions = int(r["cnt"] or 0)
                 elif r["event_name"] == "ai_result_clicked":
                     clicks = int(r["cnt"] or 0)
+            cur.execute("SELECT to_regclass('ai_cooperation_attribution') AS rel")
+            if (cur.fetchone() or {}).get("rel"):
+                cur.execute(
+                    "SELECT COUNT(DISTINCT cooperation_id) AS cnt FROM ai_cooperation_attribution WHERE attributed_at >= %s",
+                    (since,),
+                )
+                cooperations = int((cur.fetchone() or {}).get("cnt") or 0)
     except Exception:
-        pass
+        data_status = "degraded"
 
     return {
         "windowDays": window_days,
+        "cohortWindowDays": window_days,
+        "dataStatus": data_status,
         "stages": [
-            {"key": "requested", "label": "发起推荐", "count": requested, "collected": True},
-            {"key": "completed", "label": "成功获得推荐", "count": completed, "collected": True},
-            {"key": "with_results", "label": "返回有效卡片", "count": with_results, "collected": True},
+            {"key": "requested", "label": "发起推荐", "count": requested, "collected": data_status == "ok"},
+            {"key": "completed", "label": "成功获得推荐", "count": completed, "collected": data_status == "ok"},
+            {"key": "with_results", "label": "返回有效卡片", "count": with_results, "collected": data_status == "ok"},
             {
                 "key": "impression",
                 "label": "实际曝光",
@@ -951,30 +1115,95 @@ def get_ai_funnel(days: int = 7) -> dict[str, Any]:
                 "collected": impressions > 0,
             },
             {"key": "clicked", "label": "点击推荐", "count": clicks if clicks > 0 else None, "collected": clicks > 0},
+            {
+                "key": "cooperation",
+                "label": "发起合作归因",
+                "count": cooperations if cooperations > 0 else None,
+                "collected": cooperations > 0,
+            },
         ],
     }
+
+
+def record_llm_usage_event(event: dict[str, Any]) -> bool:
+    """按 llm_call_id 幂等写入 LLM Token 计量事件（重复回传不重复计费）。"""
+    call_id = str(event.get("llmCallId") or "").strip()[:96]
+    if not call_id:
+        return False
+    usage_source = str(event.get("usageSource") or "unavailable").strip()
+    if usage_source not in ("provider_reported", "estimated", "unavailable"):
+        usage_source = "unavailable"
+    try:
+        with get_cursor(commit=True) as cur:
+            cur.execute(
+                """INSERT INTO ai_llm_usage_event
+                   (llm_call_id, recommendation_id, execution_id, scene, stage, provider, model,
+                    prompt_tokens, completion_tokens, cached_tokens, total_tokens, usage_source, latency_ms, status)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (llm_call_id) DO NOTHING""",
+                (
+                    call_id,
+                    event.get("recommendationId"),
+                    event.get("executionId"),
+                    str(event.get("scene") or "chat")[:32],
+                    str(event.get("stage") or "unknown")[:32],
+                    str(event.get("provider") or "")[:64],
+                    str(event.get("model") or "")[:96],
+                    event.get("promptTokens"),
+                    event.get("completionTokens"),
+                    event.get("cachedTokens"),
+                    event.get("totalTokens"),
+                    usage_source,
+                    event.get("latencyMs"),
+                    str(event.get("status") or "succeeded")[:24],
+                ),
+            )
+            return bool(cur.rowcount)
+    except Exception:
+        return False
 
 
 def get_ai_usage(days: int = 7) -> dict[str, Any]:
     window_days = max(1, min(90, int(days or 7)))
     since = datetime.now(UTC) - timedelta(days=window_days)
     chat_turns = eval_tasks = 0
+    prompt_tokens = completion_tokens = total_tokens = None
+    usage_source = "unavailable"
+    note = "当前模型网关尚未落库 provider_reported Token 账本，如实标注未采集，不估算或虚构金额。"
     try:
         with get_cursor() as cur:
             cur.execute("SELECT COUNT(*) AS c FROM ai_chat_turn WHERE created_at >= %s", (since,))
             chat_turns = int((cur.fetchone() or {}).get("c") or 0)
             cur.execute("SELECT COUNT(*) AS c FROM ai_task WHERE created_at >= %s", (since,))
             eval_tasks = int((cur.fetchone() or {}).get("c") or 0)
+            cur.execute("SELECT to_regclass('ai_llm_usage_event') AS rel")
+            if (cur.fetchone() or {}).get("rel"):
+                cur.execute(
+                    """SELECT COUNT(*) AS cnt,
+                              COALESCE(SUM(prompt_tokens), 0) AS pt,
+                              COALESCE(SUM(completion_tokens), 0) AS ct,
+                              COALESCE(SUM(total_tokens), 0) AS tt
+                       FROM ai_llm_usage_event
+                       WHERE created_at >= %s AND usage_source = 'provider_reported'""",
+                    (since,),
+                )
+                u = cur.fetchone() or {}
+                if int(u.get("cnt") or 0) > 0:
+                    usage_source = "provider_reported"
+                    prompt_tokens = int(u.get("pt") or 0)
+                    completion_tokens = int(u.get("ct") or 0)
+                    total_tokens = int(u.get("tt") or 0)
+                    note = f"已统计 {int(u['cnt'])} 次服务商实报模型调用；未配置模型单价前不估算金额。"
     except Exception:
         pass
     return {
         "windowDays": window_days,
-        "usageSource": "unavailable",
-        "note": "当前模型网关尚未落库 provider_reported Token 账本，如实标注未采集，不估算或虚构金额。",
+        "usageSource": usage_source,
+        "note": note,
         "chatTurns": chat_turns,
         "evaluationTasks": eval_tasks,
-        "promptTokens": None,
-        "completionTokens": None,
-        "totalTokens": None,
+        "promptTokens": prompt_tokens,
+        "completionTokens": completion_tokens,
+        "totalTokens": total_tokens,
         "estimatedCost": None,
     }

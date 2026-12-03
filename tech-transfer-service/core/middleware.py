@@ -104,18 +104,10 @@ _ORIG_SESSION_IS_ACTIVE = _session_is_active
 
 
 def _is_admin_role(user_id: int) -> bool:
-    """user_role 表实时 admin 判定（M8: 30s TTL 缓存，写路径主动失效）。"""
-    from db import get_cursor
+    """实时授权判定（优先 admin_user_role，仅无新授权记录时兼容旧 user_role='admin'）。"""
+    from core.rbac_enforcer import resolve_authorization_context
 
-    def _query() -> bool:
-        with get_cursor() as cur:
-            cur.execute(
-                "SELECT 1 FROM user_role WHERE user_id = %s AND role_code = 'admin'",
-                (user_id,),
-            )
-            return cur.fetchone() is not None
-
-    return bool(auth_cache.cached(("admin_role", user_id), _query))
+    return resolve_authorization_context(user_id) is not None
 
 
 def _org_admin_info(user_id: int) -> tuple[list[int], bool]:
@@ -278,19 +270,30 @@ async def json_body(request: Request) -> dict[str, Any]:
 
 
 def admin_identity(request: Request) -> dict[str, Any]:
-    """管理端依赖：登录 + user_role 表实时校验 admin 角色。
+    """管理端依赖：登录 + 统一 RBAC 授权上下文 + 全量路由权限门禁。"""
+    from core.errors import TT_ADMIN_40301
+    from core.rbac_enforcer import enforce_route_permission, resolve_authorization_context
 
-    不信任 JWT 内 roles 快照（角色变更后旧 token 立即失效），
-    每次请求查库判定 —— 06 §授权：RBAC（user_role）+ TT_ADMIN_40301。
-    M8: 查库结果 30s TTL 缓存，角色授予/撤销写路径调用 auth_cache.invalidate_user()。
-    """
     user = identity(request)
-    if not _is_admin_role(user["userId"]):
-        from core.errors import TT_ADMIN_40301
-
+    ctx = resolve_authorization_context(user["userId"])
+    if ctx is None:
         code, message, status = TT_ADMIN_40301
         raise BizError(code, message, status)
-    return user
+
+    route = request.scope.get("route")
+    path_template = getattr(route, "path", None)
+    if path_template and path_template.startswith("/api/tech-transfer/v1/admin"):
+        enforce_route_permission(ctx, request.method, path_template)
+
+    return {
+        **user,
+        "roleCode": ctx.role_code,
+        "permissions": sorted(ctx.permissions),
+        "dataScope": ctx.data_scope,
+        "isSuperAdmin": ctx.is_super_admin,
+        "authorizationVersion": ctx.authorization_version,
+        "organizationIds": list(ctx.organization_ids),
+    }
 
 
 def org_admin_identity(request: Request) -> dict[str, Any]:
@@ -315,21 +318,45 @@ def org_admin_identity(request: Request) -> dict[str, Any]:
 
 
 def backend_identity(request: Request) -> dict[str, Any]:
-    """后台内容管理访问身份（admin 路由 scope 契约）。
-
-    - 平台管理员（user_role.role_code='admin'）：isPlatformAdmin=True，全平台范围；
-    - 机构管理员：isPlatformAdmin=False，orgId 限本机构（内容 scope 过滤）。
-
-    机构管理员身份来自 organization_membership(role='admin', status='active')
-    实时查库——不使用 user_role 表达机构权限（与 org_admin_identity 同源）。
-    """
-    user = identity(request)
+    """后台内容管理访问身份（admin 路由 scope 契约 + RBAC 权限门禁）。"""
     from core.errors import TT_ADMIN_40301
+    from core.rbac_enforcer import enforce_route_permission, resolve_authorization_context
 
-    org_ids, is_system_admin = _org_admin_info(user["userId"])
-    if is_system_admin:
-        return {**user, "isPlatformAdmin": True, "orgId": None}
+    user = identity(request)
+    ctx = resolve_authorization_context(user["userId"])
+    if ctx is not None:
+        route = request.scope.get("route")
+        path_template = getattr(route, "path", None)
+        if path_template and path_template.startswith("/api/tech-transfer/v1/admin"):
+            enforce_route_permission(ctx, request.method, path_template)
+        if ctx.data_scope == "all" or ctx.is_super_admin:
+            return {
+                **user,
+                "isPlatformAdmin": True,
+                "orgId": None,
+                "roleCode": ctx.role_code,
+                "permissions": sorted(ctx.permissions),
+                "dataScope": ctx.data_scope,
+                "isSuperAdmin": ctx.is_super_admin,
+            }
+        if ctx.data_scope == "org":
+            if not ctx.organization_ids:
+                code, _msg, status = TT_ADMIN_40301
+                raise BizError(code, "当前机构范围授权无效：未绑定活跃机构", status)
+            return {
+                **user,
+                "isPlatformAdmin": False,
+                "orgId": ctx.organization_ids[0],
+                "orgIds": list(ctx.organization_ids),
+                "roleCode": ctx.role_code,
+                "permissions": sorted(ctx.permissions),
+                "dataScope": ctx.data_scope,
+                "isSuperAdmin": False,
+            }
+        code, _msg, status = TT_ADMIN_40301
+        raise BizError(code, "仅个人范围授权禁止访问机构/平台内容管理", status)
 
+    org_ids, _is_system_admin = _org_admin_info(user["userId"])
     if org_ids:
         return {
             **user,
