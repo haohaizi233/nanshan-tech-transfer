@@ -37,7 +37,12 @@ async function dismissNotice(page) {
 function watchErrors(page, errors, requests) {
   page.on('pageerror', error => errors.push(error.name))
   page.on('console', message => {
-    if (/^\[(app errorHandler|unhandledrejection)\]/.test(message.text())) errors.push('uncaught browser exception')
+    if (/^\[(app errorHandler|unhandledrejection)\]/.test(message.text())) {
+      const summary = message.text().split('\n', 1)[0]
+        .replaceAll(password || '___', '[redacted]')
+        .replace(/\beyJ[\w.-]+/g, '[redacted]')
+      errors.push(summary.slice(0, 240))
+    }
   })
   page.on('response', response => {
     const path = new URL(response.url()).pathname
@@ -102,6 +107,22 @@ test('real admin publishes configuration, strategy and taxonomy and revokes a re
     await dismissNotice(page)
     await expect(page.locator('.ver-list').getByText('生效中')).toHaveCount(1)
 
+    const later = await waitForWrite(page, '/admin/ai/strategies',
+      () => page.getByRole('button', { name: '+ 复制为草稿' }).click(), 201)
+    await dismissNotice(page)
+    await waitForWrite(page, `/admin/ai/strategies/${later.id}/publish`, async () => {
+      await page.getByRole('button', { name: '发布生效', exact: true }).click()
+      await authorize(page, '发布 AI 推荐策略二次认证')
+    })
+    await dismissNotice(page)
+    const original = page.locator('.ver-item').filter({ hasText: published.versionNo })
+    await original.click()
+    await waitForWrite(page, `/admin/ai/strategies/${published.id}/rollback`, async () => {
+      await page.getByRole('button', { name: '回滚至此版本' }).click()
+      await authorize(page, '回滚 AI 推荐策略二次认证')
+    })
+    await expect(original.getByText('生效中')).toBeVisible()
+
     await page.getByRole('button', { name: '行业术语词库' }).click()
     await page.getByRole('button', { name: '+ 新增术语' }).click()
     const taxDialog = page.getByRole('dialog', { name: '新增术语' })
@@ -110,6 +131,21 @@ test('real admin publishes configuration, strategy and taxonomy and revokes a re
     const taxonomy = await waitForWrite(page, '/admin/ai/taxonomy/publish', async () => {
       await page.getByRole('button', { name: '发布词库', exact: true }).click()
       await authorize(page, '发布行业词库二次认证')
+    })
+    await dismissNotice(page)
+    await expect(page.getByText(`线上版本 ${taxonomy.versionNo}`, { exact: false })).toBeVisible()
+
+    await page.getByRole('button', { name: '+ 新增术语' }).click()
+    await taxDialog.locator('input').first().fill('后续词库版本')
+    await waitForWrite(page, '/admin/ai/taxonomy', () => taxDialog.getByRole('button', { name: '保存', exact: true }).click(), 201)
+    await waitForWrite(page, '/admin/ai/taxonomy/publish', async () => {
+      await page.getByRole('button', { name: '发布词库', exact: true }).click()
+      await authorize(page, '发布行业词库二次认证')
+    })
+    await dismissNotice(page)
+    await waitForWrite(page, `/admin/ai/taxonomy/versions/${taxonomy.id}/rollback`, async () => {
+      await page.getByRole('listitem').filter({ hasText: taxonomy.versionNo }).getByRole('button', { name: '回滚' }).click()
+      await authorize(page, '回滚行业词库二次认证')
     })
     await dismissNotice(page)
     await expect(page.getByText(`线上版本 ${taxonomy.versionNo}`, { exact: false })).toBeVisible()
@@ -142,6 +178,14 @@ test('real admin publishes configuration, strategy and taxonomy and revokes a re
       const record = await (await page.request.get(`${api}/admin/ai/recommendations/${recommendationId}`, { headers: admin })).json()
       expect(record.data.strategyVersion).toBe(published.versionNo)
       expect(record.data.taxonomyVersion).toBe(taxonomy.versionNo)
+
+      const syncChat = await reader.request.post(`${api}/ai/chat`, {
+        headers: readerHeaders, data: { message: '随便说点什么听听', turnId: 'browser-sync-usage' },
+      })
+      expect(syncChat.status()).toBe(200)
+      const usage = await (await page.request.get(`${api}/admin/ai/usage`, { headers: admin })).json()
+      expect(usage.data.reportedCalls).toBeGreaterThan(0)
+      expect(usage.data.totalTokens).toBeGreaterThan(0)
 
       await reader.goto('/admin/ai/strategy')
       const action = `/admin/system/administrators/${restricted.userId}/disable`

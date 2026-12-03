@@ -628,7 +628,7 @@ class Scenarios:
 
 def run_admin_browser(log_dir):
     """Run Playwright against the built admin and the same live runtime chain."""
-    from secrets import token_urlsafe
+    from secrets import randbits, token_urlsafe
 
     import psycopg2
 
@@ -643,7 +643,10 @@ def run_admin_browser(log_dir):
         conn.cursor() as cur,
     ):
         for username, role in (("e2e_admin", "super_admin"), ("e2e_reader", None)):
-            cur.execute("INSERT INTO app_user(user_no) VALUES (%s) RETURNING id", (username,))
+            cur.execute(
+                "INSERT INTO app_user(id,user_no) VALUES (%s,%s) RETURNING id",
+                (randbits(42) + 100_000, username),
+            )
             uid = cur.fetchone()[0]
             cur.execute(
                 "INSERT INTO user_credential (user_id,username,password_hash,password_configured) "
@@ -694,6 +697,10 @@ def main():
             "LLM_API_KEY": "e2e-key",
             "LLM_MODEL": "fake-model",
             "LLM_VERIFY_SSL": "false",
+            "LLM_FALLBACK_URL": "",
+            "LLM_FALLBACK_KEY": "",
+            "LLM_FALLBACK_MODEL": "",
+            "AI_LLM_USAGE_SPOOL": str(log_dir / f"e2e-usage-{time.time_ns()}.sqlite3"),
             "AI_INTERNAL_SERVICE_KEY": SERVICE_KEY,
             "AI_PUBLIC_API_KEY": SERVICE_KEY,
         }

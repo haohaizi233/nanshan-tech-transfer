@@ -226,7 +226,10 @@ async function doRequest(url, { method, body, extraHeaders, skipAuthRefresh, sig
     }
   }
 
-  const payload = await resp.json().catch(() => ({}))
+  const payload = await resp.json().catch(error => {
+    if (error?.name === 'AbortError') throw error
+    return {}
+  })
   if (!resp.ok || payload.code !== 0) {
     if (resp.status === 403 && url.pathname.startsWith(`${BASE}/admin/`) && !url.pathname.endsWith('/me/permissions')) {
       window.dispatchEvent(new Event('nanshan-admin-permissions-denied'))

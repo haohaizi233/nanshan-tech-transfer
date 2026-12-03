@@ -2,7 +2,7 @@
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client'
-import { adminPermissionContext, invalidateAdminAccess, refreshAdminAccess } from '../utils/adminAccess'
+import { adminPermissionContext, canAdmin, invalidateAdminAccess, refreshAdminAccess } from '../utils/adminAccess'
 import { PERMISSION_STATES, canAccessAdminPath, firstAccessibleAdminPath } from '../utils/adminPermissions'
 
 import AdminSidebar from '../components/layout/AdminSidebar.vue'
@@ -31,7 +31,7 @@ let notificationTimer = null
 let permissionsTimer = null
 let notificationInFlight = false
 const refreshNotification = async () => {
-  if (notificationInFlight) return
+  if (notificationInFlight || (!canAdmin('business.read') && !adminPermissionContext.value.legacyOrganization)) return
   notificationInFlight = true
   try { notification.value = await api('/admin/notifications/summary') } catch (e) { console.warn('[admin notification]', e) }
   finally { notificationInFlight = false }
