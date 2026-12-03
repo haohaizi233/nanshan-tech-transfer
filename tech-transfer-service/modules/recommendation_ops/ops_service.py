@@ -15,6 +15,7 @@ from fastapi import Request
 from psycopg2.extras import Json
 
 from core.errors import bad_request, conflict, not_found
+from core.strategy_runtime import compute_params_hash
 from db import get_cursor
 from modules.ai.privacy_sanitize import sanitize_text
 from modules.analytics.service import record_product_event
@@ -167,12 +168,16 @@ def validate_strategy_params(raw: Any) -> tuple[bool, list[str], dict[str, Any]]
 
 
 def _format_strategy(r: dict[str, Any]) -> dict[str, Any]:
+    params = r.get("params") or {}
+    valid, _, normalized = validate_strategy_params(params)
     return {
         "id": r["id"],
+        "strategyId": r["id"],
         "versionNo": r["version_no"],
         "name": r["name"],
         "status": r["status"],
-        "params": r.get("params") or {},
+        "params": params,
+        "paramsHash": compute_params_hash(normalized) if valid else None,
         "changeReason": r.get("change_reason") or "",
         "publishedAt": r["published_at"].isoformat() if hasattr(r.get("published_at"), "isoformat") else None,
         "createdAt": r["created_at"].isoformat() if hasattr(r.get("created_at"), "isoformat") else "",
@@ -259,8 +264,6 @@ def publish_strategy(
     request: Request | None = None,
     body: dict | None = None,
 ) -> dict[str, Any]:
-    from modules.recommendation_ops.strategy_runtime import compute_params_hash
-
     with get_cursor(commit=True) as cur:
         cur.execute("SELECT pg_advisory_xact_lock(hashtext('nanshan:ai:strategy_publish'))")
         cur.execute("SELECT * FROM ai_strategy_version WHERE id = %s FOR UPDATE", (strategy_id,))
@@ -271,11 +274,11 @@ def publish_strategy(
             return _format_strategy(target)
 
         expected_active = str((body or {}).get("expectedActiveVersion") or "").strip()
-        if expected_active:
-            cur.execute("SELECT version_no FROM ai_strategy_version WHERE status = 'published' LIMIT 1")
-            cur_pub = cur.fetchone()
-            if not cur_pub or cur_pub["version_no"] != expected_active:
-                raise conflict("当前生效策略版本已发生变化，请刷新后重试")
+        cur.execute("SELECT version_no FROM ai_strategy_version WHERE status = 'published' LIMIT 1")
+        cur_pub = cur.fetchone()
+        active_version = cur_pub["version_no"] if cur_pub else ""
+        if active_version != expected_active:
+            raise conflict("当前生效策略版本已发生变化，请刷新后重试")
 
         ok, errs, cleaned_params = validate_strategy_params(target.get("params") or {})
         if not ok:
@@ -288,7 +291,7 @@ def publish_strategy(
             actor,
             purpose="admin_ai_strategy_publish",
             target_resource=strategy_id,
-            body=body,
+            body={**(body or {}), "expectedActiveVersion": active_version, "paramsHash": params_hash},
         )
 
         cur.execute("UPDATE ai_strategy_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")

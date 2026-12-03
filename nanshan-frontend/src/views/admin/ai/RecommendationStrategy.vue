@@ -36,6 +36,7 @@ const testQuery = ref('')
 const testResult = ref(null)
 
 const selectedStrategy = computed(() => strategies.value.find((s) => s.id === selectedId.value) || null)
+const publishedStrategy = computed(() => strategies.value.find((s) => s.status === 'published') || null)
 const canEditSelected = computed(() => selectedStrategy.value && ['draft', 'testing'].includes(selectedStrategy.value.status))
 
 const selectStrategy = (s) => {
@@ -105,30 +106,37 @@ const saveDraft = async () => {
 }
 
 const publishSelected = async () => {
-  if (!selectedStrategy.value) return
+  if (saving.value || !canEditSelected.value) return
+  const draft = selectedStrategy.value
+  if (!draft.paramsHash) {
+    await alertDialog('草稿参数校验未通过，请保存或刷新草稿后重试')
+    return
+  }
+  const requestPayload = {
+    expectedActiveVersion: publishedStrategy.value?.versionNo || '',
+    paramsHash: draft.paramsHash
+  }
+  const reason = formReason.value || '策略审核发布'
+  saving.value = true
   try {
     const { stepUpGrant } = await requestAdminStepUp({
       purpose: 'admin_ai_strategy_publish',
-      targetResource: String(selectedStrategy.value.id),
+      targetResource: String(draft.strategyId),
       title: '发布 AI 推荐策略二次认证',
-      description: `确认发布策略 ${selectedStrategy.value.versionNo}？发布后将立即影响线上 AI 推荐。`,
-      requestPayload: {
-        expectedActiveVersion: publishedStrategy.value?.versionNo || '',
-        paramsHash: selectedStrategy.value.paramsHash || ''
-      }
+      description: `确认发布已保存的策略 ${draft.versionNo}？发布后将立即影响线上 AI 推荐。`,
+      requestPayload
     })
-    await api(`/admin/ai/strategies/${selectedStrategy.value.id}/publish`, {
+    await api(`/admin/ai/strategies/${draft.strategyId}/publish`, {
       method: 'POST',
       headers: { 'X-Step-Up-Grant': stepUpGrant },
-      body: {
-        reason: formReason.value || '策略审核发布',
-        expectedActiveVersion: publishedStrategy.value?.versionNo || undefined
-      }
+      body: { ...requestPayload, reason }
     })
     await loadAll()
     await alertDialog('策略已发布生效')
   } catch (err) {
     if (!err?.cancelled) await alertDialog(err.message || '发布失败')
+  } finally {
+    saving.value = false
   }
 }
 
@@ -241,7 +249,7 @@ onMounted(loadAll)
           </div>
           <div class="head-actions">
             <button v-if="canEditSelected" type="button" class="default-btn" :disabled="saving" @click="saveDraft">保存草稿</button>
-            <button v-if="canEditSelected" type="button" class="primary-btn" @click="publishSelected">发布生效</button>
+            <button v-if="canEditSelected" type="button" class="primary-btn" :disabled="saving" @click="publishSelected">发布生效</button>
             <button v-if="selectedStrategy.status === 'retired'" type="button" class="default-btn" @click="rollbackTo(selectedStrategy)">回滚至此版本</button>
           </div>
         </div>

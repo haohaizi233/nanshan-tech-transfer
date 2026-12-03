@@ -118,3 +118,45 @@ def test_explicit_self_scope_does_not_inherit_org_membership():
     scope = resolve_resource_scope({"userId": 4, "dataScope": "self", "organizationIds": [101]})
     assert scope.data_scope == "self"
     assert not scope.organization_ids
+
+
+def test_strategy_publish_binds_live_draft_params(authenticated_admin):
+    client = authenticated_admin
+    path = f"{API}/admin/ai/strategies"
+    response = client.post(path, json={"name": "Release draft", "params": {"defaultTopK": 3}})
+    assert response.status_code == 201, response.text
+    draft = response.json()["data"]
+    response = client.get(path)
+    assert response.status_code == 200
+    active = next((s["versionNo"] for s in response.json()["data"]["list"] if s["status"] == "published"), "")
+
+    def publish(current, change_after_grant=False):
+        payload = {"expectedActiveVersion": active, "paramsHash": current["paramsHash"]}
+        digest = compute_admin_request_digest("admin_ai_strategy_publish", payload)
+        verify = client.post(
+            VERIFY,
+            json={
+                "purpose": "admin_ai_strategy_publish",
+                "method": "password",
+                "currentPassword": PASSWORD,
+                "targetResource": str(current["id"]),
+                "requestDigest": digest,
+            },
+        )
+        assert verify.status_code == 200, verify.text
+        if change_after_grant:
+            changed = client.patch(f"{path}/{draft['id']}", json={"params": {"defaultTopK": 4}})
+            assert changed.status_code == 200, changed.text
+        return client.post(
+            f"{path}/{current['id']}/publish",
+            json=payload,
+            headers={"X-Step-Up-Grant": verify.json()["data"]["stepUpGrant"]},
+        )
+
+    assert publish(draft, change_after_grant=True).status_code == 403
+    current = next(s for s in client.get(path).json()["data"]["list"] if s["id"] == draft["id"])
+    assert current["status"] == "draft"
+    assert current["paramsHash"] != draft["paramsHash"]
+    published = publish(current)
+    assert published.status_code == 200, published.text
+    assert published.json()["data"]["status"] == "published"
