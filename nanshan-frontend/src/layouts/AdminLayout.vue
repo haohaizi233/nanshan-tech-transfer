@@ -136,8 +136,4 @@ const toggleSidebar = () => {
     radial-gradient(ellipse at 66% 92%, #cfe2ff 0%, transparent 64%),
     linear-gradient(135deg, #edf4fe, #e4edfc);
 }
-
-:global(html:has(.admin-layout)) {
-  scrollbar-gutter: auto;
-}
 </style>
