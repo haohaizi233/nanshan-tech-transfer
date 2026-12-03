@@ -221,6 +221,13 @@ jobs:
 
       - name: full-regression
         working-directory: tech-transfer-service
+        env:
+          AI_CHAT_TEST_DATABASE_URL: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
+          SMS_TEST_POSTGRES_DSN: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
+          SMS_TEST_POSTGRES: "1"
+          SMS_TEST_REDIS_URL: redis://127.0.0.1:6379/11
+          REDIS_ENABLED: "true"
+          REDIS_URL: redis://127.0.0.1:6379/10
         run: |
           set +e
           pytest --cov=. --cov-report=xml --cov-report=term-missing --cov-fail-under=75 --tb=long --junit-xml=junit.xml -q 2>&1 | tee /tmp/pytest_output.txt

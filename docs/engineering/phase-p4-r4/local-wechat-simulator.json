@@ -1,0 +1,21 @@
+{
+  "codeCommit": "5cdef6131a229c9bc7214c40985ecba2f58e46ae",
+  "environment": "WeChat DevTools 2.02.2609240 simulator with isolated API, Agent, Worker, PostgreSQL and Fake LLM",
+  "date": "2026-12-03",
+  "checks": [
+    "recommendation",
+    "history restoration",
+    "impression with repeat deduplication",
+    "click",
+    "cooperation",
+    "strict funnel"
+  ],
+  "schema": "047",
+  "persistedCounts": {
+    "mpWeixinImpression": 1,
+    "click": 1,
+    "attributedCooperation": 1,
+    "cooperationIntent": 1
+  },
+  "status": "PASS"
+}
