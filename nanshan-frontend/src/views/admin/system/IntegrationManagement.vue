@@ -128,16 +128,6 @@ onMounted(loadList)
 
 <template>
   <div class="integrations-page" :aria-busy="loading">
-    <header class="integration-hero">
-      <span class="hero-icon" aria-hidden="true"></span>
-      <div>
-        <h1>第三方服务</h1>
-        <p>配置与管理系统所依赖的第三方服务，包括短信、邮件、身份认证、AI 服务、缓存与存储等。</p>
-      </div>
-    </header>
-
-    <slot name="module-navigation" />
-
     <p v-if="loadError" class="page-message" role="alert">{{ loadError }}</p>
     <section v-if="cards.length" class="cards-grid" aria-label="第三方服务列表">
       <article v-for="item in cards" :key="item.id" class="service-card" :class="item.id" :style="{ '--art-index': item.icon ?? 0 }">
@@ -216,55 +206,16 @@ onMounted(loadList)
   --service-ink: #101d3b;
   --service-muted: #3b5279;
   position: relative;
-  padding: 0 22px 0 30px;
+  padding: 0;
   color: var(--service-ink);
 }
 
-.integration-hero {
-  display: flex;
-  align-items: flex-start;
-  gap: 19px;
-  min-height: 129px;
-  margin-right: -22px;
-  padding: 30px min(27%, 400px) 26px 14px;
-  background: url('../../../assets/integrations/server-hero.png') right 19px top -4px / 475px 167px no-repeat;
-}
-
-.integration-hero h1 {
-  margin: 0 0 5px;
-  color: #0a1c45;
-  font-size: 29px;
-  line-height: 1.22;
-}
-
-.integration-hero p {
-  margin: 0;
-  color: #3a5685;
-  font-size: 15px;
-  line-height: 1.6;
-}
-
-.hero-icon {
-  flex: 0 0 58px;
-  height: 58px;
-  margin-top: 3px;
-  border-radius: 14px;
-  background: linear-gradient(150deg, #2b9dff, #0860f3);
-  box-shadow: 0 6px 11px #3679eb37, inset 0 1px 1px #b9e1ff99;
-}
-
-.hero-icon::before,
 .setup-icon::before {
   content: '';
   display: block;
-  width: 35px;
-  height: 35px;
+  width: 20px;
+  height: 20px;
   margin: auto;
-  background: url('../../../assets/integrations/service-icons.png') -210px 0 / 245px 35px no-repeat;
-}
-
-.hero-icon::before {
-  margin-top: 11px;
 }
 
 .cards-grid {
@@ -678,7 +629,5 @@ onMounted(loadList)
 
 @media (max-width: 1170px) {
   .cards-grid { grid-template-columns: 1fr; }
-  .integration-hero { background-size: 360px auto; }
-  .integration-hero p { max-width: 500px; }
 }
 </style>
