@@ -126,6 +126,7 @@ class StepUpChallengeRequest(RequestBody):
     targetContact: str | None = Field(None, max_length=128)
     targetResource: str | None = Field(None, max_length=128)
     requestDigest: str | None = Field(None, max_length=128)
+    operation: dict[str, Any] | None = None
 
 
 class StepUpVerifyRequest(RequestBody):
@@ -138,6 +139,14 @@ class StepUpVerifyRequest(RequestBody):
     targetContact: str | None = Field(None, max_length=128)
     targetResource: str | None = Field(None, max_length=128)
     requestDigest: str | None = Field(None, max_length=128)
+    operation: dict[str, Any] | None = None
+
+
+class AdminStepUpPrepareRequest(RequestBody):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    purpose: StepUpPurpose
+    targetResource: str = Field(..., max_length=128)
+    operation: dict[str, Any] = Field(default_factory=dict)
 
 
 # ── me ──────────────────────────────────────────────────────

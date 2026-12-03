@@ -305,6 +305,12 @@ def update_role(
             purpose="admin_role_update",
             target_resource=clean_code,
             body=body,
+            operation_context={
+                "previousRole": dict(role),
+                "name": name,
+                "description": description,
+                "permissions": sorted(set(perms)),
+            },
         )
 
         cur.execute(
@@ -531,12 +537,12 @@ def grant_administrator(
 
         if raw_user.isdigit():
             cur.execute(
-                "SELECT id, user_no, status, deleted_at FROM app_user WHERE id = %s",
+                "SELECT id, user_no, status, deleted_at FROM app_user WHERE id = %s FOR SHARE",
                 (int(raw_user),),
             )
         else:
             cur.execute(
-                "SELECT id, user_no, status, deleted_at FROM app_user WHERE user_no = %s",
+                "SELECT id, user_no, status, deleted_at FROM app_user WHERE user_no = %s FOR SHARE",
                 (raw_user,),
             )
         target = cur.fetchone()
@@ -558,6 +564,11 @@ def grant_administrator(
             purpose="admin_grant",
             target_resource=target_id,
             body=body,
+            operation_context={
+                "role": dict(role_row),
+                "dataScope": data_scope,
+                "department": department,
+            },
         )
 
         cur.execute(
@@ -653,6 +664,12 @@ def update_administrator(
             purpose="admin_update",
             target_resource=target_id,
             body=body,
+            operation_context={
+                "previousGrant": dict(existing),
+                "role": dict(role_row),
+                "dataScope": data_scope,
+                "department": department,
+            },
         )
 
         cur.execute(
@@ -720,6 +737,7 @@ def disable_administrator(
             purpose="admin_disable",
             target_resource=target_id,
             body=body,
+            operation_context=dict(existing),
         )
 
         cur.execute(
@@ -776,6 +794,7 @@ def enable_administrator(
             purpose="admin_enable",
             target_resource=target_id,
             body=body,
+            operation_context=dict(existing),
         )
 
         cur.execute(
@@ -811,7 +830,7 @@ def revoke_administrator_sessions(
     body: dict | None = None,
 ) -> dict[str, Any]:
     with get_cursor(commit=True) as cur:
-        cur.execute("SELECT user_id, role_code FROM admin_user_role WHERE user_id = %s FOR UPDATE", (target_id,))
+        cur.execute("SELECT * FROM admin_user_role WHERE user_id = %s FOR UPDATE", (target_id,))
         existing = cur.fetchone()
         if not existing:
             raise not_found("管理员授权记录不存在")
@@ -827,6 +846,7 @@ def revoke_administrator_sessions(
             purpose="admin_revoke_sessions",
             target_resource=target_id,
             body=body,
+            operation_context=dict(existing),
         )
         _revoke_tokens_and_cache(cur, target_id)
         audit_record(

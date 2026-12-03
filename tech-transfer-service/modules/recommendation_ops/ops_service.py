@@ -294,13 +294,22 @@ def publish_strategy(
             raise bad_request("策略参数校验未通过：" + "；".join(errs))
         params_hash = compute_params_hash(cleaned_params)
 
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('nanshan:ai:taxonomy_publish'))")
+        cur.execute("SELECT version_no, content_hash FROM ai_taxonomy_version WHERE status = 'published'")
+        taxonomy = cur.fetchone()
         step_up_row = require_admin_step_up(
             cur,
             request,
             actor,
             purpose="admin_ai_strategy_publish",
             target_resource=strategy_id,
-            body={**(body or {}), "expectedActiveVersion": active_version, "paramsHash": params_hash},
+            body=body,
+            operation_context={
+                "activeVersion": active_version,
+                "paramsHash": params_hash,
+                "taxonomy": dict(taxonomy) if taxonomy else None,
+                "evaluationEvidence": target.get("eval_evidence"),
+            },
         )
 
         cur.execute("UPDATE ai_strategy_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")
@@ -349,6 +358,8 @@ def rollback_strategy(
         if target["status"] in ("draft", "rejected"):
             raise bad_request("不能回滚到草稿或已驳回的策略")
 
+        cur.execute("SELECT version_no FROM ai_strategy_version WHERE status = 'published'")
+        active = cur.fetchone()
         step_up_row = require_admin_step_up(
             cur,
             request,
@@ -356,6 +367,12 @@ def rollback_strategy(
             purpose="admin_ai_strategy_rollback",
             target_resource=strategy_id,
             body=body,
+            operation_context={
+                "targetVersion": target["version_no"],
+                "targetParams": target.get("params"),
+                "evaluationEvidence": target.get("eval_evidence"),
+                "activeVersion": active["version_no"] if active else None,
+            },
         )
 
         cur.execute("UPDATE ai_strategy_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")
@@ -612,6 +629,7 @@ def diff_taxonomy_draft_vs_published() -> dict[str, Any]:
         )
         return {
             "publishedVersion": pub_version,
+            "draftContentHash": _taxonomy_content_hash(draft_terms),
             "draftCount": len(draft_terms),
             "publishedCount": len(pub_terms),
             "added": added,
@@ -639,17 +657,17 @@ def publish_taxonomy_version(
         if expected_active_version is not None and str(expected_active_version).strip() != (active_ver or ""):
             raise conflict("当前线上词库版本已变更，请刷新差异后再发布")
 
+        cur.execute("LOCK TABLE ai_taxonomy_term IN SHARE MODE")
         terms = _taxonomy_snapshot_terms(cur)
         content_hash = _taxonomy_content_hash(terms)
-        payload_for_step_up = dict(body or {})
-        payload_for_step_up.setdefault("contentHash", content_hash)
         step_up_row = require_admin_step_up(
             cur,
             request,
             actor,
             purpose="admin_ai_taxonomy_publish",
             target_resource="taxonomy",
-            body=payload_for_step_up,
+            body=body,
+            operation_context={"activeVersion": active_ver, "contentHash": content_hash},
         )
 
         ver_no = f"tax-v{datetime.now(UTC).strftime('%Y%m%d.%H%M%S')}"
@@ -706,6 +724,8 @@ def rollback_taxonomy_version(
         target = cur.fetchone()
         if not target:
             raise not_found("目标词库版本不存在")
+        cur.execute("SELECT version_no FROM ai_taxonomy_version WHERE status = 'published'")
+        active = cur.fetchone()
         step_up_row = require_admin_step_up(
             cur,
             request,
@@ -713,6 +733,11 @@ def rollback_taxonomy_version(
             purpose="admin_ai_taxonomy_rollback",
             target_resource=version_id,
             body=body,
+            operation_context={
+                "targetVersion": target["version_no"],
+                "contentHash": _taxonomy_content_hash(target.get("terms_snapshot") or []),
+                "activeVersion": active["version_no"] if active else None,
+            },
         )
         cur.execute("UPDATE ai_taxonomy_version SET status = 'retired', updated_at = NOW() WHERE status = 'published'")
         cur.execute(
@@ -1353,7 +1378,8 @@ def get_ai_usage(days: int = 7) -> dict[str, Any]:
     window_days = max(1, min(90, int(days or 7)))
     since = datetime.now(UTC) - timedelta(days=window_days)
     chat_turns = eval_tasks = 0
-    total_calls = succeeded_calls = failed_calls = reported_calls = 0
+    total_calls = succeeded_calls = failed_calls = reported_calls = unknown_calls = 0
+    data_status = "unavailable"
     prompt_tokens = completion_tokens = cached_tokens = total_tokens = None
     usage_source = "unavailable"
     by_model: list[dict[str, Any]] = []
@@ -1370,27 +1396,30 @@ def get_ai_usage(days: int = 7) -> dict[str, Any]:
                 cur.execute(
                     """SELECT COUNT(*) AS total_calls,
                               COUNT(*) FILTER (WHERE status = 'succeeded') AS ok_calls,
-                              COUNT(*) FILTER (WHERE status <> 'succeeded') AS err_calls,
+                              COUNT(*) FILTER (WHERE status = 'failed') AS err_calls,
+                              COUNT(*) FILTER (WHERE status NOT IN ('succeeded', 'failed')) AS unknown_calls,
                               COUNT(*) FILTER (WHERE usage_source = 'provider_reported') AS rep_calls,
-                              COALESCE(SUM(prompt_tokens) FILTER (WHERE usage_source = 'provider_reported'), 0) AS pt,
-                              COALESCE(SUM(completion_tokens) FILTER (WHERE usage_source = 'provider_reported'), 0) AS ct,
-                              COALESCE(SUM(cached_tokens) FILTER (WHERE usage_source = 'provider_reported'), 0) AS cat,
-                              COALESCE(SUM(total_tokens) FILTER (WHERE usage_source = 'provider_reported'), 0) AS tt
+                              SUM(prompt_tokens) FILTER (WHERE usage_source = 'provider_reported') AS pt,
+                              SUM(completion_tokens) FILTER (WHERE usage_source = 'provider_reported') AS ct,
+                              SUM(cached_tokens) FILTER (WHERE usage_source = 'provider_reported') AS cat,
+                              SUM(total_tokens) FILTER (WHERE usage_source = 'provider_reported') AS tt
                        FROM ai_llm_usage_event
                        WHERE created_at >= %s""",
                     (since,),
                 )
                 u = cur.fetchone() or {}
+                data_status = "ok"
                 total_calls = int(u.get("total_calls") or 0)
                 succeeded_calls = int(u.get("ok_calls") or 0)
                 failed_calls = int(u.get("err_calls") or 0)
+                unknown_calls = int(u.get("unknown_calls") or 0)
                 reported_calls = int(u.get("rep_calls") or 0)
                 if reported_calls > 0:
                     usage_source = "provider_reported"
-                    prompt_tokens = int(u.get("pt") or 0)
-                    completion_tokens = int(u.get("ct") or 0)
-                    cached_tokens = int(u.get("cat") or 0)
-                    total_tokens = int(u.get("tt") or 0)
+                    prompt_tokens = int(u["pt"]) if u.get("pt") is not None else None
+                    completion_tokens = int(u["ct"]) if u.get("ct") is not None else None
+                    cached_tokens = int(u["cat"]) if u.get("cat") is not None else None
+                    total_tokens = int(u["tt"]) if u.get("tt") is not None else None
                     note = f"已统计 {reported_calls} 次服务商实报模型调用（总调用 {total_calls} 次）；未配置模型单价前不估算金额。"
                 elif total_calls > 0:
                     note = f"已记录 {total_calls} 次模型调用，但服务商未返回 Token 明细（usageSource=unavailable）。"
@@ -1398,7 +1427,7 @@ def get_ai_usage(days: int = 7) -> dict[str, Any]:
                 cur.execute(
                     """SELECT model, COUNT(*) AS calls,
                               COUNT(*) FILTER (WHERE status = 'succeeded') AS ok_calls,
-                              COALESCE(SUM(total_tokens) FILTER (WHERE usage_source = 'provider_reported'), 0) AS tokens,
+                              SUM(total_tokens) FILTER (WHERE usage_source = 'provider_reported') AS tokens,
                               ROUND(AVG(latency_ms)) AS avg_latency_ms
                        FROM ai_llm_usage_event
                        WHERE created_at >= %s
@@ -1414,7 +1443,7 @@ def get_ai_usage(days: int = 7) -> dict[str, Any]:
                         "successRate": round(int(r.get("ok_calls") or 0) / int(r["calls"]), 4)
                         if r.get("calls")
                         else None,
-                        "totalTokens": int(r.get("tokens") or 0) if reported_calls > 0 else None,
+                        "totalTokens": int(r["tokens"]) if r.get("tokens") is not None else None,
                         "avgLatencyMs": int(r["avg_latency_ms"]) if r.get("avg_latency_ms") is not None else None,
                     }
                     for r in (cur.fetchall() or [])
@@ -1439,16 +1468,18 @@ def get_ai_usage(days: int = 7) -> dict[str, Any]:
                     for r in (cur.fetchall() or [])
                 ]
     except Exception:
-        pass
+        data_status = "degraded"
     return {
         "windowDays": window_days,
         "usageSource": usage_source,
+        "dataStatus": data_status,
         "note": note,
         "chatTurns": chat_turns,
         "evaluationTasks": eval_tasks,
         "totalCalls": total_calls,
         "succeededCalls": succeeded_calls,
         "failedCalls": failed_calls,
+        "unknownCalls": unknown_calls,
         "reportedCalls": reported_calls,
         "coverageRate": round(reported_calls / total_calls, 4) if total_calls > 0 else None,
         "promptTokens": prompt_tokens,

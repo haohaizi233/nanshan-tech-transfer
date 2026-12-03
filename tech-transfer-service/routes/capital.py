@@ -42,7 +42,7 @@ def _ensure_capital_enabled() -> None:
     from core.errors import forbidden
     from modules.system_management.config_service import get_effective_platform_config
 
-    cfg = get_effective_platform_config()["config"]
+    cfg = get_effective_platform_config(fail_closed_on_error=True)["config"]
     if not cfg.get("enableCapitalService", True):
         raise forbidden("资本对接服务当前已停用")
 

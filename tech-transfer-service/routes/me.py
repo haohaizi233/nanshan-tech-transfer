@@ -1,10 +1,13 @@
+import hmac
+
 from fastapi import APIRouter, Depends, Request
 
 from config import settings
 from core.contact_validation import normalize_email
-from core.errors import BizError
+from core.errors import BizError, bad_request, conflict
 from core.middleware import identity
 from core.request_schemas import (
+    AdminStepUpPrepareRequest,
     ChangePasswordRequest,
     ContactChallengeRequest,
     ContactVerifyRequest,
@@ -13,6 +16,7 @@ from core.request_schemas import (
     StepUpVerifyRequest,
 )
 from core.response import get_request_id, success
+from core.step_up_policy import ADMIN_STEP_UP_PURPOSES
 from modules.achievement.service import list_my_achievements
 from modules.cooperation.service import list_my_intents
 from modules.demand.service import list_my_demands
@@ -48,6 +52,7 @@ from modules.security.step_up import (
     session_fingerprint_from_request,
     start_step_up_challenge,
 )
+from routes.admin_step_up import resolve_admin_operation
 
 router = APIRouter(prefix="/api/tech-transfer/v1/me", tags=["me"])
 
@@ -151,6 +156,25 @@ def get_my_security(request: Request, user: dict = Depends(identity)):
     )
 
 
+@router.post("/security/step-up/prepare", summary="预确认后台敏感操作")
+def post_admin_step_up_prepare(body: AdminStepUpPrepareRequest, user: dict = Depends(identity)):
+    limiter.check(f"step_up_prepare:user:{user['userId']}", limit=30, window_s=300)
+    return success(resolve_admin_operation(user, body.purpose, body.targetResource, body.operation))
+
+
+def _resolve_step_up_binding(body: StepUpVerifyRequest | StepUpChallengeRequest, user: dict):
+    target = body.targetResource or body.targetContact
+    digest = body.requestDigest
+    if body.purpose not in ADMIN_STEP_UP_PURPOSES:
+        return target, digest
+    operation = resolve_admin_operation(user, body.purpose, target, body.operation)
+    if not digest or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+        raise bad_request("缺少有效的后台操作摘要，请重新预确认")
+    if not hmac.compare_digest(operation["requestDigest"], digest):
+        raise conflict("操作目标或内容已变更，请重新预确认")
+    return operation["targetResource"], operation["requestDigest"]
+
+
 @router.post("/security/step-up/challenge", summary="发起敏感操作二次认证验证码（原安全邮箱或手机）")
 def post_step_up_challenge(
     body: StepUpChallengeRequest,
@@ -172,6 +196,9 @@ def post_step_up_challenge(
             target_norm = body.targetContact.strip().lower()
     if body.method == "old_email_otp" and not settings.EMAIL_ENABLED:
         raise BizError("TT_COMMON_50301", "邮箱安全验证功能暂未开放", 503)
+    target, digest = _resolve_step_up_binding(body, user)
+    if body.purpose in ADMIN_STEP_UP_PURPOSES:
+        target_norm = f"{target}:{digest}"
 
     idem_key = extract_idempotency_key(request)
     if idem_key:
@@ -209,7 +236,8 @@ def post_step_up_challenge(
                 body.purpose,
                 body.method,
                 ctx,
-                target_contact=body.targetContact,
+                target_contact=target,
+                request_digest=digest,
                 session_ctx=sess_ctx,
                 idempotency_claim=claim,
             )
@@ -219,7 +247,6 @@ def post_step_up_challenge(
         _finalize_idempotent_challenge_success(claim, res)
         return success(res)
 
-    target = body.targetResource or body.targetContact
     if body.method == "old_email_otp":
         email_request_gate(ctx, str(user["userId"]), purpose="step_up_auth")
     else:
@@ -231,7 +258,7 @@ def post_step_up_challenge(
             body.method,
             ctx,
             target_contact=target,
-            request_digest=body.requestDigest,
+            request_digest=digest,
             session_ctx=sess_ctx,
         )
     )
@@ -245,6 +272,7 @@ def post_step_up_verify(
 ):
     limiter.check(f"step_up_verify:user:{user['userId']}", limit=10, window_s=300)
     sess_ctx = session_context_from_request(request, user["userId"])
+    target, digest = _resolve_step_up_binding(body, user)
     return success(
         issue_step_up_grant(
             user["userId"],
@@ -256,8 +284,8 @@ def post_step_up_verify(
             current_password=body.currentPassword,
             challenge_id=body.challengeId,
             code=body.code,
-            target_contact=body.targetResource or body.targetContact,
-            request_digest=body.requestDigest,
+            target_contact=target,
+            request_digest=digest,
             request_id=get_request_id(),
         )
     )

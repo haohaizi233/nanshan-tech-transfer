@@ -19,7 +19,6 @@ from core.rbac_enforcer import AuthorizationContext
 from core.step_up_policy import (
     ADMIN_STEP_UP_PURPOSES,
     SECURITY_OPERATION_POLICIES,
-    compute_admin_request_digest,
 )
 from modules.security import step_up
 
@@ -73,6 +72,14 @@ class _StepUpCur:
         if "FROM app_user au" in sql:
             uid = int(params[0])
             self._one = self.s["users"].get(uid)
+        elif "FROM admin_role WHERE code" in sql:
+            self._one = {"code": params[0], "status": "active", "permissions": ["business.read"]}
+        elif "SELECT id, user_no, status, deleted_at FROM app_user" in sql:
+            self._one = {"id": 50, "user_no": "U050", "status": "active", "deleted_at": None}
+        elif "SELECT * FROM admin_user_role WHERE user_id" in sql:
+            self._one = {"role_code": "platform_operator", "status": "active", "authorization_version": 1}
+        elif "SELECT * FROM platform_config_version" in sql:
+            self._one = {"version_no": "cfg-test", "status": "draft", "config_data": {}}
         elif "SELECT id, user_id, purpose, method, session_fingerprint" in sql:
             gh = params[0]
             self._one = self.s["grants"].get(gh)
@@ -160,6 +167,13 @@ def _patch_step_up_env(monkeypatch, state):
         "resolve_authorization_context",
         lambda uid, cur=None: state["authz"].get(int(uid)),
     )
+    monkeypatch.setattr("routes.admin_step_up.resolve_authorization_context", lambda uid: state["authz"].get(int(uid)))
+    monkeypatch.setattr(
+        "modules.system_management.rbac.resolve_authorization_context",
+        lambda uid, cur=None: state["authz"].get(int(uid)),
+    )
+    monkeypatch.setattr("modules.system_management.rbac.get_cursor", fake_cur)
+    monkeypatch.setattr("modules.system_management.config_service.get_cursor", fake_cur)
     monkeypatch.setattr(
         step_up,
         "validate_session_state",
@@ -225,7 +239,19 @@ def test_a01_a03_a04_a05_a06_a07_a08_a09_a10_a11_admin_step_up_api_and_consumpti
     assert r_non_admin.status_code == 403
 
     # A01: real API issues admin_grant bound to target & requestDigest
-    digest = compute_admin_request_digest("admin_grant", {"roleCode": "platform_operator", "dataScope": "all"})
+    operation = {"roleCode": "platform_operator", "dataScope": "all", "reason": "fixture"}
+    prepared = client.post(
+        "/api/tech-transfer/v1/me/security/step-up/prepare",
+        headers={"Authorization": f"Bearer {tok}"},
+        json={"purpose": "admin_grant", "targetResource": "50", "operation": operation},
+    )
+    assert prepared.status_code == 200, prepared.text
+    digest = prepared.json()["data"]["requestDigest"]
+    operation_context = {
+        "role": {"code": "platform_operator", "status": "active", "permissions": ["business.read"]},
+        "dataScope": "all",
+        "department": "",
+    }
     r_ok = client.post(
         "/api/tech-transfer/v1/me/security/step-up/verify",
         headers={"Authorization": f"Bearer {tok}"},
@@ -235,6 +261,7 @@ def test_a01_a03_a04_a05_a06_a07_a08_a09_a10_a11_admin_step_up_api_and_consumpti
             "currentPassword": "AdminPass!234",
             "targetResource": "50",
             "requestDigest": digest,
+            "operation": operation,
         },
     )
     assert r_ok.status_code == 200, r_ok.text
@@ -265,7 +292,7 @@ def test_a01_a03_a04_a05_a06_a07_a08_a09_a10_a11_admin_step_up_api_and_consumpti
             {"userId": 1},
             purpose="admin_grant",
             target_resource="51",
-            body={"roleCode": "platform_operator", "dataScope": "all"},
+            operation_context=operation_context,
         )
     assert getattr(e_tgt.value, "http_status", None) == 403
 
@@ -277,7 +304,7 @@ def test_a01_a03_a04_a05_a06_a07_a08_a09_a10_a11_admin_step_up_api_and_consumpti
             {"userId": 1},
             purpose="admin_grant",
             target_resource="50",
-            body={"roleCode": "super_admin", "dataScope": "all"},
+            operation_context={**operation_context, "dataScope": "self"},
         )
     assert getattr(e_tamper.value, "http_status", None) == 403
 
@@ -291,7 +318,7 @@ def test_a01_a03_a04_a05_a06_a07_a08_a09_a10_a11_admin_step_up_api_and_consumpti
             {"userId": 1},
             purpose="admin_grant",
             target_resource="50",
-            body={"roleCode": "platform_operator", "dataScope": "all"},
+            operation_context=operation_context,
         )
     assert getattr(e_sess.value, "http_status", None) == 403
 
@@ -302,7 +329,7 @@ def test_a01_a03_a04_a05_a06_a07_a08_a09_a10_a11_admin_step_up_api_and_consumpti
         {"userId": 1},
         purpose="admin_grant",
         target_resource="50",
-        body={"roleCode": "platform_operator", "dataScope": "all"},
+        operation_context=operation_context,
     )
     assert consumed["purpose"] == "admin_grant"
 
@@ -314,11 +341,17 @@ def test_a01_a03_a04_a05_a06_a07_a08_a09_a10_a11_admin_step_up_api_and_consumpti
             {"userId": 1},
             purpose="admin_grant",
             target_resource="50",
-            body={"roleCode": "platform_operator", "dataScope": "all"},
+            operation_context=operation_context,
         )
     assert getattr(e_replay.value, "http_status", None) == 403
 
     # A11: authorization_version bump invalidates unconsumed grant
+    prepared = client.post(
+        "/api/tech-transfer/v1/me/security/step-up/prepare",
+        headers={"Authorization": f"Bearer {tok}"},
+        json={"purpose": "admin_disable", "targetResource": "50", "operation": {}},
+    )
+    assert prepared.status_code == 200, prepared.text
     r_ok2 = client.post(
         "/api/tech-transfer/v1/me/security/step-up/verify",
         headers={"Authorization": f"Bearer {tok}"},
@@ -327,6 +360,8 @@ def test_a01_a03_a04_a05_a06_a07_a08_a09_a10_a11_admin_step_up_api_and_consumpti
             "method": "password",
             "currentPassword": "AdminPass!234",
             "targetResource": "50",
+            "operation": {},
+            "requestDigest": prepared.json()["data"]["requestDigest"],
         },
     )
     assert r_ok2.status_code == 200
@@ -377,6 +412,13 @@ def test_a02_admin_step_up_via_otp_challenge_and_verify(monkeypatch):
         with patch("routes.me.email_request_gate", return_value=None):
             client = TestClient(app, base_url="https://testserver")
             tok = _token(1, state["sid"])
+            prepared = client.post(
+                "/api/tech-transfer/v1/me/security/step-up/prepare",
+                headers={"Authorization": f"Bearer {tok}"},
+                json={"purpose": "admin_config_publish", "targetResource": "12", "operation": {}},
+            )
+            assert prepared.status_code == 200, prepared.text
+            digest = prepared.json()["data"]["requestDigest"]
             ch_resp = client.post(
                 "/api/tech-transfer/v1/me/security/step-up/challenge",
                 headers={"Authorization": f"Bearer {tok}"},
@@ -384,6 +426,8 @@ def test_a02_admin_step_up_via_otp_challenge_and_verify(monkeypatch):
                     "purpose": "admin_config_publish",
                     "method": "old_email_otp",
                     "targetResource": "12",
+                    "operation": {},
+                    "requestDigest": digest,
                 },
             )
             assert ch_resp.status_code == 200, ch_resp.text
@@ -398,6 +442,8 @@ def test_a02_admin_step_up_via_otp_challenge_and_verify(monkeypatch):
                     "challengeId": cid,
                     "code": "654321",
                     "targetResource": "12",
+                    "operation": {},
+                    "requestDigest": digest,
                 },
             )
             assert ver_resp.status_code == 200, ver_resp.text

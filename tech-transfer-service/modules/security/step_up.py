@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import time
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -333,6 +335,8 @@ def start_step_up_challenge(
         raise bad_request("不支持的二次认证用途")
     if method not in {"old_email_otp", "old_phone_otp"} or method not in policy.allowed_methods:
         raise bad_request("该二次认证方式不需要发送验证码或不受当前操作策略支持")
+    if policy.requires_request_digest and not _valid_request_digest(request_digest):
+        raise bad_request("该敏感操作必须绑定有效的 SHA-256 请求摘要")
 
     if session_ctx is None or not session_ctx.sid:
         raise BizError(TT_COMMON_40102[0], "当前会话版本过旧或无效，请重新登录后操作", 401)
@@ -347,6 +351,8 @@ def start_step_up_challenge(
         if not norm_target:
             raise bad_request(f"二次认证必须指定{_target_label(purpose)}")
         target_fp = _target_fingerprint(norm_target, purpose=purpose)
+        if policy.requires_request_digest:
+            target_fp = _challenge_operation_fingerprint(target_fp, request_digest)
 
     contact_type = "email" if method == "old_email_otp" else "phone"
     with get_cursor() as cur:
@@ -786,6 +792,43 @@ def _valid_request_digest(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
+def _challenge_operation_fingerprint(target_fingerprint: str | None, digest: str | None) -> str:
+    return hashlib.sha256(f"step-up-otp:{target_fingerprint}:{digest}".encode()).hexdigest()
+
+
+_preview_purpose: ContextVar[str | None] = ContextVar("step_up_preview_purpose", default=None)
+
+
+class _OperationPreview(Exception):
+    def __init__(self, target: str, digest: str, context: dict[str, Any]):
+        self.target = target
+        self.digest = digest
+        self.context = context
+
+
+def preview_admin_step_up(purpose: str, operation):
+    """Run the operation's validation and locking path up to the Grant boundary."""
+    token = _preview_purpose.set(purpose)
+    try:
+        operation()
+    except _OperationPreview as preview:
+        return {"targetResource": preview.target, "requestDigest": preview.digest, "context": preview.context}
+    finally:
+        _preview_purpose.reset(token)
+    raise bad_request("当前操作不需要执行或无法继续，请刷新后重试")
+
+
+def compute_operation_context_digest(purpose: str, target_resource: Any, operation_context: dict[str, Any]) -> str:
+    canonical = json.dumps(
+        [purpose, str(target_resource), operation_context],
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(f"admin-operation-v1:{canonical}".encode()).hexdigest()
+
+
 def issue_step_up_grant(
     user_id: int,
     *,
@@ -963,7 +1006,12 @@ def issue_step_up_grant(
                 raise BizError("TT_COMMON_40301", "二次验证挑战关联会话版本已失效", 403)
             if policy.requires_target_binding:
                 row_target = row.get("target_fingerprint")
-                if not row_target or not target_fp or not hmac.compare_digest(str(row_target), target_fp):
+                expected_target = (
+                    _challenge_operation_fingerprint(target_fp, clean_digest)
+                    if policy.requires_request_digest
+                    else target_fp
+                )
+                if not row_target or not expected_target or not hmac.compare_digest(str(row_target), expected_target):
                     raise BizError("TT_COMMON_40301", f"二次验证挑战绑定的{target_label}不一致", 403)
 
             dest = _get_verified_contact_for_step_up(cur, user_id, contact_type)
@@ -1163,6 +1211,7 @@ def require_admin_step_up(
     purpose: str,
     target_resource: Any,
     body: dict[str, Any] | None = None,
+    operation_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """管理端高危操作强制二次身份认证与一次性消费。"""
     grant_token = ""
@@ -1172,7 +1221,19 @@ def require_admin_step_up(
         grant_token = str(body.get("stepUpGrant") or "").strip()
 
     session_ctx = session_context_from_request(request, int(actor["userId"])) if request is not None else None
-    expected_digest = compute_admin_request_digest(purpose, body)
+    if operation_context is not None:
+        expected_digest = compute_operation_context_digest(purpose, target_resource, operation_context)
+    else:
+        expected_digest = compute_admin_request_digest(purpose, body)
+    if _preview_purpose.get() == purpose:
+        if operation_context is None or expected_digest is None:
+            raise RuntimeError("admin step-up operation has no authoritative context")
+        preview_context = {
+            key: operation_context[key]
+            for key in ("activeVersion", "targetVersion", "paramsHash", "contentHash")
+            if key in operation_context
+        }
+        raise _OperationPreview(str(target_resource), expected_digest, preview_context)
     return validate_step_up_grant(
         cur,
         user_id=int(actor["userId"]),

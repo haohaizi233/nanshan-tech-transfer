@@ -156,7 +156,7 @@ SECURITY_OPERATION_POLICIES: dict[str, SecurityOperationPolicy] = {
         max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
         required_permission="system.admin.disable",
         requires_modern_sid=True,
-        requires_request_digest=False,
+        requires_request_digest=True,
         audit_action="admin.step_up.disable",
     ),
     "admin_enable": SecurityOperationPolicy(
@@ -167,7 +167,7 @@ SECURITY_OPERATION_POLICIES: dict[str, SecurityOperationPolicy] = {
         max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
         required_permission="system.admin.disable",
         requires_modern_sid=True,
-        requires_request_digest=False,
+        requires_request_digest=True,
         audit_action="admin.step_up.enable",
     ),
     "admin_revoke_sessions": SecurityOperationPolicy(
@@ -178,7 +178,7 @@ SECURITY_OPERATION_POLICIES: dict[str, SecurityOperationPolicy] = {
         max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
         required_permission="system.admin.session.revoke",
         requires_modern_sid=True,
-        requires_request_digest=False,
+        requires_request_digest=True,
         audit_action="admin.step_up.revoke_sessions",
     ),
     "admin_role_update": SecurityOperationPolicy(
@@ -200,7 +200,7 @@ SECURITY_OPERATION_POLICIES: dict[str, SecurityOperationPolicy] = {
         max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
         required_permission="system.config.publish",
         requires_modern_sid=True,
-        requires_request_digest=False,
+        requires_request_digest=True,
         audit_action="admin.step_up.config_publish",
     ),
     "admin_config_rollback": SecurityOperationPolicy(
@@ -211,7 +211,7 @@ SECURITY_OPERATION_POLICIES: dict[str, SecurityOperationPolicy] = {
         max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
         required_permission="system.config.publish",
         requires_modern_sid=True,
-        requires_request_digest=False,
+        requires_request_digest=True,
         audit_action="admin.step_up.config_rollback",
     ),
     "admin_ai_strategy_publish": SecurityOperationPolicy(
@@ -233,7 +233,7 @@ SECURITY_OPERATION_POLICIES: dict[str, SecurityOperationPolicy] = {
         max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
         required_permission="ai.strategy.rollback",
         requires_modern_sid=True,
-        requires_request_digest=False,
+        requires_request_digest=True,
         audit_action="admin.step_up.ai_strategy_rollback",
     ),
     "admin_ai_taxonomy_publish": SecurityOperationPolicy(
@@ -255,7 +255,7 @@ SECURITY_OPERATION_POLICIES: dict[str, SecurityOperationPolicy] = {
         max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
         required_permission="ai.strategy.rollback",
         requires_modern_sid=True,
-        requires_request_digest=False,
+        requires_request_digest=True,
         audit_action="admin.step_up.ai_taxonomy_rollback",
     ),
 }

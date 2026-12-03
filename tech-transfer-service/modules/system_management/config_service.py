@@ -195,6 +195,7 @@ def publish_config_draft(
 ) -> dict[str, Any]:
     reason = str(body.get("changeReason") or "").strip()[:255]
     with get_cursor(commit=True) as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('nanshan:platform_config_publish'))")
         cur.execute("SELECT * FROM platform_config_version WHERE id = %s FOR UPDATE", (draft_id,))
         draft = cur.fetchone()
         if not draft:
@@ -202,6 +203,8 @@ def publish_config_draft(
         if draft["status"] != "draft":
             raise conflict("仅草稿状态的配置可发布")
 
+        cur.execute("SELECT version_no FROM platform_config_version WHERE status = 'published'")
+        active = cur.fetchone()
         step_up_row = require_admin_step_up(
             cur,
             request,
@@ -209,6 +212,11 @@ def publish_config_draft(
             purpose="admin_config_publish",
             target_resource=draft_id,
             body=body,
+            operation_context={
+                "targetVersion": draft["version_no"],
+                "targetContent": draft["config_data"],
+                "activeVersion": active["version_no"] if active else None,
+            },
         )
 
         cur.execute(
@@ -246,6 +254,7 @@ def rollback_config_version(
     body: dict | None = None,
 ) -> dict[str, Any]:
     with get_cursor(commit=True) as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('nanshan:platform_config_publish'))")
         cur.execute("SELECT * FROM platform_config_version WHERE id = %s FOR UPDATE", (version_id,))
         target = cur.fetchone()
         if not target:
@@ -253,6 +262,8 @@ def rollback_config_version(
         if target["status"] == "draft":
             raise bad_request("不能直接回滚到草稿状态")
 
+        cur.execute("SELECT version_no FROM platform_config_version WHERE status = 'published'")
+        active = cur.fetchone()
         step_up_row = require_admin_step_up(
             cur,
             request,
@@ -260,6 +271,11 @@ def rollback_config_version(
             purpose="admin_config_rollback",
             target_resource=version_id,
             body=body,
+            operation_context={
+                "targetVersion": target["version_no"],
+                "targetContent": target["config_data"],
+                "activeVersion": active["version_no"] if active else None,
+            },
         )
 
         cur.execute(

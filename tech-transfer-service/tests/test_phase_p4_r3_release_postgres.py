@@ -11,20 +11,24 @@ from psycopg2.pool import ThreadedConnectionPool
 import db
 from app import app
 from core.password import hash_password
-from core.step_up_policy import compute_admin_request_digest
+from tests.test_migrations_fresh_replay import PG_DSN
 from tests.test_migrations_fresh_replay import fresh_db as fresh_db
 from tests.test_migrations_fresh_replay import migrated_db as migrated_db
 
 API = "/api/tech-transfer/v1"
 VERIFY = f"{API}/me/security/step-up/verify"
 PASSWORD = "P4R3-test-only-password!"
+ROLE_UPDATE = {"permissions": ["audit.read"], "name": "P4R3 audit role"}
 
 
 @pytest.fixture
 def authenticated_admin(migrated_db, monkeypatch):
     username = f"p4r3_{uuid.uuid4().hex[:12]}"
     with migrated_db, migrated_db.cursor() as cur:
-        cur.execute("INSERT INTO app_user (user_no) VALUES (%s) RETURNING id", (username,))
+        cur.execute(
+            "INSERT INTO app_user (id, user_no) VALUES (%s, %s) RETURNING id",
+            (int(uuid.uuid4().hex[:12], 16), username),
+        )
         user_id = cur.fetchone()[0]
         cur.execute(
             "INSERT INTO user_credential (user_id, username, password_hash, password_configured) VALUES (%s,%s,%s,TRUE)",
@@ -35,7 +39,9 @@ def authenticated_admin(migrated_db, monkeypatch):
             "VALUES (%s, 'super_admin', 'all', 'active')",
             (user_id,),
         )
-    pool = ThreadedConnectionPool(1, 4, migrated_db.dsn, cursor_factory=RealDictCursor)
+    # connection.dsn 会脱敏密码；用真实 DSN 拼出临时库名建池。
+    pool_dsn = f"{PG_DSN.rsplit('/', 1)[0]}/{migrated_db.info.dbname}"
+    pool = ThreadedConnectionPool(1, 4, pool_dsn, cursor_factory=RealDictCursor)
     monkeypatch.setattr(db, "_pool", pool)
     try:
         with TestClient(app) as client:
@@ -56,9 +62,19 @@ def _verify(client, **fields):
             "method": "password",
             "currentPassword": PASSWORD,
             "targetResource": "auditor",
+            "operation": ROLE_UPDATE,
             **fields,
         },
     )
+
+
+def _prepare(client, purpose, target, payload):
+    response = client.post(
+        f"{API}/me/security/step-up/prepare",
+        json={"purpose": purpose, "targetResource": str(target), "operation": payload},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
 
 
 @pytest.mark.parametrize("fields", [{}, {"requestDigest": None}, {"requestDigest": " "}, {"requestDigest": "invalid"}])
@@ -67,8 +83,8 @@ def test_required_digest_rejected_at_real_auth_api(authenticated_admin, fields):
 
 
 def test_legacy_unbound_grant_rejected_by_role_write(authenticated_admin, migrated_db):
-    payload = {"permissions": ["audit.read"], "name": "P4R3 audit role"}
-    digest = compute_admin_request_digest("admin_role_update", payload)
+    payload = ROLE_UPDATE
+    digest = _prepare(authenticated_admin, "admin_role_update", "auditor", payload)["requestDigest"]
     response = _verify(authenticated_admin, requestDigest=digest)
     assert response.status_code == 200, response.text
     grant = response.json()["data"]["stepUpGrant"]
@@ -132,7 +148,7 @@ def test_strategy_publish_binds_live_draft_params(authenticated_admin):
 
     def publish(current, change_after_grant=False):
         payload = {"expectedActiveVersion": active, "paramsHash": current["paramsHash"]}
-        digest = compute_admin_request_digest("admin_ai_strategy_publish", payload)
+        digest = _prepare(client, "admin_ai_strategy_publish", current["id"], payload)["requestDigest"]
         verify = client.post(
             VERIFY,
             json={
@@ -141,6 +157,7 @@ def test_strategy_publish_binds_live_draft_params(authenticated_admin):
                 "currentPassword": PASSWORD,
                 "targetResource": str(current["id"]),
                 "requestDigest": digest,
+                "operation": payload,
             },
         )
         assert verify.status_code == 200, verify.text
@@ -232,3 +249,91 @@ def test_funnel_requires_same_card_and_in_window_predecessors(authenticated_admi
         "cooperation": 0,
     }
     assert funnel["rawCounts"]["clicks"] == 2
+
+
+def _issue(client, purpose, preview, operation):
+    response = client.post(
+        VERIFY,
+        json={
+            "purpose": purpose,
+            "method": "password",
+            "currentPassword": PASSWORD,
+            "targetResource": preview["targetResource"],
+            "requestDigest": preview["requestDigest"],
+            "operation": operation,
+        },
+    )
+    assert response.status_code == 200, response.text
+    return {"X-Step-Up-Grant": response.json()["data"]["stepUpGrant"]}
+
+
+def test_admin_grant_canonicalizes_user_number_and_binds_role(authenticated_admin, migrated_db):
+    client = authenticated_admin
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute("INSERT INTO app_user (user_no) VALUES ('TARGET-P4R3') RETURNING id")
+        target_id = cur.fetchone()[0]
+
+    payload = {"userNoOrId": "TARGET-P4R3", "roleCode": "auditor", "dataScope": "all", "reason": "fixture"}
+    preview = _prepare(client, "admin_grant", "TARGET-P4R3", payload)
+    assert preview == _prepare(client, "admin_grant", target_id, payload)
+    assert preview["targetResource"] == str(target_id)
+    grant = _issue(client, "admin_grant", preview, payload)
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute("UPDATE admin_role SET permissions = '[\"audit.read\"]' WHERE code = 'auditor'")
+    path = f"{API}/admin/system/administrators"
+    assert client.post(path, json=payload, headers=grant).status_code == 403
+    current = _prepare(client, "admin_grant", "TARGET-P4R3", payload)
+    grant = _issue(client, "admin_grant", current, payload)
+    assert client.post(path, json={**payload, "dataScope": "self"}, headers=grant).status_code == 403
+    created = client.post(path, json=payload, headers=grant)
+    assert created.status_code == 201, created.text
+    assert created.json()["data"]["userId"] == target_id
+
+
+def test_config_grant_becomes_invalid_after_draft_update(authenticated_admin):
+    client = authenticated_admin
+    base = f"{API}/admin/system/config/drafts"
+    created = client.post(base, json={"configData": {"enableAiEvaluation": True}})
+    assert created.status_code == 200 or created.status_code == 201, created.text
+    target = created.json()["data"]["id"]
+    preview = _prepare(client, "admin_config_publish", target, {})
+    grant = _issue(client, "admin_config_publish", preview, {})
+    modified = client.patch(f"{base}/{target}", json={"configData": {"enableAiEvaluation": False}})
+    assert modified.status_code == 200, modified.text
+    assert client.post(f"{base}/{target}/publish", json={}, headers=grant).status_code == 403
+
+
+def test_taxonomy_grant_becomes_invalid_after_draft_update(authenticated_admin):
+    client = authenticated_admin
+    base = f"{API}/admin/ai/taxonomy"
+    created = client.post(base, json={"standardTerm": "P4R3 test vocabulary"})
+    assert created.status_code == 201, created.text
+    preview = _prepare(client, "admin_ai_taxonomy_publish", "taxonomy", {})
+    grant = _issue(client, "admin_ai_taxonomy_publish", preview, {})
+    updated = client.patch(f"{base}/{created.json()['data']['id']}", json={"synonyms": "test synonym"})
+    assert updated.status_code == 200, updated.text
+    assert (
+        client.post(
+            f"{base}/publish", json={"contentHash": preview["context"]["contentHash"]}, headers=grant
+        ).status_code
+        == 403
+    )
+
+
+def test_capital_gate_fails_closed_when_live_config_is_unreadable(authenticated_admin, migrated_db, monkeypatch):
+    from core import platform_config
+
+    monkeypatch.setattr(platform_config, "_LAST_TRUSTED_CFG", None)
+    assert authenticated_admin.get("/api/invest-orgs").status_code == 200
+    assert platform_config._LAST_TRUSTED_CFG["config"]["enableCapitalService"] is True
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute("UPDATE platform_config_version SET status = 'retired' WHERE status = 'published'")
+        cur.execute(
+            "INSERT INTO platform_config_version (version_no,status,config_data) "
+            "VALUES ('closed-for-test','published','{\"enableCapitalService\":false}')"
+        )
+        cur.execute("ALTER TABLE platform_config_version RENAME TO unavailable_test_config")
+    assert authenticated_admin.get("/api/invest-orgs").status_code == 503
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute("ALTER TABLE unavailable_test_config RENAME TO platform_config_version")
+    assert authenticated_admin.get("/api/invest-orgs").status_code == 403
