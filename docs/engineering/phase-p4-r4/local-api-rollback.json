@@ -1,0 +1,14 @@
+[
+  {
+    "commit": "992b0c7db03eea688aaa18c6f725cb53a0bdb39b",
+    "schema": "047",
+    "businessReady": true,
+    "sampleRead": true
+  },
+  {
+    "commit": "b0b071620a30d30f4f46958bc5f15634f0778de6",
+    "schema": "047",
+    "businessReady": true,
+    "sampleRead": true
+  }
+]

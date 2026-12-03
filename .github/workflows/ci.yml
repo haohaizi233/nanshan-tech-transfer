@@ -117,6 +117,29 @@ jobs:
                   raise SystemExit(f"{path}: expected an executed and passing case for every collected test")
           PY
 
+      - name: Restore the usage outbox across container recreation
+        run: |
+          volume="p4r4-usage-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker volume create "$volume"
+          trap 'docker volume rm "$volume"' EXIT
+          run_outbox() {
+            docker run --rm -i --network none --workdir /fixture \
+              --mount "type=bind,source=$GITHUB_WORKSPACE/nanshan-ai-agent/app,target=/fixture/app,readonly" \
+              --mount "type=volume,source=$volume,target=/spool" \
+              --env AI_LLM_USAGE_SPOOL=/spool/usage.sqlite3 python:3.13-slim python -
+          }
+          run_outbox <<'PY'
+          from app.llm_usage_outbox import enqueue
+          enqueue({"llmCallId": "llm-container-recreation", "status": "succeeded", "totalTokens": 2})
+          PY
+          run_outbox <<'PY'
+          from app.llm_usage_outbox import acknowledge, pending
+          [row] = pending()
+          assert row["event"] == {"llmCallId": "llm-container-recreation", "status": "succeeded", "totalTokens": 2}
+          acknowledge([{"llmCallId": row["event"]["llmCallId"], "revision": row["revision"]}])
+          assert pending() == []
+          PY
+
       - name: Run security gateway PostgreSQL & Redis integration tests
         working-directory: tech-transfer-service
         env:
