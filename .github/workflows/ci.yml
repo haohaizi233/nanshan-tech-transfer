@@ -99,10 +99,11 @@ jobs:
         working-directory: tech-transfer-service
         env:
           SMS_TEST_POSTGRES_DSN: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
+          AI_CHAT_TEST_DATABASE_URL: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
           REDIS_ENABLED: "true"
           REDIS_URL: redis://127.0.0.1:6379/12
         run: |
-          pytest tests/test_phase_p4_r4_admin_matrix.py tests/test_phase_p4_r4_attribution.py tests/test_phase_p4_r4_step_up.py tests/test_phase_p4_r4_usage_processes.py --junit-xml=p4r4-junit.xml -o junit_logging=system-out -q
+          pytest tests/test_phase_p4_r4_admin_matrix.py tests/test_phase_p4_r4_attribution.py tests/test_phase_p4_r4_step_up.py tests/test_phase_p4_r4_usage_processes.py tests/test_ai_chat_runs_pg.py --junit-xml=p4r4-junit.xml -o junit_logging=system-out -q
           python -m tools.export_admin_policy > admin-policy.json
 
       - name: Verify release integration tests ran without skips
@@ -153,12 +154,20 @@ jobs:
             docs/engineering/phase-p3-r/evidence/r4-e2e-*.json
             tech-transfer-service/logs/e2e-*.log
 
-      - name: Set up Node for admin browser tests
+      - name: Set up Node for browser tests
         uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: nanshan-frontend/package-lock.json
+          cache-dependency-path: |
+            nanshan-frontend/package-lock.json
+            南山小程序/南山/package-lock.json
+
+      - name: Build H5 for browser tests
+        working-directory: 南山小程序/南山
+        run: |
+          npm ci
+          npm run build:h5
 
       - name: Prepare admin browser tests
         working-directory: nanshan-frontend
@@ -175,6 +184,7 @@ jobs:
           E2E_DB_USER: mac
           E2E_DB_PASSWORD: test
           E2E_REDIS_URL: redis://127.0.0.1:6379/13
+          E2E_API_PORT: "8025"
         run: python tools/e2e_chat_chain.py --browser
 
       - name: Upload admin browser evidence

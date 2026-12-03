@@ -21,3 +21,7 @@
 若就绪探针、计量、关键权限或归因异常，暂停流量切换，保存脱敏日志与守护进程状态。应用回滚先核对旧版本与当前 Schema 的兼容性，再恢复此前构建、配置与路由，顺序启动 API、Agent 和 Worker，复用持久化计量文件并检查重放。若必须执行数据恢复，先隔离写入，恢复到独立数据库，核验恢复时点、数据差异和台账，再由获授权负责人切换连接。恢复后重复全部就绪检查和业务冒烟。
 
 隔离演练实际验证了 Schema 047 备份与异库恢复、Agent 终止与原计量文件复用以及 PostgreSQL 暂不可达后的补传。真实发布、入口切换、部署守护器及应用回滚演练仍待预发布执行。
+
+## 本地浏览器复查
+
+先构建管理端和 H5 并安装 Playwright Chromium。设置 `E2E_API_PORT=8025` 使本地 H5 使用同源 API，再从 `tech-transfer-service` 运行 `python tools/e2e_chat_chain.py --browser`。为测试提供独立的 PostgreSQL 和 Redis 连接。该脚本会重建专用 `tech_transfer_e2e` 数据库，并使用本地 Fake LLM。

@@ -32,7 +32,7 @@
 
 ## B · 推荐归因
 
-- Chromium 真实执行生产 IntersectionObserver 模块，使用隔离 DOM 卡片验证 B01–B05、B08 的几何、750 ms 停留及重渲染去重。完整 H5 页面与数据库尚缺一条串联的浏览器流程，B 项验收为 PARTIAL。
+- Chromium 真实执行生产 IntersectionObserver 模块，使用隔离 DOM 卡片验证 B01–B05、B08 的几何、750 ms 停留及重渲染去重。在实际 H5 构建产物中，普通账号发起推荐，曝光后重新载入真实聊天历史，从同一推荐卡点击进入详情并提交合作，核对同一推荐标识以及后台漏斗。
 - Node 覆盖去重、暂停、失败重试及账号切换。微信开发者工具和真机的前后台、返回重计、历史恢复与触屏行为为 BLOCKED。
 - PostgreSQL 测试经真实 HTTP 执行曝光两次、点击、合作提交和后台漏斗。数据库验证一次曝光、两条合作记录、一次有效归因。无关卡片正常创建合作且无推荐归因。R3 真实数据库测试另覆盖空结果、失败推荐、卡片类型和漏斗前序条件。
 
@@ -51,9 +51,9 @@
 | Schema 全新重放、升级、校验和漂移 | PASS | 独立 PostgreSQL，`test_migrations_fresh_replay.py` 13 项 |
 | PostgreSQL 备份与异库恢复 | PASS | 真实 `pg_dump` / `pg_restore`，恢复结果 Schema 047、业务样本 1、Schema 门禁通过 |
 | 管理端真实浏览器 | PASS | Chromium 中真实管理页面授权、撤权与策略发布，证据见 CI `admin-browser-e2e` |
-| H5 | PARTIAL | 构建通过，真实 Chromium 跑曝光生产模块，完整页面到数据库尚缺 |
+| H5 | PASS | 构建、几何及停留条件、实际页面推荐至合作与数据库漏斗通过 |
 | 微信开发者工具与真实设备 | BLOCKED | 产物构建通过，需要项目对应 AppID、工具环境与测试设备 |
 | 预发布与生产 | BLOCKED | 需要实际环境入口和发布授权 |
 | 生产常驻进程与发布回退 | NOT_RUN | 已在隔离环境回放迁移与恢复，尚需按运行手册完成预发布切换 |
 
-CI 将 PostgreSQL 场景、Agent/Worker 和浏览器分开执行，发布专项 JUnit 不允许跳过。相关工件包括 `admin-policy.json`、`p4r4-junit.xml`、全量后端覆盖率及浏览器 JUnit。生产发布判定为暂缓，待关键故障、授权矩阵、H5 完整闭环、真机与预发布验收完成。
+CI 将 PostgreSQL 场景、Agent/Worker 和浏览器分开执行，发布专项 JUnit 不允许跳过。相关工件包括 `admin-policy.json`、`p4r4-junit.xml`、全量后端覆盖率及浏览器 JUnit。生产发布判定为暂缓，待容器卷重建、授权矩阵、真机与预发布验收完成。
