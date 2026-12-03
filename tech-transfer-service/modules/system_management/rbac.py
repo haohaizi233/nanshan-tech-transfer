@@ -622,6 +622,8 @@ def update_administrator(
                 raise forbidden("禁止修改自身管理员授权")
             if existing["role_code"] == "super_admin" or role_code == "super_admin":
                 raise forbidden("仅超级管理员可变更超级管理员授权")
+            if _SCOPE_RANK.get(str(existing.get("data_scope") or "all"), 3) > _SCOPE_RANK.get(actor_ctx.data_scope, 1):
+                raise forbidden("操作者无权管理数据范围高于自身的管理员")
             if _SCOPE_RANK[data_scope] > _SCOPE_RANK.get(actor_ctx.data_scope, 1):
                 raise forbidden("操作者不能扩大超出自身数据范围的权限")
 
@@ -701,6 +703,8 @@ def disable_administrator(
         if not actor_ctx.is_super_admin:
             if existing["role_code"] == "super_admin":
                 raise forbidden("仅超级管理员可停用超级管理员")
+            if _SCOPE_RANK.get(str(existing.get("data_scope") or "all"), 3) > _SCOPE_RANK.get(actor_ctx.data_scope, 1):
+                raise forbidden("操作者无权停用数据范围高于自身的管理员")
             cur.execute("SELECT permissions FROM admin_role WHERE code = %s", (existing["role_code"],))
             r_row = cur.fetchone() or {}
             if not set(_parse_perms(r_row.get("permissions"))).issubset(actor_ctx.permissions):
@@ -758,6 +762,8 @@ def enable_administrator(
         if not actor_ctx.is_super_admin:
             if existing["role_code"] == "super_admin":
                 raise forbidden("仅超级管理员可重新启用超级管理员")
+            if _SCOPE_RANK.get(str(existing.get("data_scope") or "all"), 3) > _SCOPE_RANK.get(actor_ctx.data_scope, 1):
+                raise forbidden("操作者无权启用数据范围高于自身的管理员")
             cur.execute("SELECT permissions FROM admin_role WHERE code = %s", (existing["role_code"],))
             r_row = cur.fetchone() or {}
             if not set(_parse_perms(r_row.get("permissions"))).issubset(actor_ctx.permissions):

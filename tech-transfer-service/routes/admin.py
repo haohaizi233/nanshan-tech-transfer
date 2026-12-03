@@ -153,7 +153,7 @@ def admin_achievement_create(
 
 @router.get("/admin/achievements/review-queue")
 def admin_ach_queue(request: Request, admin: dict = Depends(admin_identity)):
-    return success(achievements_review_queue(request.query_params))
+    return success(achievements_review_queue(request.query_params, actor=admin))
 
 
 @router.get("/admin/achievements/{ach_id}")
@@ -257,7 +257,7 @@ def admin_demand_create(
 
 @router.get("/admin/demands/review-queue")
 def admin_dmd_queue(request: Request, admin: dict = Depends(admin_identity)):
-    return success(demands_review_queue(request.query_params))
+    return success(demands_review_queue(request.query_params, actor=admin))
 
 
 @router.get("/admin/demands/{demand_id}")

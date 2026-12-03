@@ -203,12 +203,19 @@ def list_content_organizations_admin(scope: dict) -> list[dict]:
 # ── 审核队列 ────────────────────────────────────────────────
 
 
-def achievements_review_queue(args) -> dict:
-    """GET /admin/achievements/review-queue —— pending_review 成果队列"""
+def achievements_review_queue(args, actor: dict | None = None) -> dict:
+    """GET /admin/achievements/review-queue —— pending_review 成果队列（支持机构数据范围过滤）"""
+    from core.resource_scope import build_scope_filter, resolve_resource_scope
+
     page, page_size = _page_args(args)
     category_code = (args.get("categoryCode") or "").strip()
     where = "a.status = 'pending_review' AND a.deleted_at IS NULL"
     params = []
+    if actor is not None:
+        scope = resolve_resource_scope(actor)
+        scope_sql, scope_params = build_scope_filter(scope, "a.org_id", owner_column="a.owner_user_id")
+        where += f" AND ({scope_sql})"
+        params.extend(scope_params)
     if category_code:
         where += " AND c.code = %s"
         params.append(category_code)
@@ -245,15 +252,24 @@ def achievements_review_queue(args) -> dict:
     return _page_of(rows, page, page_size, total, _ach_queue_item)
 
 
-def demands_review_queue(args) -> dict:
-    """GET /admin/demands/review-queue —— pending_review 需求队列"""
+def demands_review_queue(args, actor: dict | None = None) -> dict:
+    """GET /admin/demands/review-queue —— pending_review 需求队列（支持机构数据范围过滤）"""
+    from core.resource_scope import build_scope_filter, resolve_resource_scope
+
     page, page_size = _page_args(args)
+    where = "d.status = 'pending_review' AND d.deleted_at IS NULL"
+    params: list = []
+    if actor is not None:
+        scope = resolve_resource_scope(actor)
+        scope_sql, scope_params = build_scope_filter(scope, "d.org_id", owner_column="d.owner_user_id")
+        where += f" AND ({scope_sql})"
+        params.extend(scope_params)
     with get_cursor() as cur:
-        cur.execute("SELECT COUNT(*) AS c FROM demand WHERE status = 'pending_review' AND deleted_at IS NULL")
+        cur.execute(f"SELECT COUNT(*) AS c FROM demand d WHERE {where}", params)
         total = int(cur.fetchone()["c"])
         offset = (page - 1) * page_size
         cur.execute(
-            """
+            f"""
             SELECT d.id, d.title, d.status, d.version, d.updated_at,
                    o.name AS org_name, dc.name AS category_name, dc.code AS category_code,
                    u.user_no AS submitter_user_no, p.display_name AS submitter_name
@@ -262,11 +278,11 @@ def demands_review_queue(args) -> dict:
             LEFT JOIN demand_category dc ON d.category_id = dc.id
             LEFT JOIN app_user u ON d.owner_user_id = u.id
             LEFT JOIN user_profile p ON u.id = p.user_id
-            WHERE d.status = 'pending_review' AND d.deleted_at IS NULL
+            WHERE {where}
             ORDER BY d.updated_at ASC, d.id ASC
             LIMIT %s OFFSET %s
             """,
-            (page_size, offset),
+            params + [page_size, offset],
         )
         rows = cur.fetchall() or []
 
@@ -290,12 +306,15 @@ def review_achievement(admin_user: dict, ach_id: int, body: dict, request_id=Non
     to_status = "published" if action == "approve" else "rejected"
     with get_cursor(commit=True) as cur:
         cur.execute(
-            "SELECT status, version, owner_user_id FROM achievement WHERE id = %s AND deleted_at IS NULL",
+            "SELECT status, version, owner_user_id, org_id FROM achievement WHERE id = %s AND deleted_at IS NULL",
             (ach_id,),
         )
         row = cur.fetchone()
         if not row:
             raise bad_request("成果不存在")
+        from core.resource_scope import assert_resource_access, resolve_resource_scope
+
+        assert_resource_access(resolve_resource_scope(admin_user), row, resource_label="成果")
         if row["status"] != "pending_review":
             code, message, http_status = TT_ACH_40901
             raise BizError(code, f"当前状态 {row['status']} 不允许审核（要求 pending_review）", http_status)
@@ -359,13 +378,16 @@ def review_demand(admin_user: dict, demand_id: int, body: dict, request_id=None)
     to_status = "published" if action == "approve" else "rejected"
     with get_cursor(commit=True) as cur:
         cur.execute(
-            "SELECT status, version, owner_user_id FROM demand WHERE id = %s AND deleted_at IS NULL",
+            "SELECT status, version, owner_user_id, org_id FROM demand WHERE id = %s AND deleted_at IS NULL",
             (demand_id,),
         )
         row = cur.fetchone()
         if not row:
             code, message, status = TT_DMD_40401
             raise BizError(code, "需求不存在", status)
+        from core.resource_scope import assert_resource_access, resolve_resource_scope
+
+        assert_resource_access(resolve_resource_scope(admin_user), row, resource_label="需求")
         if row["status"] != "pending_review":
             code, message, http_status = TT_DMD_40901
             raise BizError(code, f"当前状态 {row['status']} 不允许审核（要求 pending_review）", http_status)

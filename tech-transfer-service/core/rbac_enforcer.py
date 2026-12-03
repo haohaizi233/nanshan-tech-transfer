@@ -335,6 +335,16 @@ def enforce_route_permission(ctx: AuthorizationContext | None, method: str, path
         code, _msg, status = TT_ADMIN_40301
         raise BizError(code, "当前机构范围授权无效：未绑定活跃机构管理员身份", status)
 
+    if (
+        not rule.data_scope_aware
+        and rule.permission != SELF_PERMISSION
+        and rule.permission.startswith(("system.", "ai.", "audit.", "content."))
+        and not ctx.is_super_admin
+        and ctx.data_scope != "all"
+    ):
+        code, _msg, status = TT_ADMIN_40301
+        raise BizError(code, "该平台运营模块仅限平台全量范围管理员访问", status)
+
     return rule
 
 
