@@ -497,10 +497,15 @@ def test_recommendation_ops_strategy_taxonomy_lab_and_feedback(monkeypatch):
 
     def _all(sql, params):
         if "FROM ai_chat_turn" in sql and "recommendation_id = %s" in sql:
-            return [{
-                "id": 1, "turn_id": "turn-1", "recommendation_id": "rec-turn-1",
-                "status": "succeeded", "cards": [{"id": 1, "card_type": "achievement"}],
-            }]
+            return [
+                {
+                    "id": 1,
+                    "turn_id": "turn-1",
+                    "recommendation_id": "rec-turn-1",
+                    "status": "succeeded",
+                    "cards": [{"id": 1, "card_type": "achievement"}],
+                }
+            ]
         if "FROM ai_strategy_version" in sql:
             return [
                 {
@@ -630,7 +635,11 @@ def test_recommendation_ops_strategy_taxonomy_lab_and_feedback(monkeypatch):
         assert client.patch("/api/tech-transfer/v1/admin/ai/strategies/1", json={"name": "S2"}).status_code == 200
         assert client.post("/api/tech-transfer/v1/admin/ai/strategies/1/validate").status_code == 200
         assert (
-            client.post("/api/tech-transfer/v1/admin/ai/strategies/1/publish", json={"reason": "go", "expectedActiveVersion": "v1.0.0-default"}).status_code == 200
+            client.post(
+                "/api/tech-transfer/v1/admin/ai/strategies/1/publish",
+                json={"reason": "go", "expectedActiveVersion": "v1.0.0-default"},
+            ).status_code
+            == 200
         )
         strat_state["for_rollback"] = True
         assert (
@@ -664,7 +673,13 @@ def test_recommendation_ops_strategy_taxonomy_lab_and_feedback(monkeypatch):
         )
         assert client.get("/api/tech-transfer/v1/admin/ai/lab/runs").status_code == 200
 
-        assert client.post("/api/tech-transfer/v1/ai/recommendations/turn-1/impressions", json={"targetType":"achievement","targetId":1}).status_code == 200
+        assert (
+            client.post(
+                "/api/tech-transfer/v1/ai/recommendations/turn-1/impressions",
+                json={"targetType": "achievement", "targetId": 1},
+            ).status_code
+            == 200
+        )
         assert (
             client.post(
                 "/api/tech-transfer/v1/ai/recommendations/turn-1/feedback",

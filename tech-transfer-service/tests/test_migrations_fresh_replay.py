@@ -130,7 +130,9 @@ def test_migration_cli_fails_and_can_recover_after_rollback(fresh_db, tmp_path):
     migration = tmp_path / "001_test.sql"
     migration.write_text("CREATE TABLE migration_probe(id INTEGER); SELECT 1 / 0;", encoding="utf-8")
     command = [sys.executable, str(ROOT / "tools" / "apply_pg_migrations.py"), "--dir", str(tmp_path)]
-    env = {**os.environ, "MIGRATIONS_PG_DSN": fresh_db.dsn}
+    # psycopg2 的 connection.dsn 会把密码脱敏成 xxx，不能传给子进程用于连接。
+    cli_dsn = f"{PG_DSN.rsplit('/', 1)[0]}/{fresh_db.info.dbname}"
+    env = {**os.environ, "MIGRATIONS_PG_DSN": cli_dsn}
     failed = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
     assert failed.returncode != 0
     assert "DivisionByZero" in failed.stderr
