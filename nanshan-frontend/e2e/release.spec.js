@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { writeFile } from 'node:fs/promises'
 
 const api = '/api/tech-transfer/v1'
 const password = process.env.E2E_BROWSER_PASSWORD
@@ -207,6 +208,8 @@ test('real admin publishes configuration, strategy and taxonomy and revokes a re
     }
     expect(errors).toEqual([])
   } finally {
-    await info.attach('sanitized API trace', { body: JSON.stringify({ requests, errors }, null, 2), contentType: 'application/json' })
+    const trace = info.outputPath('sanitized-api-trace.json')
+    await writeFile(trace, JSON.stringify({ requests, errors }, null, 2))
+    await info.attach('sanitized API trace', { path: trace, contentType: 'application/json' })
   }
 })
