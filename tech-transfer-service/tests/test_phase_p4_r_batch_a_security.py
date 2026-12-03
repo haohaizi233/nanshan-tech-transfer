@@ -464,13 +464,28 @@ def test_rbac_upsert_bypass_closed_last_super_admin_and_step_up(monkeypatch):
 
 
 def test_cross_user_same_turn_id_isolation(monkeypatch):
+    from core.request_schemas import AiCardImpressionRequest
     from modules.recommendation_ops import ops_service
     from modules.recommendation_ops import service as rec_svc
 
     # Two users both have turn_id = "same-turn"
     turns = [
-        {"id": 101, "recommendation_id": "rec-101", "user_id": 11, "turn_id": "same-turn", "cards": [{"id": 7}]},
-        {"id": 102, "recommendation_id": "rec-102", "user_id": 22, "turn_id": "same-turn", "cards": [{"id": 8}]},
+        {
+            "id": 101,
+            "recommendation_id": "rec-101",
+            "user_id": 11,
+            "turn_id": "same-turn",
+            "status": "succeeded",
+            "cards": [{"id": 7, "card_type": "achievement"}],
+        },
+        {
+            "id": 102,
+            "recommendation_id": "rec-102",
+            "user_id": 22,
+            "turn_id": "same-turn",
+            "status": "succeeded",
+            "cards": [{"id": 8, "card_type": "achievement"}],
+        },
     ]
     feedbacks = {}
 
@@ -485,9 +500,9 @@ def test_cross_user_same_turn_id_isolation(monkeypatch):
             self._all = []
             if "SELECT to_regclass('ai_chat_turn')" in s:
                 self._one = {"rel": "ai_chat_turn"}
-            elif "FROM ai_chat_turn WHERE user_id = %s AND turn_id = %s" in s:
+            elif "FROM ai_chat_turn WHERE user_id = %s AND (turn_id = %s OR recommendation_id = %s)" in s:
                 uid, tid = int(params[0]), str(params[1])
-                self._one = next((t for t in turns if t["user_id"] == uid and t["turn_id"] == tid), None)
+                self._all = [t for t in turns if t["user_id"] == uid and t["turn_id"] == tid]
             elif "FROM ai_chat_turn WHERE recommendation_id = %s" in s:
                 self._one = next((t for t in turns if t["recommendation_id"] == params[0]), None)
             elif "FROM ai_chat_turn WHERE turn_id = %s" in s:
@@ -519,7 +534,9 @@ def test_cross_user_same_turn_id_isolation(monkeypatch):
     monkeypatch.setattr(ops_service, "record_product_event", lambda *a, **kw: None)
 
     # User 22 must resolve rec-102 (not 403 from User 11's row)
-    imp = ops_service.record_recommendation_impression({"userId": 22}, "same-turn", {})
+    imp = ops_service.record_recommendation_impression(
+        {"userId": 22}, "same-turn", AiCardImpressionRequest(targetType="achievement", targetId=8)
+    )
     assert imp["recommendationId"] == "rec-102"
 
     fb = ops_service.submit_recommendation_feedback(

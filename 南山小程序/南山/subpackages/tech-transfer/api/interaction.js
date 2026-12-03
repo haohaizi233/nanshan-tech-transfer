@@ -88,13 +88,14 @@ export function getIntentTypeLabel(type, intentType) {
   return found ? found.label : ''
 }
 
-export async function createCooperation({ type, id, intentType, message }) {
+export async function createCooperation({ type, id, intentType, message, recommendationId }) {
   return apiRequest('POST', '/cooperations', null, {
     targetType: toTargetType(type),
     targetId: toTargetId(id),
     intentType: intentType || undefined,
     message: message || undefined,
     contactShareConsent: true,
+    recommendationId: recommendationId || undefined,
   })
 }
 

@@ -537,6 +537,7 @@
 		const id = options.id || ''
 		this.type = type
 		this.loadedId = id
+		this.recommendationId = options.recommendationId || ''
 		this.intentId = options.intentId || ''
 
 		uni.setNavigationBarTitle({
@@ -892,6 +893,7 @@
 						type: this.type,
 						id: this.detail.id,
 						intentType: this.selectedIntentType,
+						recommendationId: this.recommendationId || undefined,
 						message: message || '希望就「' + this.detail.title + '」与您对接，盼回复。'
 					})
 					invalidatePageStateKeys(['pages/mine/mine:dashboard', 'pages/my-list/my-list:list'])

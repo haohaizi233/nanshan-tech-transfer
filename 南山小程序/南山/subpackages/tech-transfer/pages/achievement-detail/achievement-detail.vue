@@ -272,6 +272,7 @@ export default {
     },
   },
   onLoad(options) {
+    this.recommendationId = options.recommendationId || ''
     this.achId = parseInt(options.id, 10)
     this.loading = !this.detail
   },
@@ -384,7 +385,7 @@ export default {
     },
     onProposeDock() {
       if (!this.achId) return
-      HostBridge.navigate('pages/dock-detail/dock-detail', { type: 'result', id: this.achId })
+      HostBridge.navigate('pages/dock-detail/dock-detail', { type: 'result', id: this.achId, recommendationId: this.recommendationId })
     },
     canOpenPatent(patent) {
       return !!(patent && (patent.internalDetailAvailable || patent.externalUrl))

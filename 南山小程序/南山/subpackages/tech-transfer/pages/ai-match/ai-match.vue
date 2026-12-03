@@ -99,7 +99,12 @@
 								v-for="(card, i) in (msg.payload && msg.payload.cards) || []"
 								:key="i"
 								class="agent-card"
-								@click="openCard(card)"
+								:class="{ 'tracked-recommendation-card': msg.recommendationId }"
+								:data-recommendation-id="msg.recommendationId"
+								:data-target-type="card.card_type"
+								:data-target-id="card.id"
+								:data-position="i + 1"
+								@click="openCard(msg, card, i + 1)"
 							>
 								<view class="agent-card__head">
 									<text :class="'agent-card__tag agent-card__tag--' + (card.card_type || '')">{{ card.card_type === 'demand' ? '技术需求' : '科技成果' }}</text>
@@ -152,7 +157,7 @@
 										<text class="chat-evaluation__heading">{{ section.heading }}</text>
 										<text class="chat-evaluation__text">{{ section.content }}</text>
 									</view>
-									<button class="chat-evaluation__btn" size="mini" @click.stop="openCard(card)">查看完整评估</button>
+									<button class="chat-evaluation__btn" size="mini" @click.stop="openCard(msg, card, i + 1)">查看完整评估</button>
 								</view>
 
 								<view class="agent-card__foot" @click.stop>
@@ -306,6 +311,7 @@
 		getChatHistory,
 		getCardViewCounts,
 		reportCardClick,
+		reportCardImpression,
 		getEvaluationTask,
 		getChatTurn,
 		clearChatHistory
@@ -353,6 +359,7 @@
 		saveTurnResult,
 		saveTurnProgress
 	} from '../../api/ai-chat-wal.mjs'
+	import { createImpressionTracker, recommendationCardPayload } from '../../api/ai-impression.mjs'
 	import { createChatProgress, mergeChatProgress, chatProgressText, cardReference } from '../../api/ai-chat-progress.mjs'
 	import { createChatEvaluationMonitor, readChatEvaluationTask } from '../../api/ai-chat-evaluations.mjs'
 	import { openEvalTaskStream, extractStreamData } from '../../api/ai-eval-stream.mjs'
@@ -491,6 +498,7 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 	},
 	watch: {
 		visibleMessages() {
+			this.refreshRecommendationObserver()
 			this.refreshCardViewCounts()
 			this.syncEvaluationTasks()
 		}
@@ -510,9 +518,18 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 		}
 		this.resumeSession()
 	},
+	onReady() {
+		this._impressionTracker = createImpressionTracker(reportCardImpression)
+		// #ifdef H5
+		this._onDocumentVisibility = () => this.refreshRecommendationObserver()
+		document.addEventListener('visibilitychange', this._onDocumentVisibility)
+		// #endif
+		this.refreshRecommendationObserver()
+	},
 	onShow() {
 		if (!this.aiEnabled || !this._alive) return
 		this._visible = true
+		this.refreshRecommendationObserver()
 		const currentScope = getPageStateScope(uni)
 		this.startCardStatsRefresh()
 		if (currentScope !== this._scope) {
@@ -551,6 +568,7 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 	},
 	onHide() {
 		this._visible = false
+		this.stopRecommendationObserver()
 		this.stopEvaluationTasks()
 		this.stopTurnPolling(false)
 		this.stopCardStatsRefresh()
@@ -558,6 +576,10 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 		this.persistQueue()
 	},
 	onUnload() {
+		this.stopRecommendationObserver()
+		// #ifdef H5
+		if (this._onDocumentVisibility) document.removeEventListener('visibilitychange', this._onDocumentVisibility)
+		// #endif
 		this._alive = false
 		this._visible = false
 		this.stopEvaluationTasks(true)
@@ -722,6 +744,44 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 				this.syncEvaluationTasks()
 			}
 		},
+		stopRecommendationObserver() {
+			this._recommendationObserverVersion = (this._recommendationObserverVersion || 0) + 1
+			this._recommendationObserver?.disconnect()
+			this._recommendationObserver = null
+			this._impressionTracker?.pause()
+		},
+		refreshRecommendationObserver() {
+			this.stopRecommendationObserver()
+			if (!this._visible || !this._alive || !this._impressionTracker || !this.aiEnabled) return
+			const version = this._recommendationObserverVersion
+			this.$nextTick(() => {
+				if (version !== this._recommendationObserverVersion) return
+				const update = (dataset, ratio, node) => {
+					if (!dataset || version !== this._recommendationObserverVersion || this._scope !== getPageStateScope(uni)) return
+					const payload = recommendationCardPayload(
+						dataset,
+						{ card_type: dataset.targetType, id: Number(dataset.targetId) },
+						Number(dataset.position)
+					)
+					if (payload) this._impressionTracker.observe(node, payload, ratio)
+				}
+				// #ifdef H5
+				if (document.hidden || typeof IntersectionObserver !== 'function') return
+				this._recommendationObserver = new IntersectionObserver((entries) => {
+					for (const entry of entries) update(entry.target.dataset, entry.intersectionRatio, entry.target)
+				}, { threshold: [0.5] })
+				this.$el.querySelectorAll('.tracked-recommendation-card').forEach(node => this._recommendationObserver.observe(node))
+				// #endif
+				// #ifdef MP-WEIXIN
+				this._recommendationObserver = uni.createIntersectionObserver(this, { observeAll: true, thresholds: [0.5] })
+				this._recommendationObserver.relativeTo('.chat-scroll').relativeToViewport()
+					.observe('.tracked-recommendation-card', result => {
+						const data = result.dataset
+						if (data) update(data, result.intersectionRatio, JSON.stringify(data))
+					})
+				// #endif
+			})
+		},
 		cardViewCount(card) {
 			const value = this.cardViewCounts[card.card_type + ':' + card.id] ?? card.viewCount
 			return Number.isSafeInteger(value) && value >= 0 ? value : '—'
@@ -796,6 +856,7 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 						id: 'm_' + m.id,
 						serverMessageId: m.id,
 						serverTurnId: m.turnId,
+						recommendationId: m.recommendationId,
 						serverGeneration: m.generation,
 						type: cards && cards.length ? 'agent-cards' : 'text',
 						payload: cards && cards.length ? { cards } : null,
@@ -836,6 +897,7 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 					payload: result.payload || null,
 					serverMessageId: result.serverMessageId,
 					serverTurnId: result.serverTurnId,
+					recommendationId: result.recommendationId,
 					serverGeneration: result.serverGeneration,
 				})
 			}
@@ -854,6 +916,7 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 				})
 				result.serverMessageId = turn.messageId || null
 				result.serverTurnId = turn.turnId || null
+				result.recommendationId = turn.recommendationId || null
 				result.serverGeneration = turn.generation ?? null
 			} else {
 				result = {
@@ -882,6 +945,7 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 					payload: result.payload,
 					serverMessageId: (turn && turn.messageId) || null,
 					serverTurnId: (turn && turn.turnId) || null,
+					recommendationId: turn?.recommendationId,
 					serverGeneration: turn ? (turn.generation ?? null) : null,
 				})
 			}
@@ -1335,6 +1399,7 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 					const reply = formatAgentReply(res)
 					reply.serverMessageId = res.messageId || null
 					reply.serverTurnId = res.turnId || null
+					reply.recommendationId = res.recommendationId || null
 					reply.serverGeneration = res.generation ?? null
 					if (saveTurnResult(turnId, reply, res.success === false ? 'failed' : 'succeeded', uni, this._scope)) {
 						await this.presentSavedTurn(loadActiveTurn(uni, this._scope))
@@ -1386,22 +1451,16 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 					}
 				}
 			},
-			openCard(card) {
+			openCard(message, card, position) {
 				const target = cardNavigateTarget(card)
 				if (!target) {
 					uni.showToast({ title: '暂不支持查看该卡片详情', icon: 'none' })
 					return
 				}
-				// R9.1 真实业务事件：AI 推荐结果点击上报（统计事件，失败静默，不影响跳转）
-				const cardType = card && card.card_type === 'demand' ? 'demand' : 'achievement'
-				reportCardClick({
-					turnId: this.inflightTurnId || null,
-					position: null,
-					targetType: cardType,
-					targetId: card && card.id
-				})
-				// 卡片详情统一走分包内页面，并用 safeNavigateTo 规避 10 层页面栈上限
-				safeNavigateTo(SUBPACKAGE_ROOT + target.path, target.query)
+				const attribution = recommendationCardPayload(message, card, position)
+				if (attribution) reportCardClick({ ...attribution, turnId: message.serverTurnId })
+				const query = attribution ? { ...target.query, recommendationId: attribution.recommendationId } : target.query
+				safeNavigateTo(SUBPACKAGE_ROOT + target.path, query)
 			},
 			goPostDemand() {
 				HostBridge.navigate('pages/post-demand/post-demand')
@@ -1469,7 +1528,7 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 					this.pushMessage(
 						'assistant',
 						agentMsg || ('找到 ' + cards.length + ' 条相关科技成果，点击卡片可查看详情。'),
-						{ type: 'agent-cards', payload: { cards } }
+						{ type: 'agent-cards', payload: { cards }, recommendationId: res.recommendationId, serverTurnId: res.turnId }
 					)
 					await this.loadHistory()
 				} catch (e) {

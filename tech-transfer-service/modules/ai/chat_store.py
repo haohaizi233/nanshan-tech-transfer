@@ -10,6 +10,8 @@
 - 失败的 AI 调用（503 等）由 routes/ai.py 通过 append_turn 入库，刷新后仍可见用户原问题。
 """
 
+from uuid import uuid4
+
 from psycopg2.extras import Json
 
 from db import get_cursor
@@ -65,6 +67,7 @@ def _turn_view(row: dict | None) -> dict | None:
 
     result = {
         "turnId": row["turn_id"],
+        "recommendationId": row.get("recommendation_id"),
         "status": row["status"],
         "reply": row.get("reply"),
         "cards": row.get("cards"),
@@ -103,8 +106,9 @@ def start_turn(user_id: int, turn_id: str, user_message: str, reference=None) ->
                     )
                 return _turn_view(existing), False
             cur.execute(
-                """INSERT INTO ai_chat_turn(user_id, turn_id, status, user_message, execution_mode, request_hash, generation, reference)
-                   VALUES (%s, %s, 'running', %s, 'sync', %s, %s, %s) RETURNING *""",
+                """INSERT INTO ai_chat_turn(user_id, turn_id, status, user_message, execution_mode,
+                                            request_hash, generation, reference, recommendation_id)
+                   VALUES (%s, %s, 'running', %s, 'sync', %s, %s, %s, %s) RETURNING *""",
                 (
                     user_id,
                     turn_id,
@@ -112,6 +116,7 @@ def start_turn(user_id: int, turn_id: str, user_message: str, reference=None) ->
                     fingerprint,
                     generation,
                     Json(reference) if reference else None,
+                    f"rec-{uuid4().hex}",
                 ),
             )
             return _turn_view(cur.fetchone()), True
@@ -216,7 +221,7 @@ def _finish_sync_turn(
     )
     row = cur.fetchone()
     if row:
-        _insert_turn_messages(cur, user_id, user_message, reply, cards, generation)
+        _insert_turn_messages(cur, user_id, user_message, reply, cards, generation, turn_id)
     return _turn_view(row)
 
 
@@ -300,7 +305,9 @@ def fail_turn(
     return _turn_view(row)
 
 
-def append_turn(user_id: int, user_message: str, assistant_message: str, cards=None, expected_generation=None) -> bool:
+def append_turn(
+    user_id: int, user_message: str, assistant_message: str, cards=None, expected_generation=None, *, turn_id=None
+) -> bool:
     """原子写入一轮对话（user + assistant），避免只落一半。"""
     assistant_message = _sanitize_text(assistant_message or "")
     cards = _sanitize_cards(cards)
@@ -310,7 +317,7 @@ def append_turn(user_id: int, user_message: str, assistant_message: str, cards=N
         if generation is not None:
             if expected_generation != generation:
                 return False
-            _insert_turn_messages(cur, user_id, user_message, assistant_message, cards, generation)
+            _insert_turn_messages(cur, user_id, user_message, assistant_message, cards, generation, turn_id)
             return True
         cur.execute(
             """INSERT INTO ai_chat_message (user_id, role, content, cards)
@@ -375,6 +382,9 @@ def _list_messages(cur, user_id, limit, generation=None):
     cur.execute(
         """SELECT id, role, content, cards, created_at,
                       to_jsonb(ai_chat_message)->>'turn_id' AS turn_id,
+                      (SELECT t.recommendation_id FROM ai_chat_turn t
+                       WHERE t.user_id = ai_chat_message.user_id AND t.status = 'succeeded'
+                         AND t.turn_id = to_jsonb(ai_chat_message)->>'turn_id') AS recommendation_id,
                       COALESCE((to_jsonb(ai_chat_message)->>'generation')::bigint, 0) AS generation
                FROM ai_chat_message
                WHERE user_id = %s"""
@@ -397,6 +407,7 @@ def _list_messages(cur, user_id, limit, generation=None):
             "cards": recheck_cards(cur, user_id, _sanitize_cards(row.get("cards"))) or None,
             "createdAt": row["created_at"].strftime("%Y-%m-%d %H:%M:%S"),
             "turnId": row.get("turn_id"),
+            "recommendationId": row.get("recommendation_id"),
             "generation": row.get("generation", 0),
         }
         for row in rows

@@ -424,6 +424,7 @@
 				uni.setNavigationBarTitle({ title: '南山科转通' })
 				return
 			}
+			this.recommendationId = options.recommendationId || ''
 			const taskId = parseInt(options.taskId, 10)
 			this.achievementId = parseInt(options.achievementId, 10) || null
 		if (!taskId) {
@@ -883,7 +884,7 @@
 					uni.showToast({ title: '暂无可查看的成果', icon: 'none' })
 					return
 				}
-				HostBridge.navigate('pages/dock-detail/dock-detail', { type: 'result', id })
+				HostBridge.navigate('pages/dock-detail/dock-detail', { type: 'result', id, recommendationId: this.recommendationId })
 			}
 		}
 	}

@@ -30,6 +30,7 @@ from core.idempotency import idempotent_create
 from core.middleware import identity
 from core.pagination import parse_page_args
 from core.rate_limit import check_user_rate
+from core.recommendation_attribution import insert_card_impression, require_recommendation_card
 from core.request_schemas import (
     AiCardClickRequest,
     AiCardImpressionRequest,
@@ -91,38 +92,13 @@ def card_view_counts(body: AiCardViewCountsRequest, user: dict = Depends(identit
 
 
 def _verify_recommendation_card_access(
-    user_id: int, ref_id: str | None, target_type: str, target_id: int
+    user_id: int, ref_id: str | None, target_type: str, target_id: int, *, turn_id: str | None = None
 ) -> tuple[str, str]:
-    """校验推荐记录归属当前用户，且目标卡片确实属于该次推荐结果（无场景豁免）。"""
-    from core.errors import bad_request, not_found
     from db import get_cursor
 
-    clean_ref = str(ref_id or "").strip()
-    if not clean_ref:
-        raise bad_request("缺少有效的推荐标识 recommendationId / turnId")
     with get_cursor() as cur:
-        cur.execute(
-            """SELECT id, recommendation_id, cards, scene
-               FROM ai_chat_turn
-               WHERE user_id = %s AND (turn_id = %s OR recommendation_id = %s)
-               LIMIT 1""",
-            (user_id, clean_ref, clean_ref),
-        )
-        turn = cur.fetchone()
-        if not turn:
-            raise not_found("推荐记录不存在或无权归因")
-        rec_id = str(turn.get("recommendation_id") or f"rec-{turn['id']}")
-        cards = turn.get("cards") if isinstance(turn.get("cards"), list) else []
-        if cards:
-            matched = any(
-                isinstance(c, dict)
-                and str(c.get("id")) == str(target_id)
-                and (not c.get("card_type") or c.get("card_type") == target_type)
-                for c in cards
-            )
-            if not matched:
-                raise bad_request("目标卡片不属于当前推荐结果")
-        return rec_id, str(turn.get("scene") or "chat")
+        row = require_recommendation_card(cur, user_id, ref_id, target_type, target_id, turn_id=turn_id)
+        return row["recommendation_id"], row.get("scene") or "chat"
 
 
 @router.post("/ai/cards/click")
@@ -130,8 +106,9 @@ def ai_card_clicked(body: AiCardClickRequest, user: dict = Depends(identity)):
     """R9.1 AI 推荐结果点击采集（校验用户归属与推荐卡片一致性，禁止伪造标识绕过）。"""
     from modules.analytics.service import record_product_event
 
-    ref_id = body.recommendationId or body.turnId
-    rec_id, rec_scene = _verify_recommendation_card_access(user["userId"], ref_id, body.targetType, body.targetId)
+    rec_id, rec_scene = _verify_recommendation_card_access(
+        user["userId"], body.recommendationId, body.targetType, body.targetId, turn_id=body.turnId
+    )
 
     record_product_event(
         "ai_result_clicked",
@@ -155,25 +132,14 @@ def ai_card_impression(body: AiCardImpressionRequest, user: dict = Depends(ident
     """P4-R2 真实推荐卡片可视区曝光采集（按 recommendationId + userId + target 幂等去重）。"""
     from db import get_cursor
 
-    ref_id = body.recommendationId or body.turnId
-    rec_id, rec_scene = _verify_recommendation_card_access(user["userId"], ref_id, body.targetType, body.targetId)
     with get_cursor(commit=True) as cur:
-        cur.execute(
-            """INSERT INTO ai_recommendation_impression
-               (recommendation_id, user_id, target_type, target_id, position, scene, client_source)
-               VALUES (%s, %s, %s, %s, %s, %s, %s)
-               ON CONFLICT (recommendation_id, user_id, target_type, target_id) DO NOTHING""",
-            (
-                rec_id,
-                user["userId"],
-                body.targetType,
-                body.targetId,
-                int(body.position or 1),
-                str(body.scene or rec_scene)[:32],
-                str(body.clientSource or "h5")[:24],
-            ),
+        row = require_recommendation_card(
+            cur, user["userId"], body.recommendationId, body.targetType, body.targetId, turn_id=body.turnId
         )
-    return success({"ok": True, "recommendationId": rec_id})
+        insert_card_impression(
+            cur, row, user["userId"], body.targetType, body.targetId, body.position or 1, body.clientSource or "h5"
+        )
+    return success({"ok": True, "recommendationId": row["recommendation_id"]})
 
 
 # ── 成果评估（异步任务）──────────────────────────────────────
@@ -600,7 +566,13 @@ def ai_chat(body: AiChatRequest, user: dict = Depends(identity), request: Reques
         if not is_new:
             if turn["status"] == "succeeded":
                 return success(
-                    {"success": True, "message": turn.get("reply") or "", "data": turn.get("cards") or []},
+                    {
+                        "success": True,
+                        "message": turn.get("reply") or "",
+                        "data": turn.get("cards") or [],
+                        "turnId": turn_id,
+                        "recommendationId": turn.get("recommendationId"),
+                    },
                     turn.get("reply") or "ok",
                 )
             if turn["status"] == "failed":
@@ -668,6 +640,7 @@ def ai_chat(body: AiChatRequest, user: dict = Depends(identity), request: Reques
                 "本次回答状态已变化，请刷新聊天记录",
                 {"reason": "turn_state_changed", "turnId": turn_id},
             )
+        result = {**result, "turnId": turn_id, "recommendationId": completed_turn.get("recommendationId")}
     else:
         try:
             append_turn(user["userId"], user_message, agent_message, cards=cards, **generation_options)
@@ -824,6 +797,9 @@ def ai_match(body: AiMatchRequest, user: dict = Depends(identity)):
     for card in cards:
         card["matchReason"] = _build_match_reasons(card, keywords)
 
+    import uuid
+
+    rec_id = f"match-{uuid.uuid4().hex}"
     # 入库：用户发起匹配（以需求标题记录）+ 助手成果推荐（卡片快照）
     try:
         agent_message = (result or {}).get("message") or ""
@@ -833,12 +809,12 @@ def ai_match(body: AiMatchRequest, user: dict = Depends(identity)):
             agent_message,
             cards=cards if cards else None,
             expected_generation=generation,
+            turn_id=rec_id,
         )
     except Exception:
         logger.exception("[ai/match] 聊天记录入库失败 user_id=%s", user["userId"])
 
     import hashlib
-    import uuid
 
     from psycopg2.extras import Json
 
@@ -846,7 +822,6 @@ def ai_match(body: AiMatchRequest, user: dict = Depends(identity)):
     from db import get_cursor
     from modules.analytics.service import record_product_event
 
-    rec_id = f"match-{uuid.uuid4().hex}"
     persist_agent_llm_usages(
         result.get("llmUsages") if isinstance(result, dict) else None,
         recommendation_id=rec_id,
@@ -891,6 +866,7 @@ def ai_match(body: AiMatchRequest, user: dict = Depends(identity)):
     return success(
         {
             "recommendationId": rec_id,
+            "turnId": rec_id,
             "demandId": demand["id"],
             "demandTitle": title,
             "intent": (result or {}).get("intent"),

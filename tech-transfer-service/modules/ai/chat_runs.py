@@ -71,6 +71,7 @@ def run_view(row):
         return None
     result = {
         "turnId": row["turn_id"],
+        "recommendationId": row.get("recommendation_id"),
         "status": "running" if row["status"] == "queued" else row["status"],
         "generation": row.get("generation", 0),
         "stage": row.get("stage") or row["status"],

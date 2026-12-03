@@ -26,6 +26,7 @@ import re
 import unicodedata
 
 from core.errors import (
+    BizError,
     bad_request,
     conflict,
     coop_active_exists,
@@ -35,6 +36,7 @@ from core.errors import (
     coop_not_found,
 )
 from core.masking import mask_contact
+from core.recommendation_attribution import require_recommendation_card
 from db import get_cursor
 from modules.audit.service import record as audit_record
 from modules.notification.service import emit_notification
@@ -645,34 +647,19 @@ def create_intent(user_id: int, user_no: str, body: dict, request_id=None):
         if rec_id:
             cur.execute("SAVEPOINT sp_ai_coop_attr")
             try:
+                turn_row = require_recommendation_card(cur, user_id, rec_id, target_type, target_id)
+            except BizError:
+                # An unrelated recommendation does not prevent a legitimate direct cooperation.
+                turn_row = None
+            if turn_row:
                 cur.execute(
-                    """SELECT recommendation_id, cards
-                       FROM ai_chat_turn
-                       WHERE user_id = %s AND (recommendation_id = %s OR turn_id = %s)
-                       LIMIT 1""",
-                    (user_id, rec_id, rec_id),
+                    """INSERT INTO ai_cooperation_attribution
+                       (cooperation_id, recommendation_id, result_type, result_id, user_id, attribution_type)
+                       VALUES (%s, %s, %s, %s, %s, 'direct')
+                       ON CONFLICT (cooperation_id, attribution_type) DO NOTHING""",
+                    (intent_id, turn_row["recommendation_id"], target_type, target_id, user_id),
                 )
-                turn_row = cur.fetchone()
-                if turn_row:
-                    cards = turn_row.get("cards") if isinstance(turn_row.get("cards"), list) else []
-                    target_matched = not cards or any(
-                        isinstance(c, dict)
-                        and str(c.get("id")) == str(target_id)
-                        and (not c.get("card_type") or c.get("card_type") == target_type)
-                        for c in cards
-                    )
-                    if target_matched:
-                        canonical_rec_id = str(turn_row.get("recommendation_id") or rec_id)
-                        cur.execute(
-                            """INSERT INTO ai_cooperation_attribution
-                               (cooperation_id, recommendation_id, result_type, result_id, user_id, attribution_type)
-                               VALUES (%s, %s, %s, %s, %s, 'direct')
-                               ON CONFLICT (cooperation_id, attribution_type) DO NOTHING""",
-                            (intent_id, canonical_rec_id, target_type, target_id, user_id),
-                        )
-                cur.execute("RELEASE SAVEPOINT sp_ai_coop_attr")
-            except Exception:
-                cur.execute("ROLLBACK TO SAVEPOINT sp_ai_coop_attr")
+            cur.execute("RELEASE SAVEPOINT sp_ai_coop_attr")
         _insert_event(cur, intent_id, "created", None, "pending", user_id, "initiator", message)
         if target.get("owner_user_id"):
             emit_notification(

@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, Request
 
 from core.middleware import admin_identity, identity, json_body
+from core.request_schemas import AiCardImpressionRequest
 from core.response import get_request_id, success
 from modules.recommendation_ops.ops_service import (
     create_eval_sample_from_feedback,
@@ -45,7 +46,7 @@ router = APIRouter(prefix="/api/tech-transfer/v1")
 
 
 @router.post("/ai/recommendations/{turn_id}/impressions", tags=["ai"])
-def ai_recommendation_impression(turn_id: str, body: dict = Depends(json_body), user: dict = Depends(identity)):
+def ai_recommendation_impression(turn_id: str, body: AiCardImpressionRequest, user: dict = Depends(identity)):
     return success(record_recommendation_impression(user, turn_id, body))
 
 

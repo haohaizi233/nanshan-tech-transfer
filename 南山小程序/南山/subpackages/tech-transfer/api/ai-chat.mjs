@@ -106,6 +106,7 @@ export function createMessage(role, content, extra = {}) {
     payload: extra.payload || null,
     serverMessageId: extra.serverMessageId || null,
     serverTurnId: extra.serverTurnId || null,
+    recommendationId: extra.recommendationId || null,
     serverGeneration: Number.isSafeInteger(extra.serverGeneration) ? extra.serverGeneration : null,
     isCommand: isUser && (extra.isCommand === true || slashCommand),
     commandText: isUser ? (extra.commandText || (slashCommand ? text.trim() : null)) : null,

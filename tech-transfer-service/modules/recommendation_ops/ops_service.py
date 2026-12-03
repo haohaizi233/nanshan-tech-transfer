@@ -9,18 +9,27 @@ import json
 import re
 import time
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
 from psycopg2.extras import Json
 
 from core.errors import bad_request, conflict, not_found
+from core.recommendation_attribution import (
+    insert_card_impression,
+    recommendation_cards,
+    require_recommendation_card,
+    resolve_recommendation,
+)
 from core.strategy_runtime import compute_params_hash
 from db import get_cursor
 from modules.ai.privacy_sanitize import sanitize_text
 from modules.analytics.service import record_product_event
 from modules.audit.service import record as audit_record
 from modules.security.step_up import require_admin_step_up
+
+if TYPE_CHECKING:
+    from core.request_schemas import AiCardImpressionRequest
 
 STRATEGY_PARAM_SPECS: list[dict[str, Any]] = [
     {
@@ -963,29 +972,18 @@ def list_lab_runs() -> dict[str, Any]:
 # ── 用户端曝光/反馈 & 后台反馈复核/样本/漏斗/用量 ─────────────
 
 
-def record_recommendation_impression(user: dict, turn_id: str, body: dict) -> dict[str, Any]:
+def record_recommendation_impression(user: dict, turn_id: str, body: AiCardImpressionRequest) -> dict[str, Any]:
     uid = int(user["userId"])
-    with get_cursor() as cur:
-        cur.execute(
-            """SELECT id, user_id, recommendation_id, cards
-               FROM ai_chat_turn
-               WHERE user_id = %s AND turn_id = %s
-               LIMIT 1""",
-            (uid, turn_id),
+    if body.turnId is not None and body.turnId.strip() != turn_id:
+        raise bad_request("请求回合标识与路径不一致")
+    with get_cursor(commit=True) as cur:
+        row = require_recommendation_card(
+            cur, uid, body.recommendationId, body.targetType, body.targetId, turn_id=turn_id
         )
-        row = cur.fetchone()
-        if not row:
-            raise not_found("推荐记录不存在")
-        rec_id = row.get("recommendation_id") or (f"rec-{row['id']}" if row.get("id") is not None else turn_id)
-        cnt = len(row.get("cards") or []) if isinstance(row.get("cards"), list) else int(body.get("resultCount") or 0)
-    record_product_event(
-        "recommendation_impression",
-        actor_user_id=uid,
-        target_type="ai_chat_turn",
-        target_id=row.get("id"),
-        metadata={"source": "ai_match", "turnId": turn_id, "recommendationId": rec_id, "resultCount": cnt},
-    )
-    return {"recorded": True, "turnId": turn_id, "recommendationId": rec_id}
+        insert_card_impression(
+            cur, row, uid, body.targetType, body.targetId, body.position or 1, body.clientSource or "h5"
+        )
+    return {"recorded": True, "turnId": turn_id, "recommendationId": row["recommendation_id"]}
 
 
 def submit_recommendation_feedback(user: dict, turn_id: str, body: dict) -> dict[str, Any]:
@@ -1001,27 +999,19 @@ def submit_recommendation_feedback(user: dict, turn_id: str, body: dict) -> dict
         raise bad_request("不支持的反馈原因编码")
 
     with get_cursor(commit=True) as cur:
-        cur.execute(
-            """SELECT id, user_id, recommendation_id, cards
-               FROM ai_chat_turn
-               WHERE user_id = %s AND turn_id = %s
-               LIMIT 1""",
-            (uid, turn_id),
-        )
-        turn = cur.fetchone()
-        if not turn:
-            raise not_found("推荐记录不存在")
-        rec_id = turn.get("recommendation_id") or (f"rec-{turn['id']}" if turn.get("id") is not None else turn_id)
-
+        turn = resolve_recommendation(cur, uid, turn_id)
+        if turn["turn_id"] != turn_id:
+            raise not_found("推荐回合不存在")
+        rec_id = turn["recommendation_id"]
         if result_id is not None:
-            cards = turn.get("cards") if isinstance(turn.get("cards"), list) else []
-            valid_ids = {
-                str(c.get("id") or c.get("resultId") or "")
-                for c in cards
-                if isinstance(c, dict) and (c.get("id") is not None or c.get("resultId") is not None)
-            }
-            if valid_ids and result_id not in valid_ids:
-                raise bad_request("指定 resultId 不属于当前推荐结果")
+            card_type = body.get("resultType")
+            matches = [
+                (kind, identifier)
+                for kind, identifier in recommendation_cards(turn)
+                if str(identifier) == result_id and (card_type is None or card_type == kind)
+            ]
+            if len(matches) != 1:
+                raise bad_request("反馈指定的卡片不属于当前推荐或标识不唯一")
 
         cur.execute(
             """INSERT INTO ai_recommendation_feedback

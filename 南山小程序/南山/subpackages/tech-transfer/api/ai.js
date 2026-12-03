@@ -151,19 +151,28 @@ export async function getCardViewCounts(cards) {
  * R9.1 AI 推荐结果点击上报（统计事件，失败静默、不影响跳转）。
  * 仅传结构化归因字段，不传任何对话原文或自由文本。
  */
-export function reportCardClick({ turnId, position, targetType, targetId }) {
+export function reportCardClick({ recommendationId, turnId, position, targetType, targetId }) {
   if (!AI_FEATURE_ENABLED) return
   try {
     return apiRequest(
       'POST',
       '/ai/cards/click',
       null,
-      { turnId: turnId || null, position: position || null, targetType, targetId },
+      { recommendationId, turnId: turnId || null, position: position || null, targetType, targetId },
       { timeout: 5000 }
     ).catch(() => null)
   } catch (_) {
     return null
   }
+}
+
+export function reportCardImpression(payload) {
+  assertAiRuntimeEnabled()
+  const event = { ...payload, clientSource: 'h5' }
+  // #ifdef MP-WEIXIN
+  event.clientSource = 'mp-weixin'
+  // #endif
+  return apiRequest('POST', '/ai/cards/impression', null, event, { timeout: 5000 })
 }
 
 /**

@@ -22,6 +22,8 @@ def test_d02_d03_d04_d05_click_and_impression_strictly_verified_without_match_by
         (10, "match-real-1"): {
             "id": 201,
             "recommendation_id": "match-real-1",
+            "turn_id": "match-real-1",
+            "status": "succeeded",
             "scene": "demand_match",
             "cards": [{"id": 77, "card_type": "achievement"}],
         }
@@ -41,8 +43,8 @@ def test_d02_d03_d04_d05_click_and_impression_strictly_verified_without_match_by
                 rec_id, uid, ttype, tid, *_ = params
                 impressions.add((rec_id, int(uid), ttype, int(tid)))
 
-        def fetchone(self):
-            return self._one
+        def fetchall(self):
+            return [self._one] if self._one else []
 
     @contextmanager
     def fake_cur(commit=False):
@@ -139,12 +141,19 @@ def test_d09_d12_cooperation_attribution_validates_target_and_uses_savepoint(mon
                 self._one = {"id": 500}
             elif "FROM ai_chat_turn" in s:
                 # Target in recommendation is 999, NOT 55 -> unrelated target must NOT attribute!
-                self._one = {"recommendation_id": "rec-1", "cards": [{"id": 999, "card_type": "achievement"}]}
+                self._one = {
+                    "recommendation_id": "rec-1",
+                    "status": "succeeded",
+                    "cards": [{"id": 999, "card_type": "achievement"}],
+                }
             elif "INSERT INTO ai_cooperation_attribution" in s:
                 raise AssertionError("不相关合作目标禁止写入归因表")
 
         def fetchone(self):
             return self._one
+
+        def fetchall(self):
+            return [self._one] if self._one else []
 
     @contextmanager
     def fake_cur(commit=False):

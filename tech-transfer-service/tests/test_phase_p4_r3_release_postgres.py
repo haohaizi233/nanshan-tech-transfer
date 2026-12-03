@@ -160,3 +160,35 @@ def test_strategy_publish_binds_live_draft_params(authenticated_admin):
     published = publish(current)
     assert published.status_code == 200, published.text
     assert published.json()["data"]["status"] == "published"
+
+
+def test_card_attribution_checks_both_impression_routes(authenticated_admin, migrated_db, monkeypatch):
+    from psycopg2.extras import Json
+
+    from config import settings
+
+    monkeypatch.setattr(settings, "AI_FEATURE_ENABLED", True)
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute("SELECT user_id FROM admin_user_role WHERE role_code = 'super_admin'")
+        user_id = cur.fetchone()[0]
+        for ref, status, cards in (
+            ("empty", "succeeded", []),
+            ("failed", "failed", [{"id": 77, "card_type": "achievement"}]),
+            ("untyped", "succeeded", [{"id": 77}]),
+            ("valid", "succeeded", [{"id": 77, "card_type": "achievement"}]),
+        ):
+            cur.execute(
+                "INSERT INTO ai_chat_turn (user_id, turn_id, recommendation_id, user_message, status, cards) "
+                "VALUES (%s, %s, %s, 'fixture', %s, %s)",
+                (user_id, ref, f"rec-{ref}", status, Json(cards)),
+            )
+    client = authenticated_admin
+    payload = {"targetType": "achievement", "targetId": 77}
+    for ref in ("empty", "failed", "untyped", "valid"):
+        expected = 200 if ref == "valid" else 400
+        for path in ("cards/click", "cards/impression", f"recommendations/{ref}/impressions"):
+            response = client.post(f"{API}/ai/{path}", json={**payload, "recommendationId": f"rec-{ref}"})
+            assert response.status_code == expected, (path, ref, response.text)
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute("SELECT recommendation_id, target_type, target_id FROM ai_recommendation_impression")
+        assert cur.fetchall() == [("rec-valid", "achievement", 77)]

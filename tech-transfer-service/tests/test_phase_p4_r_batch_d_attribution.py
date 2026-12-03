@@ -22,8 +22,8 @@ def test_ai_card_click_validates_ownership_and_card_membership(monkeypatch):
         def execute(self, sql, params=()):
             pass
 
-        def fetchone(self):
-            return self.row
+        def fetchall(self):
+            return [self.row] if self.row else []
 
     @contextmanager
     def fake_cur_none():
@@ -35,6 +35,8 @@ def test_ai_card_click_validates_ownership_and_card_membership(monkeypatch):
             {
                 "id": 10,
                 "recommendation_id": "rec-10",
+                "turn_id": "my-turn",
+                "status": "succeeded",
                 "cards": [{"id": 55, "card_type": "achievement"}],
             }
         )
