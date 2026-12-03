@@ -163,6 +163,12 @@ def find_or_create_user(ext: ExternalIdentity) -> tuple[IdentityContext, bool]:
         if existing:
             user_id = existing["user_id"]
         else:
+            from core.errors import forbidden
+            from modules.system_management.config_service import get_effective_platform_config
+
+            cfg = get_effective_platform_config(fail_closed_on_error=True)["config"]
+            if not cfg.get("enableNewUserRegistration", True):
+                raise forbidden("当前平台暂未开放新用户注册")
             is_new = True
             user_no = _generate_user_no(cur)
             cur.execute(

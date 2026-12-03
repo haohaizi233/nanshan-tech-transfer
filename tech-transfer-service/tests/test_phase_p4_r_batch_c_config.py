@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app import app
+from core.errors import BizError
 from core.middleware import identity
 
 
@@ -39,7 +41,10 @@ def test_effective_platform_config_retains_disabled_snapshot_on_db_error(monkeyp
         yield
 
     monkeypatch.setattr(config_service, "get_cursor", err_cm)
-    second = config_service.get_effective_platform_config(fail_closed_on_error=True)
+    with pytest.raises(BizError) as exc_info:
+        config_service.get_effective_platform_config(fail_closed_on_error=True)
+    assert exc_info.value.http_status == 503
+    second = config_service.get_effective_platform_config(fail_closed_on_error=False)
     assert second["degraded"] is True
     assert second["config"]["enableNewUserRegistration"] is False
 
@@ -94,6 +99,8 @@ def test_integration_check_returns_explicit_verification_dimensions(monkeypatch)
     monkeypatch.setattr(config_service, "audit_record", lambda *a, **kw: None)
 
     res = config_service.check_integration({"userId": 1, "userNo": "SUPER1"}, "sendcloud_sms")
-    assert res["status"] == "healthy"
+    assert res["status"] == "configured"
     assert res["dimensions"]["configurationStatus"] == "configured"
     assert res["dimensions"]["connectivityStatus"] == "not_probed"
+    assert res["dimensions"]["authenticationStatus"] == "not_probed"
+    assert res["dimensions"]["capabilityStatus"] == "not_probed"
