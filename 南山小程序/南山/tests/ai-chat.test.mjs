@@ -151,7 +151,7 @@ test('AI page drops an in-flight local turn when the server reports cleared hist
     'utf8',
   )
   const start = source.indexOf('async runAgentChat(text, reference)')
-  const end = source.indexOf('openCard(card)', start)
+  const end = source.indexOf('openCard(message, card, position)', start)
   const runAgentChat = start >= 0 && end > start ? source.slice(start, end) : ''
   assert.match(runAgentChat, /e\.details\?\.reason === 'chat_history_cleared'/)
   assert.match(runAgentChat, /acknowledgeTurn\(turnId, uni, this\._scope\)/)

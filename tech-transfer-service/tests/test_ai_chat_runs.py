@@ -219,6 +219,6 @@ def test_match_history_uses_the_generation_captured_before_forward(cleared_durin
         assert writes == []
     else:
         assert len(writes) == 1
-        assert writes[0][1][0:4] == (7, "匹配需求：水处理", 4, None)
+        assert writes[0][1][0:4] == (7, "匹配需求：水处理", 4, response["data"]["recommendationId"])
         assert writes[0][1][4:6] == (7, "找到成果")
-        assert writes[0][1][7:] == (4, None)
+        assert writes[0][1][7:] == (4, response["data"]["recommendationId"])

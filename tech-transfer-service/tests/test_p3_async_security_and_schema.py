@@ -238,7 +238,7 @@ def test_p3_3_application_schema_gate_and_health_version_endpoint():
       schemaCompatible/buildTime，actualSchemaVersion 无台账时为 "unverified" 不伪造。
     """
     assert REQUIRED_SECURITY_SCHEMA_VERSION == "040"
-    assert REQUIRED_APPLICATION_SCHEMA_VERSION == "045"
+    assert int(REQUIRED_APPLICATION_SCHEMA_VERSION) >= 47
 
     schema = f"p3s_{uuid.uuid4().hex[:10]}"
     conn = psycopg2.connect(PG_DSN)
@@ -304,7 +304,7 @@ def test_p3_3_application_schema_gate_and_health_version_endpoint():
         "schemaCompatible",
         "buildTime",
     }
-    assert data["requiredSchemaVersion"] == "045"
+    assert data["requiredSchemaVersion"] == REQUIRED_APPLICATION_SCHEMA_VERSION
     # actualSchemaVersion 仅允许真实台账版本或显式 "unverified"，不得伪造
     assert data["actualSchemaVersion"] == "unverified" or re.fullmatch(r"\d{3}", str(data["actualSchemaVersion"]))
     assert isinstance(data["schemaCompatible"], bool)

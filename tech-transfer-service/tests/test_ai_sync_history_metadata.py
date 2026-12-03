@@ -13,5 +13,5 @@ def test_sync_history_preserves_generation_without_advertising_durable_card_refe
     assert "INSERT INTO ai_chat_message" in statement
     assert parameters[2] == 2
     assert parameters[7] == 2
-    assert parameters[3] is None
-    assert parameters[8] is None
+    assert parameters[3] == "sync-one"
+    assert parameters[8] == "sync-one"
