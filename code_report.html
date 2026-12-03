@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>南山科转通 · 项目代码量统计报告</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0OCIgaGVpZ2h0PSI0NiIgZmlsbD0ibm9uZSIgdmlld0JveD0iMCAwIDQ4IDQ2Ij48cGF0aCBmaWxsPSIjODYzYmZmIiBkPSJNMjUuOTQ2IDQ0LjkzOGMtLjY2NC44NDUtMi4wMjEuMzc1LTIuMDIxLS42OThWMzMuOTM3YTIuMjYgMi4yNiAwIDAgMC0yLjI2Mi0yLjI2MkgxMC4yODdjLS45MiAwLTEuNDU2LTEuMDQtLjkyLTEuNzg4bDcuNDgtMTAuNDcxYzEuMDctMS40OTcgMC0zLjU3OC0xLjg0Mi0zLjU3OEgxLjIzN2MtLjkyIDAtMS40NTYtMS4wNC0uOTItMS43ODhMMTAuMDEzLjQ3NGMuMjE0LS4yOTcuNTU2LS40NzQuOTItLjQ3NGgyOC44OTRjLjkyIDAgMS40NTYgMS4wNC45MiAxLjc4OGwtNy40OCAxMC40NzFjLTEuMDcgMS40OTggMCAzLjU3OSAxLjg0MiAzLjU3OWgxMS4zNzdjLjk0MyAwIDEuNDczIDEuMDg4Ljg5IDEuODNMMjUuOTQ3IDQ0Ljk0eiIgc3R5bGU9ImZpbGw6Izg2M2JmZjtmaWxsOmNvbG9yKGRpc3BsYXktcDMgLjUyNTIgLjIzIDEpO2ZpbGwtb3BhY2l0eToxIi8+PG1hc2sgaWQ9ImEiIHdpZHRoPSI0OCIgaGVpZ2h0PSI0NiIgeD0iMCIgeT0iMCIgbWFza1VuaXRzPSJ1c2VyU3BhY2VPblVzZSIgc3R5bGU9Im1hc2stdHlwZTphbHBoYSI+PHBhdGggZmlsbD0iIzAwMCIgZD0iTTI1Ljg0MiA0NC45MzhjLS42NjQuODQ0LTIuMDIxLjM3NS0yLjAyMS0uNjk4VjMzLjkzN2EyLjI2IDIuMjYgMCAwIDAtMi4yNjItMi4yNjJIMTAuMTgzYy0uOTIgMC0xLjQ1Ni0xLjA0LS45Mi0xLjc4OGw3LjQ4LTEwLjQ3MWMxLjA3LTEuNDk4IDAtMy41NzktMS44NDItMy41NzlIMS4xMzNjLS45MiAwLTEuNDU2LTEuMDQtLjkyLTEuNzg3TDkuOTEuNDczYy4yMTQtLjI5Ny41NTYtLjQ3NC45Mi0uNDc0aDI4Ljg5NGMuOTIgMCAxLjQ1NiAxLjA0LjkyIDEuNzg4bC03LjQ4IDEwLjQ3MWMtMS4wNyAxLjQ5OCAwIDMuNTc4IDEuODQyIDMuNTc4aDExLjM3N2MuOTQzIDAgMS40NzMgMS4wODguODkgMS44MzJMMjUuODQzIDQ0Ljk0eiIgc3R5bGU9ImZpbGw6IzAwMDtmaWxsLW9wYWNpdHk6MSIvPjwvbWFzaz48ZyBtYXNrPSJ1cmwoI2EpIj48ZyBmaWx0ZXI9InVybCgjYikiPjxlbGxpcHNlIGN4PSI1LjUwOCIgY3k9IjE0LjcwNCIgZmlsbD0iI2VkZTZmZiIgcng9IjUuNTA4IiByeT0iMTQuNzA0IiBzdHlsZT0iZmlsbDojZWRlNmZmO2ZpbGw6Y29sb3IoZGlzcGxheS1wMyAuOTI3NSAuOTAzMyAxKTtmaWxsLW9wYWNpdHk6MSIgdHJhbnNmb3JtPSJtYXRyaXgoLjAwMzI0IDEgMSAtLjAwMzI0IC00LjQ3IDMxLjUxNikiLz48L2c+PGcgZmlsdGVyPSJ1cmwoI2MpIj48ZWxsaXBzZSBjeD0iMTAuMzk5IiBjeT0iMjkuODUxIiBmaWxsPSIjZWRlNmZmIiByeD0iMTAuMzk5IiByeT0iMjkuODUxIiBzdHlsZT0iZmlsbDojZWRlNmZmO2ZpbGw6Y29sb3IoZGlzcGxheS1wMyAuOTI3NSAuOTAzMyAxKTtmaWxsLW9wYWNpdHk6MSIgdHJhbnNmb3JtPSJtYXRyaXgoLjAwMzI0IDEgMSAtLjAwMzI0IC0zOS4zMjggNy44ODMpIi8+PC9nPjxnIGZpbHRlcj0idXJsKCNkKSI+PGVsbGlwc2UgY3g9IjUuNTA4IiBjeT0iMzAuNDg3IiBmaWxsPSIjN2UxNGZmIiByeD0iNS41MDgiIHJ5PSIzMC40ODciIHN0eWxlPSJmaWxsOiM3ZTE0ZmY7ZmlsbDpjb2xvcihkaXNwbGF5LXAzIC40OTIyIC4wNzY3IDEpO2ZpbGwtb3BhY2l0eToxIiB0cmFuc2Zvcm09InJvdGF0ZSg4OS44MTQgLTI1LjkxMyAtMTQuNjM5KXNjYWxlKDEgLTEpIi8+PC9nPjxnIGZpbHRlcj0idXJsKCNlKSI+PGVsbGlwc2UgY3g9IjUuNTA4IiBjeT0iMzAuNTk5IiBmaWxsPSIjN2UxNGZmIiByeD0iNS41MDgiIHJ5PSIzMC41OTkiIHN0eWxlPSJmaWxsOiM3ZTE0ZmY7ZmlsbDpjb2xvcihkaXNwbGF5LXAzIC40OTIyIC4wNzY3IDEpO2ZpbGwtb3BhY2l0eToxIiB0cmFuc2Zvcm09InJvdGF0ZSg4OS44MTQgLTMyLjY0NCAtMy4zMzQpc2NhbGUoMSAtMSkiLz48L2c+PGcgZmlsdGVyPSJ1cmwoI2YpIj48ZWxsaXBzZSBjeD0iNS41MDgiIGN5PSIzMC41OTkiIGZpbGw9IiM3ZTE0ZmYiIHJ4PSI1LjUwOCIgcnk9IjMwLjU5OSIgc3R5bGU9ImZpbGw6IzdlMTRmZjtmaWxsOmNvbG9yKGRpc3BsYXktcDMgLjQ5MjIgLjA3NjcgMSk7ZmlsbC1vcGFjaXR5OjEiIHRyYW5zZm9ybT0ibWF0cml4KC4wMDMyNCAxIDEgLS4wMDMyNCAtMzQuMzQgMzAuNDcpIi8+PC9nPjxnIGZpbHRlcj0idXJsKCNnKSI+PGVsbGlwc2UgY3g9IjE0LjA3MiIgY3k9IjIyLjA3OCIgZmlsbD0iI2VkZTZmZiIgcng9IjE0LjA3MiIgcnk9IjIyLjA3OCIgc3R5bGU9ImZpbGw6I2VkZTZmZjtmaWxsOmNvbG9yKGRpc3BsYXktcDMgLjkyNzUgLjkwMzMgMSk7ZmlsbC1vcGFjaXR5OjEiIHRyYW5zZm9ybT0icm90YXRlKDkzLjM1IDI0LjUwNiA0OC40OTMpc2NhbGUoLTEgMSkiLz48L2c+PGcgZmlsdGVyPSJ1cmwoI2gpIj48ZWxsaXBzZSBjeD0iMy40NyIgY3k9IjIxLjUwMSIgZmlsbD0iIzdlMTRmZiIgcng9IjMuNDciIHJ5PSIyMS41MDEiIHN0eWxlPSJmaWxsOiM3ZTE0ZmY7ZmlsbDpjb2xvcihkaXNwbGF5LXAzIC40OTIyIC4wNzY3IDEpO2ZpbGwtb3BhY2l0eToxIiB0cmFuc2Zvcm09InJvdGF0ZSg4OS4wMDkgMjguNzA4IDQ3LjU5KXNjYWxlKC0xIDEpIi8+PC9nPjxnIGZpbHRlcj0idXJsKCNpKSI+PGVsbGlwc2UgY3g9IjMuNDciIGN5PSIyMS41MDEiIGZpbGw9IiM3ZTE0ZmYiIHJ4PSIzLjQ3IiByeT0iMjEuNTAxIiBzdHlsZT0iZmlsbDojN2UxNGZmO2ZpbGw6Y29sb3IoZGlzcGxheS1wMyAuNDkyMiAuMDc2NyAxKTtmaWxsLW9wYWNpdHk6MSIgdHJhbnNmb3JtPSJyb3RhdGUoODkuMDA5IDI4LjcwOCA0Ny41OSlzY2FsZSgtMSAxKSIvPjwvZz48ZyBmaWx0ZXI9InVybCgjaikiPjxlbGxpcHNlIGN4PSIuMzg3IiBjeT0iOC45NzIiIGZpbGw9IiM3ZTE0ZmYiIHJ4PSI0LjQwNyIgcnk9IjI5LjEwOCIgc3R5bGU9ImZpbGw6IzdlMTRmZjtmaWxsOmNvbG9yKGRpc3BsYXktcDMgLjQ5MjIgLjA3NjcgMSk7ZmlsbC1vcGFjaXR5OjEiIHRyYW5zZm9ybT0icm90YXRlKDM5LjUxIC4zODcgOC45NzIpIi8+PC9nPjxnIGZpbHRlcj0idXJsKCNrKSI+PGVsbGlwc2UgY3g9IjQ3LjUyMyIgY3k9Ii02LjA5MiIgZmlsbD0iIzdlMTRmZiIgcng9IjQuNDA3IiByeT0iMjkuMTA4IiBzdHlsZT0iZmlsbDojN2UxNGZmO2ZpbGw6Y29sb3IoZGlzcGxheS1wMyAuNDkyMiAuMDc2NyAxKTtmaWxsLW9wYWNpdHk6MSIgdHJhbnNmb3JtPSJyb3RhdGUoMzcuODkyIDQ3LjUyMyAtNi4wOTIpIi8+PC9nPjxnIGZpbHRlcj0idXJsKCNsKSI+PGVsbGlwc2UgY3g9IjQxLjQxMiIgY3k9IjYuMzMzIiBmaWxsPSIjNDdiZmZmIiByeD0iNS45NzEiIHJ5PSI5LjY2NSIgc3R5bGU9ImZpbGw6IzQ3YmZmZjtmaWxsOmNvbG9yKGRpc3BsYXktcDMgLjI3OTkgLjc0OCAxKTtmaWxsLW9wYWNpdHk6MSIgdHJhbnNmb3JtPSJyb3RhdGUoMzcuODkyIDQxLjQxMiA2LjMzMykiLz48L2c+PGcgZmlsdGVyPSJ1cmwoI20pIj48ZWxsaXBzZSBjeD0iLTEuODc5IiBjeT0iMzguMzMyIiBmaWxsPSIjN2UxNGZmIiByeD0iNC40MDciIHJ5PSIyOS4xMDgiIHN0eWxlPSJmaWxsOiM3ZTE0ZmY7ZmlsbDpjb2xvcihkaXNwbGF5LXAzIC40OTIyIC4wNzY3IDEpO2ZpbGwtb3BhY2l0eToxIiB0cmFuc2Zvcm09InJvdGF0ZSgzNy44OTIgLTEuODggMzguMzMyKSIvPjwvZz48ZyBmaWx0ZXI9InVybCgjbikiPjxlbGxpcHNlIGN4PSItMS44NzkiIGN5PSIzOC4zMzIiIGZpbGw9IiM3ZTE0ZmYiIHJ4PSI0LjQwNyIgcnk9IjI5LjEwOCIgc3R5bGU9ImZpbGw6IzdlMTRmZjtmaWxsOmNvbG9yKGRpc3BsYXktcDMgLjQ5MjIgLjA3NjcgMSk7ZmlsbC1vcGFjaXR5OjEiIHRyYW5zZm9ybT0icm90YXRlKDM3Ljg5MiAtMS44OCAzOC4zMzIpIi8+PC9nPjxnIGZpbHRlcj0idXJsKCNvKSI+PGVsbGlwc2UgY3g9IjM1LjY1MSIgY3k9IjI5LjkwNyIgZmlsbD0iIzdlMTRmZiIgcng9IjQuNDA3IiByeT0iMjkuMTA4IiBzdHlsZT0iZmlsbDojN2UxNGZmO2ZpbGw6Y29sb3IoZGlzcGxheS1wMyAuNDkyMiAuMDc2NyAxKTtmaWxsLW9wYWNpdHk6MSIgdHJhbnNmb3JtPSJyb3RhdGUoMzcuODkyIDM1LjY1MSAyOS45MDcpIi8+PC9nPjxnIGZpbHRlcj0idXJsKCNwKSI+PGVsbGlwc2UgY3g9IjM4LjQxOCIgY3k9IjMyLjQiIGZpbGw9IiM0N2JmZmYiIHJ4PSI1Ljk3MSIgcnk9IjE1LjI5NyIgc3R5bGU9ImZpbGw6IzQ3YmZmZjtmaWxsOmNvbG9yKGRpc3BsYXktcDMgLjI3OTkgLjc0OCAxKTtmaWxsLW9wYWNpdHk6MSIgdHJhbnNmb3JtPSJyb3RhdGUoMzcuODkyIDM4LjQxOCAzMi40KSIvPjwvZz48L2c+PGRlZnM+PGZpbHRlciBpZD0iYiIgd2lkdGg9IjYwLjA0NSIgaGVpZ2h0PSI0MS42NTQiIHg9Ii0xOS43NyIgeT0iMTYuMTQ5IiBjb2xvci1pbnRlcnBvbGF0aW9uLWZpbHRlcnM9InNSR0IiIGZpbHRlclVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+PGZlRmxvb2QgZmxvb2Qtb3BhY2l0eT0iMCIgcmVzdWx0PSJCYWNrZ3JvdW5kSW1hZ2VGaXgiLz48ZmVCbGVuZCBpbj0iU291cmNlR3JhcGhpYyIgaW4yPSJCYWNrZ3JvdW5kSW1hZ2VGaXgiIHJlc3VsdD0ic2hhcGUiLz48ZmVHYXVzc2lhbkJsdXIgcmVzdWx0PSJlZmZlY3QxX2ZvcmVncm91bmRCbHVyXzIwMDJfMTcxNTgiIHN0ZERldmlhdGlvbj0iNy42NTkiLz48L2ZpbHRlcj48ZmlsdGVyIGlkPSJjIiB3aWR0aD0iOTAuMzQiIGhlaWdodD0iNTEuNDM3IiB4PSItNTQuNjEzIiB5PSItNy41MzMiIGNvbG9yLWludGVycG9sYXRpb24tZmlsdGVycz0ic1JHQiIgZmlsdGVyVW5pdHM9InVzZXJTcGFjZU9uVXNlIj48ZmVGbG9vZCBmbG9vZC1vcGFjaXR5PSIwIiByZXN1bHQ9IkJhY2tncm91bmRJbWFnZUZpeCIvPjxmZUJsZW5kIGluPSJTb3VyY2VHcmFwaGljIiBpbjI9IkJhY2tncm91bmRJbWFnZUZpeCIgcmVzdWx0PSJzaGFwZSIvPjxmZUdhdXNzaWFuQmx1ciByZXN1bHQ9ImVmZmVjdDFfZm9yZWdyb3VuZEJsdXJfMjAwMl8xNzE1OCIgc3RkRGV2aWF0aW9uPSI3LjY1OSIvPjwvZmlsdGVyPjxmaWx0ZXIgaWQ9ImQiIHdpZHRoPSI3OS4zNTUiIGhlaWdodD0iMjkuNCIgeD0iLTQ5LjY0IiB5PSIyLjAzIiBjb2xvci1pbnRlcnBvbGF0aW9uLWZpbHRlcnM9InNSR0IiIGZpbHRlclVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+PGZlRmxvb2QgZmxvb2Qtb3BhY2l0eT0iMCIgcmVzdWx0PSJCYWNrZ3JvdW5kSW1hZ2VGaXgiLz48ZmVCbGVuZCBpbj0iU291cmNlR3JhcGhpYyIgaW4yPSJCYWNrZ3JvdW5kSW1hZ2VGaXgiIHJlc3VsdD0ic2hhcGUiLz48ZmVHYXVzc2lhbkJsdXIgcmVzdWx0PSJlZmZlY3QxX2ZvcmVncm91bmRCbHVyXzIwMDJfMTcxNTgiIHN0ZERldmlhdGlvbj0iNC41OTYiLz48L2ZpbHRlcj48ZmlsdGVyIGlkPSJlIiB3aWR0aD0iNzkuNTc5IiBoZWlnaHQ9IjI5LjQiIHg9Ii00NS4wNDUiIHk9IjIwLjAyOSIgY29sb3ItaW50ZXJwb2xhdGlvbi1maWx0ZXJzPSJzUkdCIiBmaWx0ZXJVbml0cz0idXNlclNwYWNlT25Vc2UiPjxmZUZsb29kIGZsb29kLW9wYWNpdHk9IjAiIHJlc3VsdD0iQmFja2dyb3VuZEltYWdlRml4Ii8+PGZlQmxlbmQgaW49IlNvdXJjZUdyYXBoaWMiIGluMj0iQmFja2dyb3VuZEltYWdlRml4IiByZXN1bHQ9InNoYXBlIi8+PGZlR2F1c3NpYW5CbHVyIHJlc3VsdD0iZWZmZWN0MV9mb3JlZ3JvdW5kQmx1cl8yMDAyXzE3MTU4IiBzdGREZXZpYXRpb249IjQuNTk2Ii8+PC9maWx0ZXI+PGZpbHRlciBpZD0iZiIgd2lkdGg9Ijc5LjU3OSIgaGVpZ2h0PSIyOS40IiB4PSItNDMuNTEzIiB5PSIyMS4xNzgiIGNvbG9yLWludGVycG9sYXRpb24tZmlsdGVycz0ic1JHQiIgZmlsdGVyVW5pdHM9InVzZXJTcGFjZU9uVXNlIj48ZmVGbG9vZCBmbG9vZC1vcGFjaXR5PSIwIiByZXN1bHQ9IkJhY2tncm91bmRJbWFnZUZpeCIvPjxmZUJsZW5kIGluPSJTb3VyY2VHcmFwaGljIiBpbjI9IkJhY2tncm91bmRJbWFnZUZpeCIgcmVzdWx0PSJzaGFwZSIvPjxmZUdhdXNzaWFuQmx1ciByZXN1bHQ9ImVmZmVjdDFfZm9yZWdyb3VuZEJsdXJfMjAwMl8xNzE1OCIgc3RkRGV2aWF0aW9uPSI0LjU5NiIvPjwvZmlsdGVyPjxmaWx0ZXIgaWQ9ImciIHdpZHRoPSI3NC43NDkiIGhlaWdodD0iNTguODUyIiB4PSIxNS43NTYiIHk9Ii0xNy45MDEiIGNvbG9yLWludGVycG9sYXRpb24tZmlsdGVycz0ic1JHQiIgZmlsdGVyVW5pdHM9InVzZXJTcGFjZU9uVXNlIj48ZmVGbG9vZCBmbG9vZC1vcGFjaXR5PSIwIiByZXN1bHQ9IkJhY2tncm91bmRJbWFnZUZpeCIvPjxmZUJsZW5kIGluPSJTb3VyY2VHcmFwaGljIiBpbjI9IkJhY2tncm91bmRJbWFnZUZpeCIgcmVzdWx0PSJzaGFwZSIvPjxmZUdhdXNzaWFuQmx1ciByZXN1bHQ9ImVmZmVjdDFfZm9yZWdyb3VuZEJsdXJfMjAwMl8xNzE1OCIgc3RkRGV2aWF0aW9uPSI3LjY1OSIvPjwvZmlsdGVyPjxmaWx0ZXIgaWQ9ImgiIHdpZHRoPSI2MS4zNzciIGhlaWdodD0iMjUuMzYyIiB4PSIyMy41NDgiIHk9IjIuMjg0IiBjb2xvci1pbnRlcnBvbGF0aW9uLWZpbHRlcnM9InNSR0IiIGZpbHRlclVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+PGZlRmxvb2QgZmxvb2Qtb3BhY2l0eT0iMCIgcmVzdWx0PSJCYWNrZ3JvdW5kSW1hZ2VGaXgiLz48ZmVCbGVuZCBpbj0iU291cmNlR3JhcGhpYyIgaW4yPSJCYWNrZ3JvdW5kSW1hZ2VGaXgiIHJlc3VsdD0ic2hhcGUiLz48ZmVHYXVzc2lhbkJsdXIgcmVzdWx0PSJlZmZlY3QxX2ZvcmVncm91bmRCbHVyXzIwMDJfMTcxNTgiIHN0ZERldmlhdGlvbj0iNC41OTYiLz48L2ZpbHRlcj48ZmlsdGVyIGlkPSJpIiB3aWR0aD0iNjEuMzc3IiBoZWlnaHQ9IjI1LjM2MiIgeD0iMjMuNTQ4IiB5PSIyLjI4NCIgY29sb3ItaW50ZXJwb2xhdGlvbi1maWx0ZXJzPSJzUkdCIiBmaWx0ZXJVbml0cz0idXNlclNwYWNlT25Vc2UiPjxmZUZsb29kIGZsb29kLW9wYWNpdHk9IjAiIHJlc3VsdD0iQmFja2dyb3VuZEltYWdlRml4Ii8+PGZlQmxlbmQgaW49IlNvdXJjZUdyYXBoaWMiIGluMj0iQmFja2dyb3VuZEltYWdlRml4IiByZXN1bHQ9InNoYXBlIi8+PGZlR2F1c3NpYW5CbHVyIHJlc3VsdD0iZWZmZWN0MV9mb3JlZ3JvdW5kQmx1cl8yMDAyXzE3MTU4IiBzdGREZXZpYXRpb249IjQuNTk2Ii8+PC9maWx0ZXI+PGZpbHRlciBpZD0iaiIgd2lkdGg9IjU2LjA0NSIgaGVpZ2h0PSI2My42NDkiIHg9Ii0yNy42MzYiIHk9Ii0yMi44NTMiIGNvbG9yLWludGVycG9sYXRpb24tZmlsdGVycz0ic1JHQiIgZmlsdGVyVW5pdHM9InVzZXJTcGFjZU9uVXNlIj48ZmVGbG9vZCBmbG9vZC1vcGFjaXR5PSIwIiByZXN1bHQ9IkJhY2tncm91bmRJbWFnZUZpeCIvPjxmZUJsZW5kIGluPSJTb3VyY2VHcmFwaGljIiBpbjI9IkJhY2tncm91bmRJbWFnZUZpeCIgcmVzdWx0PSJzaGFwZSIvPjxmZUdhdXNzaWFuQmx1ciByZXN1bHQ9ImVmZmVjdDFfZm9yZWdyb3VuZEJsdXJfMjAwMl8xNzE1OCIgc3RkRGV2aWF0aW9uPSI0LjU5NiIvPjwvZmlsdGVyPjxmaWx0ZXIgaWQ9ImsiIHdpZHRoPSI1NC44MTQiIGhlaWdodD0iNjQuNjQ2IiB4PSIyMC4xMTYiIHk9Ii0zOC40MTUiIGNvbG9yLWludGVycG9sYXRpb24tZmlsdGVycz0ic1JHQiIgZmlsdGVyVW5pdHM9InVzZXJTcGFjZU9uVXNlIj48ZmVGbG9vZCBmbG9vZC1vcGFjaXR5PSIwIiByZXN1bHQ9IkJhY2tncm91bmRJbWFnZUZpeCIvPjxmZUJsZW5kIGluPSJTb3VyY2VHcmFwaGljIiBpbjI9IkJhY2tncm91bmRJbWFnZUZpeCIgcmVzdWx0PSJzaGFwZSIvPjxmZUdhdXNzaWFuQmx1ciByZXN1bHQ9ImVmZmVjdDFfZm9yZWdyb3VuZEJsdXJfMjAwMl8xNzE1OCIgc3RkRGV2aWF0aW9uPSI0LjU5NiIvPjwvZmlsdGVyPjxmaWx0ZXIgaWQ9ImwiIHdpZHRoPSIzMy41NDEiIGhlaWdodD0iMzUuMzEzIiB4PSIyNC42NDEiIHk9Ii0xMS4zMjMiIGNvbG9yLWludGVycG9sYXRpb24tZmlsdGVycz0ic1JHQiIgZmlsdGVyVW5pdHM9InVzZXJTcGFjZU9uVXNlIj48ZmVGbG9vZCBmbG9vZC1vcGFjaXR5PSIwIiByZXN1bHQ9IkJhY2tncm91bmRJbWFnZUZpeCIvPjxmZUJsZW5kIGluPSJTb3VyY2VHcmFwaGljIiBpbjI9IkJhY2tncm91bmRJbWFnZUZpeCIgcmVzdWx0PSJzaGFwZSIvPjxmZUdhdXNzaWFuQmx1ciByZXN1bHQ9ImVmZmVjdDFfZm9yZWdyb3VuZEJsdXJfMjAwMl8xNzE1OCIgc3RkRGV2aWF0aW9uPSI0LjU5NiIvPjwvZmlsdGVyPjxmaWx0ZXIgaWQ9Im0iIHdpZHRoPSI1NC44MTQiIGhlaWdodD0iNjQuNjQ2IiB4PSItMjkuMjg2IiB5PSI2LjAwOSIgY29sb3ItaW50ZXJwb2xhdGlvbi1maWx0ZXJzPSJzUkdCIiBmaWx0ZXJVbml0cz0idXNlclNwYWNlT25Vc2UiPjxmZUZsb29kIGZsb29kLW9wYWNpdHk9IjAiIHJlc3VsdD0iQmFja2dyb3VuZEltYWdlRml4Ii8+PGZlQmxlbmQgaW49IlNvdXJjZUdyYXBoaWMiIGluMj0iQmFja2dyb3VuZEltYWdlRml4IiByZXN1bHQ9InNoYXBlIi8+PGZlR2F1c3NpYW5CbHVyIHJlc3VsdD0iZWZmZWN0MV9mb3JlZ3JvdW5kQmx1cl8yMDAyXzE3MTU4IiBzdGREZXZpYXRpb249IjQuNTk2Ii8+PC9maWx0ZXI+PGZpbHRlciBpZD0ibiIgd2lkdGg9IjU0LjgxNCIgaGVpZ2h0PSI2NC42NDYiIHg9Ii0yOS4yODYiIHk9IjYuMDA5IiBjb2xvci1pbnRlcnBvbGF0aW9uLWZpbHRlcnM9InNSR0IiIGZpbHRlclVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+PGZlRmxvb2QgZmxvb2Qtb3BhY2l0eT0iMCIgcmVzdWx0PSJCYWNrZ3JvdW5kSW1hZ2VGaXgiLz48ZmVCbGVuZCBpbj0iU291cmNlR3JhcGhpYyIgaW4yPSJCYWNrZ3JvdW5kSW1hZ2VGaXgiIHJlc3VsdD0ic2hhcGUiLz48ZmVHYXVzc2lhbkJsdXIgcmVzdWx0PSJlZmZlY3QxX2ZvcmVncm91bmRCbHVyXzIwMDJfMTcxNTgiIHN0ZERldmlhdGlvbj0iNC41OTYiLz48L2ZpbHRlcj48ZmlsdGVyIGlkPSJvIiB3aWR0aD0iNTQuODE0IiBoZWlnaHQ9IjY0LjY0NiIgeD0iOC4yNDQiIHk9Ii0yLjQxNiIgY29sb3ItaW50ZXJwb2xhdGlvbi1maWx0ZXJzPSJzUkdCIiBmaWx0ZXJVbml0cz0idXNlclNwYWNlT25Vc2UiPjxmZUZsb29kIGZsb29kLW9wYWNpdHk9IjAiIHJlc3VsdD0iQmFja2dyb3VuZEltYWdlRml4Ii8+PGZlQmxlbmQgaW49IlNvdXJjZUdyYXBoaWMiIGluMj0iQmFja2dyb3VuZEltYWdlRml4IiByZXN1bHQ9InNoYXBlIi8+PGZlR2F1c3NpYW5CbHVyIHJlc3VsdD0iZWZmZWN0MV9mb3JlZ3JvdW5kQmx1cl8yMDAyXzE3MTU4IiBzdGREZXZpYXRpb249IjQuNTk2Ii8+PC9maWx0ZXI+PGZpbHRlciBpZD0icCIgd2lkdGg9IjM5LjQwOSIgaGVpZ2h0PSI0My42MjMiIHg9IjE4LjcxMyIgeT0iMTAuNTg4IiBjb2xvci1pbnRlcnBvbGF0aW9uLWZpbHRlcnM9InNSR0IiIGZpbHRlclVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+PGZlRmxvb2QgZmxvb2Qtb3BhY2l0eT0iMCIgcmVzdWx0PSJCYWNrZ3JvdW5kSW1hZ2VGaXgiLz48ZmVCbGVuZCBpbj0iU291cmNlR3JhcGhpYyIgaW4yPSJCYWNrZ3JvdW5kSW1hZ2VGaXgiIHJlc3VsdD0ic2hhcGUiLz48ZmVHYXVzc2lhbkJsdXIgcmVzdWx0PSJlZmZlY3QxX2ZvcmVncm91bmRCbHVyXzIwMDJfMTcxNTgiIHN0ZERldmlhdGlvbj0iNC41OTYiLz48L2ZpbHRlcj48L2RlZnM+PC9zdmc+">
+<style>
+
+:root {
+    color-scheme: light;
+    --bg: #fff5f8; --panel: #fffafc; --text: #3b2a35; --muted: #8b7380; --line: #f3d5e2;
+    --blue: #7eb6ff; --blue2: #b8e0ff; --green: #7dd3b0; --orange: #ffb4a2; --red: #ff8fab;
+    --pink: #ff9ec8; --peach: #ffc9a3; --mint: #9be7c4; --sky: #9fd4ff; --lavender: #d4b8ff;
+    --cream: #fff7fb;
+    --shadow: 0 18px 40px rgba(255, 158, 200, 0.18);
+    --shadow-soft: 0 10px 28px rgba(255, 182, 193, 0.22);
+}
+* { box-sizing: border-box; }
+html {
+    min-height: 100%;
+    scroll-behavior: auto;
+    /* 背景直接绘制在根画布 html，避免 html 纯色阻止 body 背景传播 + .page 外边距塌陷产生顶部/底部色带截断 */
+    background-color: #ffd6e8;
+    background-image:
+        radial-gradient(circle, rgba(255, 196, 220, 0.95) 1.05px, transparent 1.05px),
+        repeating-linear-gradient(180deg, #ffd6e8 0px, #ffe9f2 220px, #eaf4ff 440px, #f3eaff 660px, #fff1e8 880px, #ffd6e8 1100px);
+    background-size: 22px 22px, 100% 1100px;
+    background-repeat: repeat, repeat;
+    background-attachment: scroll;
+}
+body {
+    margin: 0; min-height: 100vh; color: var(--text);
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif;
+    font-size: 15px; background: transparent;
+}
+.page { width: min(1280px, calc(100% - 48px)); margin: 0 auto; padding: 32px 0 48px; }
+.hero {
+    position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 32px;
+    overflow: hidden; padding: 34px; min-height: 260px; color: #ffffff;
+    background:
+        linear-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.065) 1px, transparent 1px),
+        linear-gradient(135deg, #0f172a 0%, #1d4ed8 72%, #38bdf8 130%);
+    background-size: 34px 34px, 34px 34px, auto;
+    border-radius: 20px; box-shadow: 0 20px 55px rgba(15, 23, 42, 0.16);
+}
+.hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(120deg, transparent, rgba(255, 255, 255, 0.14)); pointer-events: none; }
+.hero-content, .hero-stat { position: relative; z-index: 1; min-width: 0; }
+.hero-title { margin: 0; font-size: clamp(32px, 4vw, 54px); line-height: 1.05; letter-spacing: 0; }
+.hero-subtitle { width: min(760px, 100%); margin: 16px 0 24px; color: rgba(255, 255, 255, 0.80); font-size: 17px; line-height: 1.75; text-wrap: pretty; }
+.hero-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.hero-path {
+    display: inline-flex; flex: 0 1 auto; min-width: 0; width: fit-content; max-width: 100%;
+    padding: 9px 12px; color: rgba(255, 255, 255, 0.88); background: rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 999px; overflow-wrap: anywhere;
+}
+.hero-repository {
+    display: inline-flex; align-items: center; flex: 0 1 auto; gap: 8px; min-width: 0; max-width: 100%;
+    padding: 9px 12px; color: #ffffff; background: rgba(15, 23, 42, 0.36);
+    border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 999px; text-decoration: none; overflow-wrap: anywhere;
+    transition: background-color 160ms ease, border-color 160ms ease, transform 160ms ease;
+}
+.hero-repository:hover { background: rgba(15, 23, 42, 0.56); border-color: rgba(255, 255, 255, 0.44); transform: translateY(-1px); }
+.hero-repository:focus-visible { outline: 2px solid #ffffff; outline-offset: 3px; }
+.github-logo { width: 19px; height: 19px; flex: 0 0 19px; fill: currentColor; }
+.hero-stat {
+    align-self: stretch; display: flex; flex-direction: column; justify-content: center;
+    padding: 24px; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.20);
+    border-radius: 18px; backdrop-filter: blur(14px);
+}
+.hero-stat-label { color: rgba(255, 255, 255, 0.72); font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; }
+.hero-stat-value { margin-top: 12px; font-size: clamp(36px, 5vw, 58px); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.hero-stat-note { margin-top: 10px; color: rgba(255, 255, 255, 0.72); }
+.metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
+.metric-card, .chart-card, .report-section, .insights {
+    position: relative; overflow: hidden;
+    background: linear-gradient(165deg, rgba(255, 255, 255, 0.96), rgba(255, 248, 252, 0.94));
+    border: 2px solid #ffd6e7; border-radius: 28px; box-shadow: var(--shadow-soft);
+}
+.metric-card::before, .chart-card::before, .report-section::before, .insights::before {
+    content: ""; position: absolute; top: -18px; right: -12px; width: 72px; height: 72px;
+    border-radius: 999px; background: radial-gradient(circle, rgba(255, 182, 213, 0.45), transparent 68%); pointer-events: none;
+}
+.metric-card { padding: 18px 18px 16px; transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease; }
+.metric-card:hover { transform: translateY(-4px) scale(1.01); box-shadow: 0 18px 36px rgba(255, 158, 200, 0.28); border-color: #ffb7d5; }
+.metric-strawberry { border-color: #ffc1d9; }
+.metric-peach { border-color: #ffd2b5; }
+.metric-mint { border-color: #b8efd4; }
+.metric-sky { border-color: #b9e0ff; }
+.metric-lavender { border-color: #e0ccff; }
+.metric-strawberry .metric-icon { color: #e85a8c; background: #ffe0ec; }
+.metric-peach .metric-icon { color: #e8894c; background: #ffe8d6; }
+.metric-mint .metric-icon { color: #2f9d6a; background: #d9f8e8; }
+.metric-sky .metric-icon { color: #3b82c4; background: #dff0ff; }
+.metric-lavender .metric-icon { color: #8b5bb8; background: #efe4ff; }
+.metric-top { display: flex; align-items: center; gap: 10px; }
+.metric-icon {
+    display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px;
+    border-radius: 999px; border: 2px solid rgba(255, 255, 255, 0.85);
+    box-shadow: 0 6px 14px rgba(255, 158, 200, 0.18); font-weight: 800;
+}
+.metric-label, .meta-label { color: var(--muted); font-size: 13px; font-weight: 650; }
+.metric-value { margin-top: 14px; font-size: 30px; font-weight: 800; line-height: 1; color: #4a3040; font-variant-numeric: tabular-nums; }
+.metric-hint { margin-top: 12px; color: var(--muted); line-height: 1.55; }
+.dashboard-grid { display: grid; grid-template-columns: 1fr 1.15fr 1.25fr; gap: 18px; margin-top: 18px; }
+.chart-card { min-height: 390px; padding: 20px; }
+.chart-card-donut { border-color: #ffc9dd; }
+.dashboard-grid .chart-card:nth-child(2) { border-color: #bfe9ff; }
+.dashboard-grid .chart-card:nth-child(3) { border-color: #c8f0da; }
+.chart-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.chart-head h2, .report-section h2, .section-title h2 { margin: 0; font-size: 18px; line-height: 1.35; color: #5a3a4a; }
+.chart-head h2::before, .report-section h2::before, .section-title h2::before { content: "♡ "; color: #ff8fbf; font-weight: 500; }
+.chart-head p, .section-title p { margin: 5px 0 0; color: var(--muted); }
+.donut-layout { display: grid; gap: 18px; place-items: center; }
+.donut {
+    display: grid; place-items: center; width: 196px; height: 196px; border-radius: 999px;
+    background: conic-gradient(#ffb4c8 0deg var(--test-deg), #9fd4ff var(--test-deg) 360deg);
+    box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.65), 0 12px 28px rgba(255, 158, 200, 0.25);
+}
+.donut-hole {
+    display: grid; place-items: center; width: 126px; height: 126px;
+    background: linear-gradient(180deg, #ffffff, #fff5f9); border-radius: 999px;
+    box-shadow: 0 10px 22px rgba(255, 158, 200, 0.18);
+}
+.donut-value { font-size: 30px; font-weight: 800; color: #e85a8c; font-variant-numeric: tabular-nums; }
+.donut-label { margin-top: -22px; color: var(--muted); font-size: 13px; }
+.legend { width: 100%; display: grid; gap: 10px; }
+.legend-item {
+    display: grid; grid-template-columns: auto 1fr auto auto; gap: 8px; align-items: center;
+    padding: 8px 10px; color: var(--muted); background: rgba(255, 245, 250, 0.8);
+    border: 1px solid #ffe0ec; border-radius: 14px;
+}
+.legend-item strong, .legend-item em { color: var(--text); font-style: normal; font-variant-numeric: tabular-nums; }
+.legend-dot { width: 12px; height: 12px; border-radius: 999px; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.8); }
+.legend-prod { background: #9fd4ff; }
+.legend-test { background: #ffb4c8; }
+.bar-chart { display: grid; gap: 13px; }
+.bar-row { display: grid; grid-template-columns: 98px minmax(90px, 1fr) 78px 52px; gap: 10px; align-items: center; }
+.bar-name, .bar-value, .bar-ratio { font-variant-numeric: tabular-nums; }
+.bar-name { overflow: hidden; color: #5a3a4a; text-overflow: ellipsis; white-space: nowrap; }
+.bar-track { height: 12px; overflow: hidden; background: #ffe9f1; border-radius: 999px; box-shadow: inset 0 1px 2px rgba(255, 143, 191, 0.15); }
+.bar-fill { height: 100%; background: linear-gradient(90deg, #ffc2d9, #ff8fbf); border-radius: inherit; }
+.bar-fill-primary { background: linear-gradient(90deg, #ffb4c8, #ff8fab 55%, #ffc9a3); }
+.bar-fill-file { background: linear-gradient(90deg, #9be7c4, #9fd4ff); }
+.bar-value, .bar-ratio { text-align: right; color: #5a3a4a; }
+.file-bar-row { grid-template-columns: minmax(120px, 1.4fr) auto minmax(90px, 1fr) 72px; }
+.file-label { min-width: 0; }
+.file-name, .file-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-name { color: #4a3040; font-weight: 700; }
+.file-path { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.insights { margin-top: 18px; padding: 20px; }
+.section-title { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.insight-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.insight-card {
+    padding: 16px; background: #fff7fb; border: 2px solid #ffd6e7; border-radius: 22px;
+    box-shadow: 0 8px 18px rgba(255, 182, 193, 0.14); transition: transform 160ms ease;
+}
+.insight-card:hover { transform: translateY(-2px); }
+.insight-label { color: var(--muted); font-size: 13px; font-weight: 650; }
+.insight-value { margin-top: 8px; font-size: 23px; font-weight: 800; color: #4a3040; font-variant-numeric: tabular-nums; }
+.insight-card p { margin: 10px 0 0; color: #7a5a68; line-height: 1.55; }
+.insight-good { border-color: #b8efd4; background: linear-gradient(165deg, #f3fff8, #e8fbf1); }
+.insight-watch { border-color: #ffd2b5; background: linear-gradient(165deg, #fff8f1, #ffefdf); }
+.insight-risk { border-color: #ffc1d9; background: linear-gradient(165deg, #fff5f8, #ffe4ef); }
+.insight-neutral { border-color: #b9e0ff; background: linear-gradient(165deg, #f5fbff, #e8f5ff); }
+.report-section { margin-top: 18px; padding: 20px; }
+.table-wrap { overflow-x: auto; border: 2px solid #ffe0ec; border-radius: 18px; background: #fffafc; }
+table { width: 100%; min-width: 0; table-layout: auto; border-collapse: collapse; }
+th, td {
+    padding: 11px 13px; border-bottom: 1px solid #ffe6f0; text-align: center; vertical-align: middle;
+    white-space: normal; overflow-wrap: anywhere; word-break: break-word; font-variant-numeric: tabular-nums;
+}
+th { color: #7a4a62; background: linear-gradient(180deg, #ffe9f2, #ffdceb); font-weight: 700; }
+tbody tr:hover { background: #fff3f8; }
+tr:last-child td { border-bottom: none; }
+.center { text-align: center; }
+.path { min-width: 0; line-height: 1.45; }
+.badge {
+    display: inline-flex; align-items: center; justify-content: center; min-width: 46px;
+    padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; line-height: 1.2;
+    letter-spacing: 0; box-shadow: 0 4px 10px rgba(255, 158, 200, 0.12);
+}
+.badge-test { color: #c45c2a; background: #ffe8d6; border: 1px solid #ffc9a3; }
+.badge-prod { color: #3b82c4; background: #dff0ff; border: 1px solid #9fd4ff; }
+.badge-risk { color: #d63b6a; background: #ffe0ec; border: 1px solid #ffb4c8; }
+.badge-watch { color: #d07a2e; background: #fff0dd; border: 1px solid #ffd2b5; }
+.badge-ok { color: #2f9d6a; background: #d9f8e8; border: 1px solid #9be7c4; }
+.gate-banner { margin-top: 18px; padding: 16px 18px; border-radius: 24px; border: 2px solid #ffd6e7; background: #fff7fb; box-shadow: var(--shadow-soft); }
+.gate-banner.gate-pass { border-color: #b8efd4; background: linear-gradient(165deg, #f3fff8, #e8fbf1); }
+.gate-banner.gate-fail { border-color: #ffc1d9; background: linear-gradient(165deg, #fff5f8, #ffe4ef); }
+.gate-banner h2 { margin: 0 0 8px; font-size: 18px; }
+.gate-banner ul { margin: 0; padding-left: 18px; }
+.gate-banner li { margin: 4px 0; color: #334155; }
+.empty-note { padding: 14px; color: var(--muted); background: #f8fafc; border: 1px dashed var(--line); border-radius: 12px; }
+@media (max-width: 1100px) {
+    .hero, .dashboard-grid, .metrics, .insight-grid { grid-template-columns: 1fr 1fr; }
+    .hero-stat { align-self: stretch; }
+}
+@media (max-width: 720px) {
+    .page { width: min(100% - 28px, 1280px); margin: 0 auto; padding: 20px 0 32px; }
+    .hero, .dashboard-grid, .metrics, .insight-grid { grid-template-columns: 1fr; }
+    .hero { padding: 24px; }
+    .hero-path, .hero-repository { width: 100%; border-radius: 14px; }
+    .bar-row, .file-bar-row { grid-template-columns: 1fr; gap: 7px; }
+    .bar-value, .bar-ratio { text-align: left; }
+    .section-title { display: block; }
+}
+@media print {
+    html, body { background: #ffffff; background-image: none; }
+    .hero, .metric-card, .chart-card, .insights, .report-section { box-shadow: none; }
+}
+
+
+</style>
+</head>
+<body>
+<main class="page" id="report-top">
+<section class="hero" aria-label="报告概览">
+<div class="hero-content">
+<h1 class="hero-title">南山科转通 · 项目代码量统计报告</h1>
+<p class="hero-subtitle">全栈代码规模（后端 / AI Agent / 管理后台 / 小程序）、模块分布、测试占比、复杂度热点与大文件风险概览</p>
+<div class="hero-meta">
+<div class="hero-path">D:\Users\Administrator\Desktop\南山小程序</div>
+
+<a class="hero-repository" href="https://github.com/haohaizi233/nanshan-tech-transfer" target="_blank"
+   rel="noopener noreferrer" aria-label="打开 GitHub 仓库：github.com/haohaizi233/nanshan-tech-transfer" title="https://github.com/haohaizi233/nanshan-tech-transfer">
+<svg class="github-logo" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+<path d="M12 .7C5.7.7.9 5.5.9 11.8c0 4.9 3.1 9.1 7.4 10.6.6.1.8-.3.8-.6v-2.1c-3 .7-3.7-1.3-3.7-1.3-.5-1.2-1.2-1.5-1.2-1.5-1-.7.1-.7.1-.7 1.1.1 1.7 1.1 1.7 1.1 1 1.7 2.7 1.2 3.4.9.1-.8.4-1.2.7-1.5-2.4-.3-4.9-1.2-4.9-5.3 0-1.2.4-2.1 1.1-2.9-.1-.3-.5-1.4.1-2.9 0 0 .9-.3 3 1.1a10.4 10.4 0 0 1 5.5 0c2.1-1.4 3-1.1 3-1.1.6 1.5.2 2.6.1 2.9.7.8 1.1 1.8 1.1 2.9 0 4.1-2.5 5-4.9 5.3.4.3.7 1 .7 2v3c0 .4.2.8.8.6a11.1 11.1 0 0 0 7.4-10.6C23.1 5.5 18.3.7 12 .7Z"></path>
+</svg>
+<span>github.com/haohaizi233/nanshan-tech-transfer</span>
+</a>
+
+</div>
+</div>
+<aside class="hero-stat">
+<div class="hero-stat-label">Effective LOC</div>
+<div class="hero-stat-value">198,800</div>
+<div class="hero-stat-note">有效代码行数</div>
+</aside>
+</section>
+<section class="metrics">
+
+<article class="metric-card metric-strawberry">
+<div class="metric-top">
+<span class="metric-icon">✦</span>
+<span class="metric-label">代码文件数</span>
+</div>
+<div class="metric-value">868</div>
+<div class="metric-hint">纳入统计的源代码文件</div>
+</article>
+
+<article class="metric-card metric-peach">
+<div class="metric-top">
+<span class="metric-icon">Σ</span>
+<span class="metric-label">总行数</span>
+</div>
+<div class="metric-value">232,939</div>
+<div class="metric-hint">包含空行与注释</div>
+</article>
+
+<article class="metric-card metric-mint">
+<div class="metric-top">
+<span class="metric-icon">&lt;/&gt;</span>
+<span class="metric-label">有效代码行数</span>
+</div>
+<div class="metric-value">198,800</div>
+<div class="metric-hint">排除空行与注释</div>
+</article>
+
+<article class="metric-card metric-sky">
+<div class="metric-top">
+<span class="metric-icon">★</span>
+<span class="metric-label">测试代码行数</span>
+</div>
+<div class="metric-value">53,444</div>
+<div class="metric-hint">识别为测试文件的有效代码</div>
+</article>
+
+<article class="metric-card metric-lavender">
+<div class="metric-top">
+<span class="metric-icon">♡</span>
+<span class="metric-label">测试用例数</span>
+</div>
+<div class="metric-value">3,519</div>
+<div class="metric-hint">静态识别的测试用例定义</div>
+</article>
+
+</section>
+<section class="dashboard-grid">
+
+<article class="chart-card chart-card-donut">
+<div class="chart-head">
+<div>
+<h2>代码构成</h2>
+<p>生产代码与测试代码有效行数占比</p>
+</div>
+</div>
+<div class="donut-layout">
+<div class="donut" style="--test-deg: 96.78deg;">
+<div class="donut-hole">
+<div class="donut-value">26.9%</div>
+<div class="donut-label">测试占比</div>
+</div>
+</div>
+<div class="legend">
+<div class="legend-item">
+<span class="legend-dot legend-prod"></span>
+<span>生产代码</span>
+<strong>145,356 行</strong>
+<em>73.1%</em>
+</div>
+<div class="legend-item">
+<span class="legend-dot legend-test"></span>
+<span>测试代码</span>
+<strong>53,444 行</strong>
+<em>26.9%</em>
+</div>
+</div>
+</div>
+</article>
+
+
+<article class="chart-card">
+<div class="chart-head">
+<div>
+<h2>语言分布 Top 8</h2>
+<p>按有效代码行数排序</p>
+</div>
+</div>
+<div class="bar-chart">
+
+<div class="bar-row">
+<div class="bar-name">Python</div>
+<div class="bar-track"><div class="bar-fill bar-fill-primary" style="width: 100.00%"></div></div>
+<div class="bar-value">100,907</div>
+<div class="bar-ratio">50.8%</div>
+</div>
+
+<div class="bar-row">
+<div class="bar-name">Vue</div>
+<div class="bar-track"><div class="bar-fill" style="width: 55.60%"></div></div>
+<div class="bar-value">56,107</div>
+<div class="bar-ratio">28.2%</div>
+</div>
+
+<div class="bar-row">
+<div class="bar-name">JavaScript</div>
+<div class="bar-track"><div class="bar-fill" style="width: 19.01%"></div></div>
+<div class="bar-value">19,187</div>
+<div class="bar-ratio">9.7%</div>
+</div>
+
+<div class="bar-row">
+<div class="bar-name">JSON</div>
+<div class="bar-track"><div class="bar-fill" style="width: 10.52%"></div></div>
+<div class="bar-value">10,611</div>
+<div class="bar-ratio">5.3%</div>
+</div>
+
+<div class="bar-row">
+<div class="bar-name">YAML</div>
+<div class="bar-track"><div class="bar-fill" style="width: 4.79%"></div></div>
+<div class="bar-value">4,835</div>
+<div class="bar-ratio">2.4%</div>
+</div>
+
+<div class="bar-row">
+<div class="bar-name">SQL</div>
+<div class="bar-track"><div class="bar-fill" style="width: 4.58%"></div></div>
+<div class="bar-value">4,620</div>
+<div class="bar-ratio">2.3%</div>
+</div>
+
+<div class="bar-row">
+<div class="bar-name">HTML</div>
+<div class="bar-track"><div class="bar-fill" style="width: 3.00%"></div></div>
+<div class="bar-value">1,234</div>
+<div class="bar-ratio">0.6%</div>
+</div>
+
+<div class="bar-row">
+<div class="bar-name">CSS</div>
+<div class="bar-track"><div class="bar-fill" style="width: 3.00%"></div></div>
+<div class="bar-value">555</div>
+<div class="bar-ratio">0.3%</div>
+</div>
+
+</div>
+</article>
+
+
+<article class="chart-card">
+<div class="chart-head">
+<div>
+<h2>最大文件 Top 5</h2>
+<p>按文件总行数排序，提示潜在拆分风险</p>
+</div>
+</div>
+<div class="bar-chart largest-chart">
+
+<div class="bar-row file-bar-row">
+<div class="file-label" title="南山小程序/南山/src/subpackages/tech-transfer/pages/mine/mine.vue">
+<span class="file-name">mine.vue</span>
+<span class="file-path">南山小程序/南山/src/subpackages/tech-transfer/pages/mine/mine.vue</span>
+</div>
+<span class="badge badge-prod">PROD</span>
+<div class="bar-track"><div class="bar-fill bar-fill-file" style="width: 100.00%"></div></div>
+<div class="bar-value">3,361</div>
+</div>
+
+<div class="bar-row file-bar-row">
+<div class="file-label" title="南山小程序/南山/subpackages/tech-transfer/pages/mine/mine.vue">
+<span class="file-name">mine.vue</span>
+<span class="file-path">南山小程序/南山/subpackages/tech-transfer/pages/mine/mine.vue</span>
+</div>
+<span class="badge badge-prod">PROD</span>
+<div class="bar-track"><div class="bar-fill bar-fill-file" style="width: 99.52%"></div></div>
+<div class="bar-value">3,345</div>
+</div>
+
+<div class="bar-row file-bar-row">
+<div class="file-label" title="tools/codex_membership_task4_20260907_backup.sql">
+<span class="file-name">codex_membership_task4_20260907_backup.sql</span>
+<span class="file-path">tools/codex_membership_task4_20260907_backup.sql</span>
+</div>
+<span class="badge badge-prod">PROD</span>
+<div class="bar-track"><div class="bar-fill bar-fill-file" style="width: 99.17%"></div></div>
+<div class="bar-value">3,333</div>
+</div>
+
+<div class="bar-row file-bar-row">
+<div class="file-label" title="tech-transfer-service/modules/admin/service.py">
+<span class="file-name">service.py</span>
+<span class="file-path">tech-transfer-service/modules/admin/service.py</span>
+</div>
+<span class="badge badge-prod">PROD</span>
+<div class="bar-track"><div class="bar-fill bar-fill-file" style="width: 87.09%"></div></div>
+<div class="bar-value">2,927</div>
+</div>
+
+<div class="bar-row file-bar-row">
+<div class="file-label" title="tech-transfer-service/tests/test_coverage_boost.py">
+<span class="file-name">test_coverage_boost.py</span>
+<span class="file-path">tech-transfer-service/tests/test_coverage_boost.py</span>
+</div>
+<span class="badge badge-test">TEST</span>
+<div class="bar-track"><div class="bar-fill bar-fill-file" style="width: 84.44%"></div></div>
+<div class="bar-value">2,838</div>
+</div>
+
+</div>
+</article>
+
+</section>
+
+<section class="insights">
+<div class="section-title">
+<h2>代码质量 / 风险摘要</h2>
+<p>基于当前统计结果自动生成的结构观察</p>
+</div>
+<div class="insight-grid">
+
+<article class="insight-card insight-good" title="测试占比较高，回归保护较充分">
+<div class="insight-label">测试代码占比</div>
+<div class="insight-value">26.9%</div>
+<p>测试占比较高，回归保护较充分</p>
+</article>
+
+<article class="insight-card insight-risk" title="南山小程序/南山/src/subpackages/tech-transfer/pages/mine/mine.vue">
+<div class="insight-label">最大文件风险</div>
+<div class="insight-value">3,361 行</div>
+<p>存在超大文件，建议评估拆分</p>
+</article>
+
+<article class="insight-card insight-neutral" title="主语言：Python，占比 50.8%">
+<div class="insight-label">主语言</div>
+<div class="insight-value">Python</div>
+<p>主语言：Python，占比 50.8%</p>
+</article>
+
+<article class="insight-card insight-neutral" title="用于观察业务代码与测试代码结构">
+<div class="insight-label">生产代码占比</div>
+<div class="insight-value">73.1%</div>
+<p>用于观察业务代码与测试代码结构</p>
+</article>
+
+</div>
+</section>
+
+
+
+<section class="report-section">
+<h2>总览：含测试 / 排除测试 / 仅测试</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th class="center">统计口径</th><th class="center">代码文件数</th><th class="center">总行数</th><th class="center">空行数</th><th class="center">注释行数</th><th class="center">有效代码行数</th></tr></thead>
+<tbody>
+<tr><td class="center">全部代码_含测试</td><td class="center">868</td><td class="center">232939</td><td class="center">27316</td><td class="center">6823</td><td class="center">198800</td></tr><tr><td class="center">排除测试后</td><td class="center">599</td><td class="center">167390</td><td class="center">16719</td><td class="center">5315</td><td class="center">145356</td></tr><tr><td class="center">仅测试代码</td><td class="center">269</td><td class="center">65549</td><td class="center">10597</td><td class="center">1508</td><td class="center">53444</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+
+<section class="report-section">
+<h2>按语言统计：全部 / 排除测试 / 测试</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th class="center">语言</th><th class="center">全部文件</th><th class="center">全部行</th><th class="center">全部代码</th><th class="center">生产代码</th><th class="center">测试代码</th><th class="center">测试文件</th></tr></thead>
+<tbody>
+<tr><td class="center">Python</td><td class="center">417</td><td class="center">121117</td><td class="center">100907</td><td class="center">55376</td><td class="center">45531</td><td class="center">180</td></tr><tr><td class="center">Vue</td><td class="center">104</td><td class="center">62526</td><td class="center">56107</td><td class="center">56107</td><td class="center">0</td><td class="center">0</td></tr><tr><td class="center">JavaScript</td><td class="center">222</td><td class="center">22849</td><td class="center">19187</td><td class="center">12015</td><td class="center">7172</td><td class="center">84</td></tr><tr><td class="center">JSON</td><td class="center">42</td><td class="center">10611</td><td class="center">10611</td><td class="center">9941</td><td class="center">670</td><td class="center">4</td></tr><tr><td class="center">SQL</td><td class="center">59</td><td class="center">7802</td><td class="center">4620</td><td class="center">4549</td><td class="center">71</td><td class="center">1</td></tr><tr><td class="center">YAML</td><td class="center">3</td><td class="center">5071</td><td class="center">4835</td><td class="center">4835</td><td class="center">0</td><td class="center">0</td></tr><tr><td class="center">HTML</td><td class="center">9</td><td class="center">1290</td><td class="center">1234</td><td class="center">1234</td><td class="center">0</td><td class="center">0</td></tr><tr><td class="center">Shell</td><td class="center">3</td><td class="center">720</td><td class="center">549</td><td class="center">549</td><td class="center">0</td><td class="center">0</td></tr><tr><td class="center">CSS</td><td class="center">4</td><td class="center">657</td><td class="center">555</td><td class="center">555</td><td class="center">0</td><td class="center">0</td></tr><tr><td class="center">SCSS</td><td class="center">2</td><td class="center">160</td><td class="center">78</td><td class="center">78</td><td class="center">0</td><td class="center">0</td></tr><tr><td class="center">TOML</td><td class="center">1</td><td class="center">118</td><td class="center">104</td><td class="center">104</td><td class="center">0</td><td class="center">0</td></tr><tr><td class="center">Batch</td><td class="center">2</td><td class="center">18</td><td class="center">13</td><td class="center">13</td><td class="center">0</td><td class="center">0</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+
+<section class="report-section">
+<h2>按模块统计</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th class="center">模块</th><th class="center">文件数</th><th class="center">总行数</th><th class="center">有效代码</th><th class="center">占比</th></tr></thead>
+<tbody>
+<tr><td class="center">backend/tests</td><td class="center">108</td><td class="center">45006</td><td class="center">35831</td><td class="center">18.0%</td></tr><tr><td class="center">backend/modules</td><td class="center">112</td><td class="center">36795</td><td class="center">32500</td><td class="center">16.3%</td></tr><tr><td class="center">miniapp/other</td><td class="center">123</td><td class="center">34690</td><td class="center">30849</td><td class="center">15.5%</td></tr><tr><td class="center">miniapp/pages</td><td class="center">85</td><td class="center">26534</td><td class="center">23653</td><td class="center">11.9%</td></tr><tr><td class="center">admin-web/views</td><td class="center">32</td><td class="center">20982</td><td class="center">18259</td><td class="center">9.2%</td></tr><tr><td class="center">backend/other</td><td class="center">65</td><td class="center">13411</td><td class="center">11267</td><td class="center">5.7%</td></tr><tr><td class="center">miniapp/tests</td><td class="center">64</td><td class="center">6686</td><td class="center">6011</td><td class="center">3.0%</td></tr><tr><td class="center">ai-agent/app</td><td class="center">27</td><td class="center">7111</td><td class="center">5759</td><td class="center">2.9%</td></tr><tr><td class="center">docs</td><td class="center">11</td><td class="center">5343</td><td class="center">5151</td><td class="center">2.6%</td></tr><tr><td class="center">ai-agent/other</td><td class="center">17</td><td class="center">5113</td><td class="center">5027</td><td class="center">2.5%</td></tr><tr><td class="center">backend/routes</td><td class="center">25</td><td class="center">4393</td><td class="center">3517</td><td class="center">1.8%</td></tr><tr><td class="center">backend/tools</td><td class="center">22</td><td class="center">3729</td><td class="center">3313</td><td class="center">1.7%</td></tr><tr><td class="center">backend/migrations</td><td class="center">54</td><td class="center">4107</td><td class="center">3167</td><td class="center">1.6%</td></tr><tr><td class="center">admin-web/api-utils</td><td class="center">34</td><td class="center">3357</td><td class="center">2945</td><td class="center">1.5%</td></tr><tr><td class="center">backend/core</td><td class="center">24</td><td class="center">3570</td><td class="center">2892</td><td class="center">1.5%</td></tr><tr><td class="center">admin-web/components</td><td class="center">10</td><td class="center">2696</td><td class="center">2320</td><td class="center">1.2%</td></tr><tr><td class="center">tools</td><td class="center">8</td><td class="center">4431</td><td class="center">2144</td><td class="center">1.1%</td></tr><tr><td class="center">ai-agent/tests</td><td class="center">19</td><td class="center">2506</td><td class="center">2076</td><td class="center">1.0%</td></tr><tr><td class="center">admin-web/other</td><td class="center">14</td><td class="center">1147</td><td class="center">1022</td><td class="center">0.5%</td></tr><tr><td class="center">root</td><td class="center">9</td><td class="center">861</td><td class="center">680</td><td class="center">0.3%</td></tr><tr><td class="center">ci</td><td class="center">1</td><td class="center">339</td><td class="center">295</td><td class="center">0.1%</td></tr><tr><td class="center">admin-web/tests</td><td class="center">4</td><td class="center">132</td><td class="center">122</td><td class="center">0.1%</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+
+<section class="report-section">
+<h2>测试套件分布</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th class="center">套件</th><th class="center">文件数</th><th class="center">用例数</th><th class="center">总行数</th><th class="center">有效代码</th><th class="center">占比</th></tr></thead>
+<tbody>
+<tr><td class="center">backend</td><td class="center">160</td><td class="center">2828</td><td class="center">54119</td><td class="center">43276</td><td class="center">81.0%</td></tr><tr><td class="center">ai-agent</td><td class="center">23</td><td class="center">177</td><td class="center">3294</td><td class="center">2852</td><td class="center">5.3%</td></tr><tr><td class="center">admin-web</td><td class="center">21</td><td class="center">68</td><td class="center">1298</td><td class="center">1175</td><td class="center">2.2%</td></tr><tr><td class="center">miniapp</td><td class="center">65</td><td class="center">446</td><td class="center">6838</td><td class="center">6141</td><td class="center">11.5%</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+
+<section class="report-section">
+<h2>代码复杂度热点 Top 20</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th class="center">复杂度</th><th class="center">模块</th><th class="center">符号</th><th class="center path">位置</th></tr></thead>
+<tbody>
+<tr><td class="center">82</td><td class="center">backend/modules</td><td class="center">start_step_up_challenge</td><td class="center path" title="tech-transfer-service/modules/security/step_up.py:320">tech-transfer-service/modules/security/step_up.py:320</td></tr><tr><td class="center">77</td><td class="center">backend/modules</td><td class="center">_parse_upsert_body</td><td class="center path" title="tech-transfer-service/modules/achievement/service.py:416">tech-transfer-service/modules/achievement/service.py:416</td></tr><tr><td class="center">72</td><td class="center">backend/other</td><td class="center">verify_acceptance_manifest</td><td class="center path" title="tech-transfer-service/scripts/verify_acceptance_evidence.py:207">tech-transfer-service/scripts/verify_acceptance_evidence.py:207</td></tr><tr><td class="center">71</td><td class="center">backend/modules</td><td class="center">issue_step_up_grant</td><td class="center path" title="tech-transfer-service/modules/security/step_up.py:831">tech-transfer-service/modules/security/step_up.py:831</td></tr><tr><td class="center">68</td><td class="center">backend/modules</td><td class="center">_parse_upsert_body</td><td class="center path" title="tech-transfer-service/modules/demand/service.py:102">tech-transfer-service/modules/demand/service.py:102</td></tr><tr><td class="center">66</td><td class="center">miniapp/other</td><td class="center">main</td><td class="center path" title="南山小程序/start_dev.py:1752">南山小程序/start_dev.py:1752</td></tr><tr><td class="center">61</td><td class="center">ai-agent/app</td><td class="center">_process_ai_chat</td><td class="center path" title="nanshan-ai-agent/app/main.py:496">nanshan-ai-agent/app/main.py:496</td></tr><tr><td class="center">60</td><td class="center">ai-agent/app</td><td class="center">apply_condition_guards</td><td class="center path" title="nanshan-ai-agent/app/router.py:447">nanshan-ai-agent/app/router.py:447</td></tr><tr><td class="center">53</td><td class="center">backend/modules</td><td class="center">parse_content_payload</td><td class="center path" title="tech-transfer-service/modules/achievement/content.py:68">tech-transfer-service/modules/achievement/content.py:68</td></tr><tr><td class="center">53</td><td class="center">backend/modules</td><td class="center">extract_document_records</td><td class="center path" title="tech-transfer-service/modules/achievement/importer.py:253">tech-transfer-service/modules/achievement/importer.py:253</td></tr><tr><td class="center">53</td><td class="center">backend/modules</td><td class="center">_normalize_page</td><td class="center path" title="tech-transfer-service/modules/achievement/importer.py:509">tech-transfer-service/modules/achievement/importer.py:509</td></tr><tr><td class="center">52</td><td class="center">ai-agent/app</td><td class="center">resolve_context</td><td class="center path" title="nanshan-ai-agent/app/conversation.py:94">nanshan-ai-agent/app/conversation.py:94</td></tr><tr><td class="center">51</td><td class="center">backend/modules</td><td class="center">_send_email</td><td class="center path" title="tech-transfer-service/modules/security/email_gateway.py:337">tech-transfer-service/modules/security/email_gateway.py:337</td></tr><tr><td class="center">49</td><td class="center">ai-agent/other</td><td class="center">evaluate</td><td class="center path" title="nanshan-ai-agent/evals/run_advisor_eval.py:100">nanshan-ai-agent/evals/run_advisor_eval.py:100</td></tr><tr><td class="center">49</td><td class="center">admin-web/views</td><td class="center">saveAchievement</td><td class="center path" title="nanshan-frontend/src/views/admin/AchievementView.vue:585">nanshan-frontend/src/views/admin/AchievementView.vue:585</td></tr><tr><td class="center">46</td><td class="center">backend/modules</td><td class="center">_normalize_import_item</td><td class="center path" title="tech-transfer-service/modules/admin/institutions.py:341">tech-transfer-service/modules/admin/institutions.py:341</td></tr><tr><td class="center">46</td><td class="center">backend/modules</td><td class="center">_send</td><td class="center path" title="tech-transfer-service/modules/security/sms_gateway.py:280">tech-transfer-service/modules/security/sms_gateway.py:280</td></tr><tr><td class="center">46</td><td class="center">backend/modules</td><td class="center">_build_services_list</td><td class="center path" title="tech-transfer-service/modules/system_management/service.py:152">tech-transfer-service/modules/system_management/service.py:152</td></tr><tr><td class="center">45</td><td class="center">backend/modules</td><td class="center">check_required_application_schema</td><td class="center path" title="tech-transfer-service/modules/security/schema_gate.py:275">tech-transfer-service/modules/security/schema_gate.py:275</td></tr><tr><td class="center">43</td><td class="center">backend/modules</td><td class="center">check_required_security_schema</td><td class="center path" title="tech-transfer-service/modules/security/schema_gate.py:160">tech-transfer-service/modules/security/schema_gate.py:160</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+
+<section class="report-section">
+<h2>项目表面（package.json）</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th class="center">项</th><th class="center">值</th></tr></thead>
+<tbody>
+<tr><td class="center">包名</td><td class="center">nanshan-tech-transfer</td></tr><tr><td class="center">版本</td><td class="center">0.0.0</td></tr><tr><td class="center">Node / 环境要求</td><td class="center">&gt;=3.11</td></tr><tr><td class="center">包管理器</td><td class="center">npm + pip/venv</td></tr><tr><td class="center">运行时依赖数</td><td class="center">23</td></tr><tr><td class="center">开发依赖数</td><td class="center">14</td></tr><tr><td class="center">工程脚本数 (scripts)</td><td class="center">12</td></tr><tr><td class="center">script:admin-web:dev</td><td class="center">vite</td></tr><tr><td class="center">script:admin-web:build</td><td class="center">vite build</td></tr><tr><td class="center">script:admin-web:preview</td><td class="center">vite preview</td></tr><tr><td class="center">script:admin-web:lint</td><td class="center">eslint src</td></tr><tr><td class="center">script:admin-web:test:e2e</td><td class="center">playwright test</td></tr><tr><td class="center">script:miniapp:prepare</td><td class="center">node scripts/ensure-local-env.mjs</td></tr><tr><td class="center">script:miniapp:predev:h5</td><td class="center">node scripts/ensure-local-env.mjs</td></tr><tr><td class="center">script:miniapp:dev:h5</td><td class="center">uni</td></tr><tr><td class="center">script:miniapp:predev:mp-weixin</td><td class="center">node scripts/ensure-local-env.mjs</td></tr><tr><td class="center">script:miniapp:dev:mp-weixin</td><td class="center">uni -p mp-weixin</td></tr><tr><td class="center">script:miniapp:build:h5</td><td class="center">uni build</td></tr><tr><td class="center">script:miniapp:build:mp-weixin</td><td class="center">uni build -p mp-weixin</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+
+</main>
+</body>
+</html>

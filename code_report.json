@@ -1,0 +1,732 @@
+{
+  "root": "D:\\Users\\Administrator\\Desktop\\南山小程序",
+  "repository_url": "https://github.com/haohaizi233/nanshan-tech-transfer",
+  "total_dirs": 197,
+  "total_files": 1262,
+  "code_files": 867,
+  "test_cases": 3516,
+  "totals": {
+    "all": {
+      "files": 867,
+      "total": 232759,
+      "blank": 27306,
+      "comment": 6821,
+      "code": 198632
+    },
+    "prod": {
+      "files": 599,
+      "total": 167380,
+      "blank": 16718,
+      "comment": 5315,
+      "code": 145347
+    },
+    "test": {
+      "files": 268,
+      "total": 65379,
+      "blank": 10588,
+      "comment": 1506,
+      "code": 53285
+    }
+  },
+  "by_language": {
+    "all": {
+      "JSON": {
+        "files": 42,
+        "total": 10611,
+        "blank": 0,
+        "comment": 0,
+        "code": 10611
+      },
+      "Shell": {
+        "files": 3,
+        "total": 720,
+        "blank": 86,
+        "comment": 85,
+        "code": 549
+      },
+      "JavaScript": {
+        "files": 221,
+        "total": 22779,
+        "blank": 2023,
+        "comment": 1634,
+        "code": 19122
+      },
+      "YAML": {
+        "files": 3,
+        "total": 5061,
+        "blank": 224,
+        "comment": 11,
+        "code": 4826
+      },
+      "Batch": {
+        "files": 2,
+        "total": 18,
+        "blank": 0,
+        "comment": 5,
+        "code": 13
+      },
+      "Python": {
+        "files": 417,
+        "total": 121017,
+        "blank": 17612,
+        "comment": 2592,
+        "code": 100813
+      },
+      "HTML": {
+        "files": 9,
+        "total": 1290,
+        "blank": 54,
+        "comment": 2,
+        "code": 1234
+      },
+      "Vue": {
+        "files": 104,
+        "total": 62526,
+        "blank": 5645,
+        "comment": 774,
+        "code": 56107
+      },
+      "CSS": {
+        "files": 4,
+        "total": 657,
+        "blank": 84,
+        "comment": 18,
+        "code": 555
+      },
+      "TOML": {
+        "files": 1,
+        "total": 118,
+        "blank": 8,
+        "comment": 6,
+        "code": 104
+      },
+      "SQL": {
+        "files": 59,
+        "total": 7802,
+        "blank": 1540,
+        "comment": 1642,
+        "code": 4620
+      },
+      "SCSS": {
+        "files": 2,
+        "total": 160,
+        "blank": 30,
+        "comment": 52,
+        "code": 78
+      }
+    },
+    "prod": {
+      "JSON": {
+        "files": 38,
+        "total": 9941,
+        "blank": 0,
+        "comment": 0,
+        "code": 9941
+      },
+      "Shell": {
+        "files": 3,
+        "total": 720,
+        "blank": 86,
+        "comment": 85,
+        "code": 549
+      },
+      "JavaScript": {
+        "files": 138,
+        "total": 14879,
+        "blank": 1320,
+        "comment": 1544,
+        "code": 12015
+      },
+      "YAML": {
+        "files": 3,
+        "total": 5061,
+        "blank": 224,
+        "comment": 11,
+        "code": 4826
+      },
+      "Batch": {
+        "files": 2,
+        "total": 18,
+        "blank": 0,
+        "comment": 5,
+        "code": 13
+      },
+      "Python": {
+        "files": 237,
+        "total": 64313,
+        "blank": 7745,
+        "comment": 1192,
+        "code": 55376
+      },
+      "HTML": {
+        "files": 9,
+        "total": 1290,
+        "blank": 54,
+        "comment": 2,
+        "code": 1234
+      },
+      "Vue": {
+        "files": 104,
+        "total": 62526,
+        "blank": 5645,
+        "comment": 774,
+        "code": 56107
+      },
+      "CSS": {
+        "files": 4,
+        "total": 657,
+        "blank": 84,
+        "comment": 18,
+        "code": 555
+      },
+      "TOML": {
+        "files": 1,
+        "total": 118,
+        "blank": 8,
+        "comment": 6,
+        "code": 104
+      },
+      "SQL": {
+        "files": 58,
+        "total": 7697,
+        "blank": 1522,
+        "comment": 1626,
+        "code": 4549
+      },
+      "SCSS": {
+        "files": 2,
+        "total": 160,
+        "blank": 30,
+        "comment": 52,
+        "code": 78
+      }
+    },
+    "test": {
+      "Python": {
+        "files": 180,
+        "total": 56704,
+        "blank": 9867,
+        "comment": 1400,
+        "code": 45437
+      },
+      "JSON": {
+        "files": 4,
+        "total": 670,
+        "blank": 0,
+        "comment": 0,
+        "code": 670
+      },
+      "JavaScript": {
+        "files": 83,
+        "total": 7900,
+        "blank": 703,
+        "comment": 90,
+        "code": 7107
+      },
+      "SQL": {
+        "files": 1,
+        "total": 105,
+        "blank": 18,
+        "comment": 16,
+        "code": 71
+      }
+    }
+  },
+  "by_module": {
+    "backend/core": {
+      "files": 24,
+      "total": 3570,
+      "blank": 599,
+      "comment": 79,
+      "code": 2892
+    },
+    "backend/routes": {
+      "files": 25,
+      "total": 4393,
+      "blank": 783,
+      "comment": 93,
+      "code": 3517
+    },
+    "backend/modules": {
+      "files": 112,
+      "total": 36795,
+      "blank": 3800,
+      "comment": 495,
+      "code": 32500
+    },
+    "backend/migrations": {
+      "files": 54,
+      "total": 4107,
+      "blank": 412,
+      "comment": 528,
+      "code": 3167
+    },
+    "backend/tools": {
+      "files": 22,
+      "total": 3729,
+      "blank": 374,
+      "comment": 42,
+      "code": 3313
+    },
+    "backend/tests": {
+      "files": 108,
+      "total": 44906,
+      "blank": 8149,
+      "comment": 1020,
+      "code": 35737
+    },
+    "backend/other": {
+      "files": 65,
+      "total": 13411,
+      "blank": 1660,
+      "comment": 484,
+      "code": 11267
+    },
+    "ai-agent/app": {
+      "files": 27,
+      "total": 7111,
+      "blank": 1087,
+      "comment": 265,
+      "code": 5759
+    },
+    "ai-agent/tests": {
+      "files": 19,
+      "total": 2506,
+      "blank": 392,
+      "comment": 38,
+      "code": 2076
+    },
+    "ai-agent/other": {
+      "files": 17,
+      "total": 5113,
+      "blank": 76,
+      "comment": 10,
+      "code": 5027
+    },
+    "admin-web/views": {
+      "files": 32,
+      "total": 20982,
+      "blank": 2687,
+      "comment": 36,
+      "code": 18259
+    },
+    "admin-web/components": {
+      "files": 10,
+      "total": 2696,
+      "blank": 367,
+      "comment": 9,
+      "code": 2320
+    },
+    "admin-web/api-utils": {
+      "files": 34,
+      "total": 3357,
+      "blank": 313,
+      "comment": 99,
+      "code": 2945
+    },
+    "admin-web/tests": {
+      "files": 4,
+      "total": 132,
+      "blank": 10,
+      "comment": 0,
+      "code": 122
+    },
+    "admin-web/other": {
+      "files": 13,
+      "total": 1077,
+      "blank": 107,
+      "comment": 13,
+      "code": 957
+    },
+    "miniapp/pages": {
+      "files": 85,
+      "total": 26534,
+      "blank": 1884,
+      "comment": 997,
+      "code": 23653
+    },
+    "miniapp/tests": {
+      "files": 64,
+      "total": 6686,
+      "blank": 589,
+      "comment": 86,
+      "code": 6011
+    },
+    "miniapp/other": {
+      "files": 123,
+      "total": 34690,
+      "blank": 2493,
+      "comment": 1348,
+      "code": 30849
+    },
+    "tools": {
+      "files": 8,
+      "total": 4431,
+      "blank": 1211,
+      "comment": 1076,
+      "code": 2144
+    },
+    "ci": {
+      "files": 1,
+      "total": 329,
+      "blank": 37,
+      "comment": 6,
+      "code": 286
+    },
+    "docs": {
+      "files": 11,
+      "total": 5343,
+      "blank": 187,
+      "comment": 5,
+      "code": 5151
+    },
+    "root": {
+      "files": 9,
+      "total": 861,
+      "blank": 89,
+      "comment": 92,
+      "code": 680
+    }
+  },
+  "by_suite": {
+    "backend": {
+      "files": 160,
+      "total": 54019,
+      "blank": 9463,
+      "comment": 1374,
+      "code": 43182,
+      "test_cases": 2826
+    },
+    "ai-agent": {
+      "files": 23,
+      "total": 3294,
+      "blank": 400,
+      "comment": 42,
+      "code": 2852,
+      "test_cases": 177
+    },
+    "admin-web": {
+      "files": 20,
+      "total": 1228,
+      "blank": 114,
+      "comment": 4,
+      "code": 1110,
+      "test_cases": 67
+    },
+    "miniapp": {
+      "files": 65,
+      "total": 6838,
+      "blank": 611,
+      "comment": 86,
+      "code": 6141,
+      "test_cases": 446
+    }
+  },
+  "largest_files": [
+    {
+      "path": "南山小程序/南山/src/subpackages/tech-transfer/pages/mine/mine.vue",
+      "total": 3361,
+      "code": 3190,
+      "is_test": false,
+      "lang": "Vue",
+      "module": "miniapp/other",
+      "suite": "",
+      "risk": "risk",
+      "test_cases": 0
+    },
+    {
+      "path": "南山小程序/南山/subpackages/tech-transfer/pages/mine/mine.vue",
+      "total": 3345,
+      "code": 3175,
+      "is_test": false,
+      "lang": "Vue",
+      "module": "miniapp/pages",
+      "suite": "",
+      "risk": "risk",
+      "test_cases": 0
+    },
+    {
+      "path": "tools/codex_membership_task4_20260907_backup.sql",
+      "total": 3333,
+      "code": 1187,
+      "is_test": false,
+      "lang": "SQL",
+      "module": "tools",
+      "suite": "",
+      "risk": "risk",
+      "test_cases": 0
+    },
+    {
+      "path": "tech-transfer-service/modules/admin/service.py",
+      "total": 2927,
+      "code": 2542,
+      "is_test": false,
+      "lang": "Python",
+      "module": "backend/modules",
+      "suite": "",
+      "risk": "watch",
+      "test_cases": 0
+    },
+    {
+      "path": "tech-transfer-service/tests/test_coverage_boost.py",
+      "total": 2838,
+      "code": 2075,
+      "is_test": true,
+      "lang": "Python",
+      "module": "backend/tests",
+      "suite": "backend",
+      "risk": "watch",
+      "test_cases": 226
+    }
+  ],
+  "complexity_hotspots": [
+    {
+      "path": "tech-transfer-service/modules/security/step_up.py",
+      "module": "backend/modules",
+      "name": "start_step_up_challenge",
+      "complexity": 82,
+      "lineno": 320
+    },
+    {
+      "path": "tech-transfer-service/modules/achievement/service.py",
+      "module": "backend/modules",
+      "name": "_parse_upsert_body",
+      "complexity": 77,
+      "lineno": 416
+    },
+    {
+      "path": "tech-transfer-service/scripts/verify_acceptance_evidence.py",
+      "module": "backend/other",
+      "name": "verify_acceptance_manifest",
+      "complexity": 72,
+      "lineno": 207
+    },
+    {
+      "path": "tech-transfer-service/modules/security/step_up.py",
+      "module": "backend/modules",
+      "name": "issue_step_up_grant",
+      "complexity": 71,
+      "lineno": 831
+    },
+    {
+      "path": "tech-transfer-service/modules/demand/service.py",
+      "module": "backend/modules",
+      "name": "_parse_upsert_body",
+      "complexity": 68,
+      "lineno": 102
+    },
+    {
+      "path": "南山小程序/start_dev.py",
+      "module": "miniapp/other",
+      "name": "main",
+      "complexity": 66,
+      "lineno": 1752
+    },
+    {
+      "path": "nanshan-ai-agent/app/main.py",
+      "module": "ai-agent/app",
+      "name": "_process_ai_chat",
+      "complexity": 61,
+      "lineno": 496
+    },
+    {
+      "path": "nanshan-ai-agent/app/router.py",
+      "module": "ai-agent/app",
+      "name": "apply_condition_guards",
+      "complexity": 60,
+      "lineno": 447
+    },
+    {
+      "path": "tech-transfer-service/modules/achievement/content.py",
+      "module": "backend/modules",
+      "name": "parse_content_payload",
+      "complexity": 53,
+      "lineno": 68
+    },
+    {
+      "path": "tech-transfer-service/modules/achievement/importer.py",
+      "module": "backend/modules",
+      "name": "extract_document_records",
+      "complexity": 53,
+      "lineno": 253
+    },
+    {
+      "path": "tech-transfer-service/modules/achievement/importer.py",
+      "module": "backend/modules",
+      "name": "_normalize_page",
+      "complexity": 53,
+      "lineno": 509
+    },
+    {
+      "path": "nanshan-ai-agent/app/conversation.py",
+      "module": "ai-agent/app",
+      "name": "resolve_context",
+      "complexity": 52,
+      "lineno": 94
+    },
+    {
+      "path": "tech-transfer-service/modules/security/email_gateway.py",
+      "module": "backend/modules",
+      "name": "_send_email",
+      "complexity": 51,
+      "lineno": 337
+    },
+    {
+      "path": "nanshan-ai-agent/evals/run_advisor_eval.py",
+      "module": "ai-agent/other",
+      "name": "evaluate",
+      "complexity": 49,
+      "lineno": 100
+    },
+    {
+      "path": "nanshan-frontend/src/views/admin/AchievementView.vue",
+      "module": "admin-web/views",
+      "name": "saveAchievement",
+      "complexity": 49,
+      "lineno": 585
+    },
+    {
+      "path": "tech-transfer-service/modules/admin/institutions.py",
+      "module": "backend/modules",
+      "name": "_normalize_import_item",
+      "complexity": 46,
+      "lineno": 341
+    },
+    {
+      "path": "tech-transfer-service/modules/security/sms_gateway.py",
+      "module": "backend/modules",
+      "name": "_send",
+      "complexity": 46,
+      "lineno": 280
+    },
+    {
+      "path": "tech-transfer-service/modules/system_management/service.py",
+      "module": "backend/modules",
+      "name": "_build_services_list",
+      "complexity": 46,
+      "lineno": 152
+    },
+    {
+      "path": "tech-transfer-service/modules/security/schema_gate.py",
+      "module": "backend/modules",
+      "name": "check_required_application_schema",
+      "complexity": 45,
+      "lineno": 275
+    },
+    {
+      "path": "tech-transfer-service/modules/security/schema_gate.py",
+      "module": "backend/modules",
+      "name": "check_required_security_schema",
+      "complexity": 43,
+      "lineno": 160
+    }
+  ],
+  "project_surface": {
+    "scripts": [
+      {
+        "name": "admin-web:dev",
+        "target": "vite"
+      },
+      {
+        "name": "admin-web:build",
+        "target": "vite build"
+      },
+      {
+        "name": "admin-web:preview",
+        "target": "vite preview"
+      },
+      {
+        "name": "admin-web:lint",
+        "target": "eslint src"
+      },
+      {
+        "name": "admin-web:test:e2e",
+        "target": "playwright test"
+      },
+      {
+        "name": "miniapp:prepare",
+        "target": "node scripts/ensure-local-env.mjs"
+      },
+      {
+        "name": "miniapp:predev:h5",
+        "target": "node scripts/ensure-local-env.mjs"
+      },
+      {
+        "name": "miniapp:dev:h5",
+        "target": "uni"
+      },
+      {
+        "name": "miniapp:predev:mp-weixin",
+        "target": "node scripts/ensure-local-env.mjs"
+      },
+      {
+        "name": "miniapp:dev:mp-weixin",
+        "target": "uni -p mp-weixin"
+      },
+      {
+        "name": "miniapp:build:h5",
+        "target": "uni build"
+      },
+      {
+        "name": "miniapp:build:mp-weixin",
+        "target": "uni build -p mp-weixin"
+      }
+    ],
+    "gui_scripts": [],
+    "dependencies": [
+      "[admin-web] pinia@^2.2.6",
+      "[admin-web] vue@^3.5.41",
+      "[admin-web] vue-router@^4.4.5",
+      "[miniapp] @dcloudio/uni-app@3.0.0-5020620260917001",
+      "[miniapp] @dcloudio/uni-app-plus@3.0.0-5020620260917001",
+      "[miniapp] @dcloudio/uni-components@3.0.0-5020620260917001",
+      "[miniapp] @dcloudio/uni-h5@3.0.0-5020620260917001",
+      "[miniapp] vue@^3.4.21",
+      "[backend] fastapi>=0.115.0",
+      "[backend] tzdata>=2025.1",
+      "[backend] uvicorn[standard]>=0.30.0",
+      "[backend] psycopg2-binary>=2.9.0",
+      "[backend] pydantic>=2.8.0",
+      "[backend] pydantic-settings>=2.7.0",
+      "[backend] python-multipart>=0.0.12",
+      "[backend] pyjwt>=2.8.0",
+      "[backend] pymysql>=1.1.0",
+      "[backend] pypdfium2>=4.30.0",
+      "[backend] Pillow>=10.0.0",
+      "[backend] opencc-python-reimplemented>=0.1.7",
+      "[backend] python-pptx>=1.0.2",
+      "[backend] pypdf>=5.0.0",
+      "[backend] redis>=5.0.0"
+    ],
+    "dev_dependencies": [
+      "[admin-web] @playwright/test@^1.65.2",
+      "[admin-web] @vitejs/plugin-vue@^6.0.8",
+      "[admin-web] eslint@^9.39.5",
+      "[admin-web] eslint-plugin-vue@^10.13.0",
+      "[admin-web] globals@^17.15.0",
+      "[admin-web] vite@^8.2.2",
+      "[miniapp] @dcloudio/types@^3.4.8",
+      "[miniapp] @dcloudio/uni-cli-shared@3.0.0-5020620260917001",
+      "[miniapp] @dcloudio/uni-mp-weixin@^3.0.0-5020620260917001",
+      "[miniapp] @dcloudio/uni-stacktracey@3.0.0-5020620260917001",
+      "[miniapp] @dcloudio/vite-plugin-uni@3.0.0-5020620260917001",
+      "[miniapp] @vue/runtime-core@^3.4.21",
+      "[miniapp] sass@^1.77.8",
+      "[miniapp] vite@5.2.8"
+    ],
+    "optional_dependency_groups": 0,
+    "python_requires": ">=3.11",
+    "node_requires": "",
+    "package_manager": "npm + pip/venv",
+    "package_name": "nanshan-tech-transfer",
+    "version": "0.0.0"
+  },
+  "history_delta": null,
+  "gates": {
+    "enabled": false,
+    "passed": true,
+    "failures": [],
+    "prod_max_lines": null,
+    "test_ratio_min": null
+  }
+}
