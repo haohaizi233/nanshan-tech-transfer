@@ -50,7 +50,7 @@ from app.privacy import sanitize_history_messages, sanitize_text_for_llm
 from app.reranker import rerank_results
 from app.advisor import enrich_cards, local_reply, result_message
 from app.runtime_budget import reset_deadline, set_deadline
-from app.runtime_trace import emit_stage, request_trace, stage_observer, trace_count, trace_degradation, trace_stage
+from app.runtime_trace import emit_stage, get_llm_usages, request_trace, stage_observer, trace_count, trace_degradation, trace_stage
 from app.internal_stream import authorize_internal, prepare_stream
 from app.auth import authorize_service_call
 
@@ -288,12 +288,19 @@ def _respond(route, request, records, facts=None):
     return ChatResponse(
         success=True, intent=route.intent, message=msg,
         data=cards, queryPlan=route.model_dump(),
+        llmUsages=get_llm_usages() or None,
     )
 
 
 def _clarification(message):
     emit_stage("formatting")
-    return ChatResponse(success=True, intent="out_of_scope", message=message, data=[])
+    return ChatResponse(
+        success=True,
+        intent="out_of_scope",
+        message=message,
+        data=[],
+        llmUsages=get_llm_usages() or None,
+    )
 
 
 # ── evaluate_achievement：对话内发起/查询成果评估 ──────────────────

@@ -840,10 +840,16 @@ def ai_match(body: AiMatchRequest, user: dict = Depends(identity)):
 
     from psycopg2.extras import Json
 
+    from core.llm_usage import persist_agent_llm_usages
     from db import get_cursor
     from modules.analytics.service import record_product_event
 
     rec_id = f"match-{uuid.uuid4().hex}"
+    persist_agent_llm_usages(
+        result.get("llmUsages") if isinstance(result, dict) else None,
+        recommendation_id=rec_id,
+        scene="demand_match",
+    )
     req_fp = hashlib.sha256(f"match:{demand['id']}:{message}".encode()).hexdigest()
     try:
         with get_cursor(commit=True) as cur:

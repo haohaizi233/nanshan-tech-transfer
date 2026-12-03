@@ -1225,50 +1225,117 @@ def list_eval_samples() -> dict[str, Any]:
     return {"list": items, "total": len(items)}
 
 
-def get_ai_funnel(days: int = 7) -> dict[str, Any]:
+def get_ai_funnel(
+    days: int = 7,
+    *,
+    scene: str | None = None,
+    strategy_version: str | None = None,
+    taxonomy_version: str | None = None,
+    attribution_window_days: int | None = None,
+) -> dict[str, Any]:
+    """真正基于同一推荐请求 Cohort (`recommendation_id`) 的递进转化漏斗。"""
     window_days = max(1, min(90, int(days or 7)))
+    attr_days = max(1, min(90, int(attribution_window_days or window_days)))
     since = datetime.now(UTC) - timedelta(days=window_days)
+    attr_until = datetime.now(UTC)
     requested = completed = with_results = impressions = clicks = cooperations = 0
+    raw_impressions = raw_clicks = raw_cooperations = 0
+    impression_table_ready = False
     data_status = "ok"
     try:
         with get_cursor() as cur:
+            where_parts = ["created_at >= %s"]
+            params: list[Any] = [since]
+            if scene:
+                where_parts.append("scene = %s")
+                params.append(str(scene).strip())
+            if strategy_version:
+                where_parts.append("strategy_version = %s")
+                params.append(str(strategy_version).strip())
+            if taxonomy_version:
+                where_parts.append("taxonomy_version = %s")
+                params.append(str(taxonomy_version).strip())
+
             cur.execute(
-                """SELECT status, cards FROM ai_chat_turn WHERE created_at >= %s""",
-                (since,),
+                f"""SELECT COALESCE(recommendation_id, 'rec-' || id::text) AS rec_id,
+                           status, cards, created_at
+                    FROM ai_chat_turn
+                    WHERE {" AND ".join(where_parts)}""",
+                params,
             )
+            cohort_all: set[str] = set()
+            cohort_completed: set[str] = set()
+            cohort_with_results: set[str] = set()
             for r in cur.fetchall() or []:
-                requested += 1
+                rid = str(r.get("rec_id") or "").strip()
+                if not rid:
+                    continue
+                cohort_all.add(rid)
                 if str(r.get("status") or "").lower() in ("completed", "done", "succeeded", "success"):
-                    completed += 1
+                    cohort_completed.add(rid)
                     cards = r.get("cards")
                     if isinstance(cards, list) and len(cards) > 0:
-                        with_results += 1
-            cur.execute(
-                """SELECT event_name, COUNT(DISTINCT COALESCE(metadata->>'recommendationId', metadata->>'turnId')) AS cnt
-                   FROM product_event
-                   WHERE created_at >= %s AND event_name IN ('recommendation_impression', 'ai_result_clicked')
-                   GROUP BY event_name""",
-                (since,),
-            )
-            for r in cur.fetchall() or []:
-                if r["event_name"] == "recommendation_impression":
-                    impressions = int(r["cnt"] or 0)
-                elif r["event_name"] == "ai_result_clicked":
-                    clicks = int(r["cnt"] or 0)
-            cur.execute("SELECT to_regclass('ai_cooperation_attribution') AS rel")
-            if (cur.fetchone() or {}).get("rel"):
+                        cohort_with_results.add(rid)
+
+            requested = len(cohort_all)
+            completed = len(cohort_completed)
+            with_results = len(cohort_with_results)
+            target_ids = sorted(cohort_with_results)
+
+            cur.execute("SELECT to_regclass('ai_recommendation_impression') AS rel")
+            impression_table_ready = bool((cur.fetchone() or {}).get("rel"))
+            if target_ids:
+                if impression_table_ready:
+                    cur.execute(
+                        """SELECT COUNT(*) AS raw_cnt, COUNT(DISTINCT recommendation_id) AS dedup_cnt
+                           FROM ai_recommendation_impression
+                           WHERE recommendation_id = ANY(%s)
+                             AND created_at >= %s AND created_at <= %s + make_interval(days => %s)""",
+                        (target_ids, since, attr_until, attr_days),
+                    )
+                    imp_row = cur.fetchone() or {}
+                    raw_impressions = int(imp_row.get("raw_cnt") or 0)
+                    impressions = int(imp_row.get("dedup_cnt") or 0)
+
                 cur.execute(
-                    "SELECT COUNT(DISTINCT cooperation_id) AS cnt FROM ai_cooperation_attribution WHERE attributed_at >= %s",
-                    (since,),
+                    """SELECT COUNT(*) AS raw_cnt,
+                              COUNT(DISTINCT COALESCE(metadata->>'recommendationId', metadata->>'turnId')) AS dedup_cnt
+                       FROM product_event
+                       WHERE event_name = 'ai_result_clicked'
+                         AND created_at >= %s
+                         AND COALESCE(metadata->>'recommendationId', metadata->>'turnId') = ANY(%s)""",
+                    (since, target_ids),
                 )
-                cooperations = int((cur.fetchone() or {}).get("cnt") or 0)
+                clk_row = cur.fetchone() or {}
+                raw_clicks = int(clk_row.get("raw_cnt") or 0)
+                clicks = int(clk_row.get("dedup_cnt") or 0)
+
+                cur.execute("SELECT to_regclass('ai_cooperation_attribution') AS rel")
+                if (cur.fetchone() or {}).get("rel"):
+                    cur.execute(
+                        """SELECT COUNT(DISTINCT cooperation_id) AS raw_cnt,
+                                  COUNT(DISTINCT recommendation_id) AS dedup_cnt
+                           FROM ai_cooperation_attribution
+                           WHERE attributed_at >= %s
+                             AND recommendation_id = ANY(%s)""",
+                        (since, target_ids),
+                    )
+                    coop_row = cur.fetchone() or {}
+                    raw_cooperations = int(coop_row.get("raw_cnt") or 0)
+                    cooperations = int(coop_row.get("dedup_cnt") or 0)
     except Exception:
         data_status = "degraded"
 
     return {
         "windowDays": window_days,
         "cohortWindowDays": window_days,
+        "attributionWindowDays": attr_days,
         "dataStatus": data_status,
+        "rawCounts": {
+            "impressions": raw_impressions,
+            "clicks": raw_clicks,
+            "cooperations": raw_cooperations,
+        },
         "stages": [
             {"key": "requested", "label": "发起推荐", "count": requested, "collected": data_status == "ok"},
             {"key": "completed", "label": "成功获得推荐", "count": completed, "collected": data_status == "ok"},
@@ -1276,64 +1343,36 @@ def get_ai_funnel(days: int = 7) -> dict[str, Any]:
             {
                 "key": "impression",
                 "label": "实际曝光",
-                "count": impressions if impressions > 0 else None,
-                "collected": impressions > 0,
+                "count": impressions if (data_status == "ok" and impression_table_ready) else None,
+                "collected": bool(data_status == "ok" and impression_table_ready),
             },
-            {"key": "clicked", "label": "点击推荐", "count": clicks if clicks > 0 else None, "collected": clicks > 0},
+            {"key": "clicked", "label": "点击推荐", "count": clicks if data_status == "ok" else None, "collected": data_status == "ok"},
             {
                 "key": "cooperation",
                 "label": "发起合作归因",
-                "count": cooperations if cooperations > 0 else None,
-                "collected": cooperations > 0,
+                "count": cooperations if data_status == "ok" else None,
+                "collected": data_status == "ok",
             },
         ],
     }
 
 
 def record_llm_usage_event(event: dict[str, Any]) -> bool:
-    """按 llm_call_id 幂等写入 LLM Token 计量事件（重复回传不重复计费）。"""
-    call_id = str(event.get("llmCallId") or "").strip()[:96]
-    if not call_id:
-        return False
-    usage_source = str(event.get("usageSource") or "unavailable").strip()
-    if usage_source not in ("provider_reported", "estimated", "unavailable"):
-        usage_source = "unavailable"
-    try:
-        with get_cursor(commit=True) as cur:
-            cur.execute(
-                """INSERT INTO ai_llm_usage_event
-                   (llm_call_id, recommendation_id, execution_id, scene, stage, provider, model,
-                    prompt_tokens, completion_tokens, cached_tokens, total_tokens, usage_source, latency_ms, status)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                   ON CONFLICT (llm_call_id) DO NOTHING""",
-                (
-                    call_id,
-                    event.get("recommendationId"),
-                    event.get("executionId"),
-                    str(event.get("scene") or "chat")[:32],
-                    str(event.get("stage") or "unknown")[:32],
-                    str(event.get("provider") or "")[:64],
-                    str(event.get("model") or "")[:96],
-                    event.get("promptTokens"),
-                    event.get("completionTokens"),
-                    event.get("cachedTokens"),
-                    event.get("totalTokens"),
-                    usage_source,
-                    event.get("latencyMs"),
-                    str(event.get("status") or "succeeded")[:24],
-                ),
-            )
-            return bool(cur.rowcount)
-    except Exception:
-        return False
+    """按 llm_call_id 幂等写入 LLM Token 计量事件（委托 core.llm_usage）。"""
+    from core.llm_usage import record_llm_usage_event as _core_record
+
+    return _core_record(event, cursor_factory=get_cursor)
 
 
 def get_ai_usage(days: int = 7) -> dict[str, Any]:
     window_days = max(1, min(90, int(days or 7)))
     since = datetime.now(UTC) - timedelta(days=window_days)
     chat_turns = eval_tasks = 0
-    prompt_tokens = completion_tokens = total_tokens = None
+    total_calls = succeeded_calls = failed_calls = reported_calls = 0
+    prompt_tokens = completion_tokens = cached_tokens = total_tokens = None
     usage_source = "unavailable"
+    by_model: list[dict[str, Any]] = []
+    by_stage: list[dict[str, Any]] = []
     note = "当前模型网关尚未落库 provider_reported Token 账本，如实标注未采集，不估算或虚构金额。"
     try:
         with get_cursor() as cur:
@@ -1344,21 +1383,74 @@ def get_ai_usage(days: int = 7) -> dict[str, Any]:
             cur.execute("SELECT to_regclass('ai_llm_usage_event') AS rel")
             if (cur.fetchone() or {}).get("rel"):
                 cur.execute(
-                    """SELECT COUNT(*) AS cnt,
-                              COALESCE(SUM(prompt_tokens), 0) AS pt,
-                              COALESCE(SUM(completion_tokens), 0) AS ct,
-                              COALESCE(SUM(total_tokens), 0) AS tt
+                    """SELECT COUNT(*) AS total_calls,
+                              COUNT(*) FILTER (WHERE status = 'succeeded') AS ok_calls,
+                              COUNT(*) FILTER (WHERE status <> 'succeeded') AS err_calls,
+                              COUNT(*) FILTER (WHERE usage_source = 'provider_reported') AS rep_calls,
+                              COALESCE(SUM(prompt_tokens) FILTER (WHERE usage_source = 'provider_reported'), 0) AS pt,
+                              COALESCE(SUM(completion_tokens) FILTER (WHERE usage_source = 'provider_reported'), 0) AS ct,
+                              COALESCE(SUM(cached_tokens) FILTER (WHERE usage_source = 'provider_reported'), 0) AS cat,
+                              COALESCE(SUM(total_tokens) FILTER (WHERE usage_source = 'provider_reported'), 0) AS tt
                        FROM ai_llm_usage_event
-                       WHERE created_at >= %s AND usage_source = 'provider_reported'""",
+                       WHERE created_at >= %s""",
                     (since,),
                 )
                 u = cur.fetchone() or {}
-                if int(u.get("cnt") or 0) > 0:
+                total_calls = int(u.get("total_calls") or 0)
+                succeeded_calls = int(u.get("ok_calls") or 0)
+                failed_calls = int(u.get("err_calls") or 0)
+                reported_calls = int(u.get("rep_calls") or 0)
+                if reported_calls > 0:
                     usage_source = "provider_reported"
                     prompt_tokens = int(u.get("pt") or 0)
                     completion_tokens = int(u.get("ct") or 0)
+                    cached_tokens = int(u.get("cat") or 0)
                     total_tokens = int(u.get("tt") or 0)
-                    note = f"已统计 {int(u['cnt'])} 次服务商实报模型调用；未配置模型单价前不估算金额。"
+                    note = f"已统计 {reported_calls} 次服务商实报模型调用（总调用 {total_calls} 次）；未配置模型单价前不估算金额。"
+                elif total_calls > 0:
+                    note = f"已记录 {total_calls} 次模型调用，但服务商未返回 Token 明细（usageSource=unavailable）。"
+
+                cur.execute(
+                    """SELECT model, COUNT(*) AS calls,
+                              COUNT(*) FILTER (WHERE status = 'succeeded') AS ok_calls,
+                              COALESCE(SUM(total_tokens) FILTER (WHERE usage_source = 'provider_reported'), 0) AS tokens,
+                              ROUND(AVG(latency_ms)) AS avg_latency_ms
+                       FROM ai_llm_usage_event
+                       WHERE created_at >= %s
+                       GROUP BY model
+                       ORDER BY calls DESC
+                       LIMIT 20""",
+                    (since,),
+                )
+                by_model = [
+                    {
+                        "model": str(r.get("model") or "unknown"),
+                        "calls": int(r.get("calls") or 0),
+                        "successRate": round(int(r.get("ok_calls") or 0) / int(r["calls"]), 4) if r.get("calls") else None,
+                        "totalTokens": int(r.get("tokens") or 0) if reported_calls > 0 else None,
+                        "avgLatencyMs": int(r["avg_latency_ms"]) if r.get("avg_latency_ms") is not None else None,
+                    }
+                    for r in (cur.fetchall() or [])
+                ]
+
+                cur.execute(
+                    """SELECT stage, COUNT(*) AS calls,
+                              ROUND(AVG(latency_ms)) AS avg_latency_ms
+                       FROM ai_llm_usage_event
+                       WHERE created_at >= %s
+                       GROUP BY stage
+                       ORDER BY calls DESC
+                       LIMIT 20""",
+                    (since,),
+                )
+                by_stage = [
+                    {
+                        "stage": str(r.get("stage") or "unknown"),
+                        "calls": int(r.get("calls") or 0),
+                        "avgLatencyMs": int(r["avg_latency_ms"]) if r.get("avg_latency_ms") is not None else None,
+                    }
+                    for r in (cur.fetchall() or [])
+                ]
     except Exception:
         pass
     return {
@@ -1367,8 +1459,16 @@ def get_ai_usage(days: int = 7) -> dict[str, Any]:
         "note": note,
         "chatTurns": chat_turns,
         "evaluationTasks": eval_tasks,
+        "totalCalls": total_calls,
+        "succeededCalls": succeeded_calls,
+        "failedCalls": failed_calls,
+        "reportedCalls": reported_calls,
+        "coverageRate": round(reported_calls / total_calls, 4) if total_calls > 0 else None,
         "promptTokens": prompt_tokens,
         "completionTokens": completion_tokens,
+        "cachedTokens": cached_tokens,
         "totalTokens": total_tokens,
         "estimatedCost": None,
+        "byModel": by_model,
+        "byStage": by_stage,
     }

@@ -10,7 +10,7 @@ import requests
 from app.config import settings
 from app.llm_log import enqueue_llm_log, parse_error_fields
 from app.runtime_budget import remaining_seconds
-from app.runtime_trace import current_trace_id, trace_count, trace_stage
+from app.runtime_trace import current_stage, current_trace_id, trace_count, trace_llm_usage, trace_stage
 
 
 class LLMError(Exception):
@@ -159,6 +159,47 @@ def _log_upstream_error(response, attempt: int) -> str:
     return snippet
 
 
+def _record_llm_call_event(
+    *,
+    model: str,
+    url: str,
+    started_at: float,
+    status: str,
+    usage: dict | None = None,
+    error_category: str | None = None,
+) -> None:
+    """采集单次模型调用的结构化计量事件（不记录 Prompt/响应隐私）。"""
+    import uuid
+
+    u = usage if isinstance(usage, dict) else {}
+    pt = u.get("prompt_tokens") if u.get("prompt_tokens") is not None else u.get("input_tokens")
+    ct = u.get("completion_tokens") if u.get("completion_tokens") is not None else u.get("output_tokens")
+    cached = u.get("cached_tokens")
+    if cached is None and isinstance(u.get("prompt_tokens_details"), dict):
+        cached = u["prompt_tokens_details"].get("cached_tokens")
+    tt = u.get("total_tokens")
+    if tt is None and isinstance(pt, int) and isinstance(ct, int):
+        tt = pt + ct
+    has_reported = any(isinstance(v, int) and v >= 0 for v in (pt, ct, tt))
+    trace_llm_usage(
+        {
+            "llmCallId": f"llm-{uuid.uuid4().hex}",
+            "requestId": current_trace_id() or None,
+            "stage": current_stage(),
+            "provider": str(url or "").split("/")[2] if "://" in str(url or "") else "",
+            "model": str(model or ""),
+            "promptTokens": int(pt) if isinstance(pt, int) and pt >= 0 else None,
+            "completionTokens": int(ct) if isinstance(ct, int) and ct >= 0 else None,
+            "cachedTokens": int(cached) if isinstance(cached, int) and cached >= 0 else None,
+            "totalTokens": int(tt) if isinstance(tt, int) and tt >= 0 else None,
+            "usageSource": "provider_reported" if has_reported else "unavailable",
+            "latencyMs": max(0, int((time.monotonic() - started_at) * 1000)),
+            "status": status,
+            "errorCategory": error_category,
+        }
+    )
+
+
 def _trace_usage(usage: dict) -> None:
     """把本次调用的 Token 用量上报到请求级指标面。"""
     if not usage:
@@ -221,6 +262,7 @@ def _chat_completion(
     deadline = time.monotonic() + _fallback_total_budget(timeout)
     previous_deadline = getattr(_fallback_deadline_local, "value", None)
     _fallback_deadline_local.value = deadline
+    call_started = time.monotonic()
     try:
         return _call_llm(
             settings.LLM_API_URL,
@@ -383,7 +425,21 @@ def _call_llm(
                 last_reason = "http_error"
             retryable = classify_llm_error(last_status, last_reason) == "transient"
             if retryable and attempt < _RETRY_TIMES - 1 and _sleep_before_retry(attempt):
+                _record_llm_call_event(
+                    model=model,
+                    url=api_url,
+                    started_at=time.monotonic(),
+                    status="failed",
+                    error_category=last_reason,
+                )
                 continue
+            _record_llm_call_event(
+                model=model,
+                url=api_url,
+                started_at=time.monotonic(),
+                status="failed",
+                error_category=last_reason,
+            )
             extra = f" upstream={last_upstream!r}" if last_upstream else ""
             raise LLMError(
                 f"调用大模型接口失败: {exc}{extra}",
@@ -407,6 +463,13 @@ def _call_llm(
         content = strip_thinking(content)
         usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
         _trace_usage(usage)
+        _record_llm_call_event(
+            model=str(result.get("model") or model),
+            url=api_url,
+            started_at=time.monotonic(),
+            status="succeeded",
+            usage=usage,
+        )
         _write_call_log(
             ok=True,
             input_payload=input_payload,

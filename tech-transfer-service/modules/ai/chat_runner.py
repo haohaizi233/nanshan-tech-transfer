@@ -300,6 +300,17 @@ def execute_run(run):
             return "ownership_lost"
         if not chat_runs.finish_run(run, result=result):
             return "ownership_lost"
+        try:
+            from core.llm_usage import persist_agent_llm_usages
+
+            persist_agent_llm_usages(
+                result.get("llmUsages") if isinstance(result, dict) else None,
+                recommendation_id=run.get("recommendation_id"),
+                execution_id=run.get("execution_id"),
+                scene=str(run.get("scene") or "chat"),
+            )
+        except Exception:
+            pass
         persisted = chat_runs.get_run(run["user_id"], run["turn_id"])
         return persisted["status"] if persisted else "ownership_lost"
     except StreamError as exc:

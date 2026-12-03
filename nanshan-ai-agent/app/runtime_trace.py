@@ -8,6 +8,8 @@ from uuid import uuid4
 
 _trace_id = ContextVar("ai_trace_id", default="")
 _stage_observer = ContextVar("ai_stage_observer", default=None)
+_current_stage = ContextVar("ai_current_stage", default="unknown")
+_llm_usages: ContextVar[list[dict] | None] = ContextVar("ai_llm_usages", default=None)
 _logger = logging.getLogger("nanshan.ai.trace")
 
 # 阶段级计数白名单：只允许业务可解释的指标名进日志，避免任意 key 注入。
@@ -53,9 +55,25 @@ def stage_observer(observer):
 
 
 def emit_stage(stage: str):
+    _current_stage.set(str(stage or "unknown"))
     observer = _stage_observer.get()
     if observer is not None:
         observer(stage)
+
+
+def current_stage() -> str:
+    return _current_stage.get()
+
+
+def trace_llm_usage(entry: dict) -> None:
+    bucket = _llm_usages.get()
+    if bucket is not None and isinstance(entry, dict):
+        bucket.append(entry)
+
+
+def get_llm_usages() -> list[dict]:
+    bucket = _llm_usages.get()
+    return list(bucket) if bucket else []
 
 
 def trace_count(name: str, count: int):
@@ -82,9 +100,13 @@ def request_trace(request_id: str | None = None):
         else uuid4().hex
     )
     token = _trace_id.set(identifier)
+    usage_token = _llm_usages.set([])
+    stage_token = _current_stage.set("unknown")
     try:
         yield identifier
     finally:
+        _current_stage.reset(stage_token)
+        _llm_usages.reset(usage_token)
         _trace_id.reset(token)
 
 

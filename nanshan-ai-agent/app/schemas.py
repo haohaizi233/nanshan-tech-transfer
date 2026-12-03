@@ -193,3 +193,4 @@ class ChatResponse(BaseModel):
     message: str
     data: Any = None
     queryPlan: dict | None = None
+    llmUsages: list[dict] | None = None

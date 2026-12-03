@@ -64,11 +64,24 @@ def admin_ai_overview(request: Request, admin: dict = Depends(admin_identity)):
 
 @router.get("/admin/ai/funnel", tags=["admin-ai"])
 def admin_ai_funnel(request: Request, admin: dict = Depends(admin_identity)):
+    qp = request.query_params
     try:
-        days = int(request.query_params.get("days") or 7)
+        days = int(qp.get("days") or 7)
     except ValueError:
         days = 7
-    return success(get_ai_funnel(days))
+    try:
+        attr_days = int(qp["attributionWindowDays"]) if qp.get("attributionWindowDays") else None
+    except ValueError:
+        attr_days = None
+    return success(
+        get_ai_funnel(
+            days,
+            scene=qp.get("scene") or None,
+            strategy_version=qp.get("strategyVersion") or None,
+            taxonomy_version=qp.get("taxonomyVersion") or None,
+            attribution_window_days=attr_days,
+        )
+    )
 
 
 @router.get("/admin/ai/usage", tags=["admin-ai"])

@@ -75,10 +75,22 @@ def test_llm_usage_event_idempotent_and_get_ai_usage(monkeypatch):
             elif "to_regclass('ai_llm_usage_event')" in s:
                 self._one = {"rel": "ai_llm_usage_event"}
             elif "FROM ai_llm_usage_event" in s:
-                self._one = {"cnt": len(seen_calls), "pt": 120, "ct": 80, "tt": 200}
+                self._one = {
+                    "total_calls": len(seen_calls),
+                    "ok_calls": len(seen_calls),
+                    "err_calls": 0,
+                    "rep_calls": len(seen_calls),
+                    "pt": 120,
+                    "ct": 80,
+                    "cat": 0,
+                    "tt": 200,
+                }
 
         def fetchone(self):
             return self._one
+
+        def fetchall(self):
+            return []
 
     @contextmanager
     def fake_cur(commit=False):
