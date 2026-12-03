@@ -253,17 +253,6 @@ def port_free(port: int) -> bool:
 # ───────────────────────────── 环境装配 ─────────────────────────────
 
 
-def _fresh_db_compat(path: Path) -> str:
-    """全新库兼容改写（仅内存，不落盘、不修改历史迁移文件）。
-
-    011 的清理守卫用 `'public.organization_membership'::regclass`，表不存在时
-    cast 直接报错而非返回 NULL，全新库必失败。改写为 to_regclass（不存在返回
-    NULL，守卫判假后正常走 CREATE TABLE IF NOT EXISTS）。该缺陷登记 R7。
-    """
-    text = path.read_text(encoding="utf-8")
-    return re.sub(r"'(public\.[a-z_]+)'::regclass", r"to_regclass('\1')", text)
-
-
 def ensure_database():
     """重建专用 E2E 库并应用全部迁移（只动 tech_transfer_e2e，绝不触碰业务库）。"""
     import psycopg2
@@ -283,43 +272,13 @@ def ensure_database():
         conn.close()
 
     conn = psycopg2.connect(host=DB_HOST, port=DB_PORT, user=DB_USER, password=DB_PASSWORD, dbname=DB_NAME)
-    conn.autocommit = True  # 迁移文件自带事务语句，逐文件独立应用
-    warnings = []
+    sys.path.insert(0, str(BASE_DIR))
+    from tools.apply_pg_migrations import apply_migrations
+
     try:
-        with conn.cursor() as cur:
-            for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
-                if path.name == "003_smoke_test.sql":
-                    # 冒烟测试自身声明「事务内 ROLLBACK、无残留数据」，且其 INSERT 列名已过期，
-                    # 不属于结构迁移，跳过。
-                    continue
-                soft = ("seed" in path.name) or ("backfill" in path.name)
-                if path.name == "005_admin_seed.sql":
-                    # 种子假设 dev-user-001（id=1）已存在（历史迁移禁止修改），
-                    # E2E 环境先行补齐该用户，保证 admin 种子成立；并同步推进 identity 序列。
-                    cur.execute(
-                        "INSERT INTO app_user (id, user_no) VALUES (1, 'dev-user-001') ON CONFLICT (id) DO NOTHING"
-                    )
-                    cur.execute(
-                        "SELECT setval(pg_get_serial_sequence('app_user', 'id'), (SELECT MAX(id) FROM app_user))"
-                    )
-                if soft:
-                    cur.execute("ROLLBACK")  # 清理上一文件可能残留的事务状态
-                    try:
-                        cur.execute(_fresh_db_compat(path))
-                    except Exception as exc:  # 数据类迁移依赖存量数据，缺失仅告警
-                        cur.execute("ROLLBACK")
-                        warnings.append(f"{path.name}: {type(exc).__name__}")
-                else:
-                    cur.execute("ROLLBACK")
-                    try:
-                        cur.execute(_fresh_db_compat(path))
-                    except Exception as exc:
-                        cur.execute("ROLLBACK")
-                        raise RuntimeError(f"结构迁移失败 {path.name}: {type(exc).__name__}: {exc}") from exc
+        apply_migrations(conn, MIGRATIONS_DIR)
     finally:
         conn.close()
-    if warnings:
-        print(f"[warn] 数据类迁移跳过（依赖存量数据）: {warnings}")
 
     # 种子数据：一名用户 + 两项可检索成果（检索场景需要真实命中）
     conn = psycopg2.connect(host=DB_HOST, port=DB_PORT, user=DB_USER, password=DB_PASSWORD, dbname=DB_NAME)
@@ -667,9 +626,52 @@ class Scenarios:
 # ───────────────────────────── 主流程 ─────────────────────────────
 
 
+def run_admin_browser(log_dir):
+    """Run Playwright against the built admin and the same live runtime chain."""
+    from secrets import token_urlsafe
+
+    import psycopg2
+
+    from core.password import hash_password
+
+    frontend = REPO_ROOT / "nanshan-frontend"
+    if not (frontend / "dist" / "index.html").is_file():
+        raise RuntimeError("Build the admin frontend before running browser E2E")
+    password = token_urlsafe(24)
+    with (
+        psycopg2.connect(host=DB_HOST, port=DB_PORT, user=DB_USER, password=DB_PASSWORD, dbname=DB_NAME) as conn,
+        conn.cursor() as cur,
+    ):
+        for username, role in (("e2e_admin", "super_admin"), ("e2e_reader", None)):
+            cur.execute("INSERT INTO app_user(user_no) VALUES (%s) RETURNING id", (username,))
+            uid = cur.fetchone()[0]
+            cur.execute(
+                "INSERT INTO user_credential (user_id,username,password_hash,password_configured) "
+                "VALUES (%s,%s,%s,TRUE)",
+                (uid, username, hash_password(password)),
+            )
+            if role:
+                cur.execute(
+                    "INSERT INTO admin_user_role (user_id,role_code,data_scope) VALUES (%s,%s,'all')",
+                    (uid, role),
+                )
+    return subprocess.run(
+        ["node", "node_modules/@playwright/test/cli.js", "test"],
+        cwd=frontend,
+        env={
+            **os.environ,
+            "E2E_BROWSER_BASE_URL": f"http://127.0.0.1:{API_PORT}",
+            "E2E_BROWSER_PASSWORD": password,
+            "E2E_BROWSER_OUTPUT": str(log_dir / "admin-browser"),
+        },
+        check=False,
+    ).returncode
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--keep", action="store_true", help="结束后保留子进程")
+    parser.add_argument("--browser", action="store_true", help="运行管理端 Playwright 用例")
     args = parser.parse_args()
 
     for port in (API_PORT, AGENT_PORT, LLM_PORT):
@@ -704,6 +706,10 @@ def main():
             "AI_AGENT_URL": f"http://127.0.0.1:{AGENT_PORT}/api/ai/chat",
         }
     )
+
+    if args.browser:
+        service_env["REDIS_ENABLED"] = "true"
+        service_env["REDIS_URL"] = os.getenv("E2E_REDIS_URL", "redis://127.0.0.1:6379/13")
 
     agent_proc = spawn(
         "agent",
@@ -746,6 +752,8 @@ def main():
 
     scenarios = Scenarios(token, fake, agent_proc, worker_proc, service_env=service_env, log_dir=log_dir, procs=procs)
     try:
+        if args.browser:
+            return run_admin_browser(log_dir)
         scenarios.s1_health()
         scenarios.s2_async_greeting()
         scenarios.s3_async_search()

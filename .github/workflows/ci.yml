@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master, develop]
+    branches: [main, master, develop, fix/phase-p4-r3-release-hardening]
   pull_request:
     branches: [main, master, develop]
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     services:
       postgres:
@@ -124,7 +124,7 @@ jobs:
       # 进程 + 确定性 Fake LLM，沿真实 turnId 走通 POST /ai/chat(202) -> Worker claim
       # -> Agent 内部 NDJSON 流 -> finish_run(CAS) -> GET /ai/chat/turns/{turnId} 终态。
       # 不使用付费模型/外网；任一场景失败 harness 返回非零退出码，阻断 CI。
-      - name: Run AI Chat real runtime-chain E2E (PG + independent Agent/Worker + Fake LLM)
+      - name: agent-worker-e2e
         working-directory: tech-transfer-service
         env:
           E2E_DB_HOST: 127.0.0.1
@@ -143,7 +143,38 @@ jobs:
             docs/engineering/phase-p3-r/evidence/r4-e2e-*.json
             tech-transfer-service/logs/e2e-*.log
 
-      - name: Run tests with coverage
+      - name: Set up Node for admin browser tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: nanshan-frontend/package-lock.json
+
+      - name: Prepare admin browser tests
+        working-directory: nanshan-frontend
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+
+      - name: admin-browser-e2e
+        working-directory: tech-transfer-service
+        env:
+          E2E_DB_HOST: 127.0.0.1
+          E2E_DB_PORT: "5432"
+          E2E_DB_USER: mac
+          E2E_DB_PASSWORD: test
+          E2E_REDIS_URL: redis://127.0.0.1:6379/13
+        run: python tools/e2e_chat_chain.py --browser
+
+      - name: Upload admin browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: admin-browser-e2e
+          path: tech-transfer-service/logs/admin-browser/
+
+      - name: full-regression
         working-directory: tech-transfer-service
         run: |
           set +e
@@ -281,5 +312,6 @@ jobs:
         working-directory: nanshan-frontend
         run: |
           npm ci
+          npm run lint
           node --test src/utils/*.test.mjs tests/*.test.mjs
           npm run build
