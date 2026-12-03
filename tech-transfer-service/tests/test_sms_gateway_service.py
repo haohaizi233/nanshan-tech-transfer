@@ -31,6 +31,10 @@ def test_registration_rate_limit_returns_retry_after(phase, monkeypatch):
     monkeypatch.setattr(sms_gateway, "_audit", lambda *args, **kwargs: None)
     monkeypatch.setattr(sms_gateway, "get_sms_provider", lambda: None)
     monkeypatch.setattr(settings, "SMS_ENABLED", True)
+    monkeypatch.setattr(
+        "modules.system_management.config_service.get_effective_platform_config",
+        lambda *a, **kw: {"config": {"enableNewUserRegistration": True}},
+    )
 
     client = TestClient(app, base_url="https://testserver")
     response = client.post("/api/tech-transfer/v1/auth/register/challenge", json={"phone": "13800138000"})

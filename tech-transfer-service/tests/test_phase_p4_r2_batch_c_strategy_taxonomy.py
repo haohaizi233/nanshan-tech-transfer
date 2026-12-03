@@ -15,9 +15,7 @@ from modules.recommendation_ops import ops_service
 
 def test_c01_c02_c03_draft_taxonomy_never_affects_production_snapshot(monkeypatch):
     state = {
-        "draft_terms": [
-            {"standard_term": "机器人", "synonyms": ["未发布草稿词"], "related_terms": [], "en_abbr": ""}
-        ],
+        "draft_terms": [{"standard_term": "机器人", "synonyms": ["未发布草稿词"], "related_terms": [], "en_abbr": ""}],
         "published_tax": {
             "version_no": "tax-v20261203.01",
             "terms_snapshot": [{"standardTerm": "机器人", "synonyms": ["已发布词"], "relatedTerms": []}],
@@ -88,7 +86,13 @@ def test_c04_db_error_returns_pure_baseline_never_mixed(monkeypatch):
             raise RuntimeError("transient db disconnect")
 
         def fetchone(self):
-            return {"s_rel": "ai_strategy_version", "tv_rel": "ai_taxonomy_version", "id": 9, "version_no": "v9", "params": {"titleWeight": 19}}
+            return {
+                "s_rel": "ai_strategy_version",
+                "tv_rel": "ai_taxonomy_version",
+                "id": 9,
+                "version_no": "v9",
+                "params": {"titleWeight": 19},
+            }
 
     @contextmanager
     def fake_cur():
@@ -172,7 +176,10 @@ def test_c05_c06_taxonomy_publish_conflict_diff_and_rollback(monkeypatch):
                 }
                 state["versions"].append(new_v)
                 self._one = new_v
-            elif "SELECT id, version_no, status, terms_snapshot, content_hash FROM ai_taxonomy_version WHERE id = %s" in s:
+            elif (
+                "SELECT id, version_no, status, terms_snapshot, content_hash FROM ai_taxonomy_version WHERE id = %s"
+                in s
+            ):
                 vid = int(params[0])
                 self._one = next((v for v in state["versions"] if v["id"] == vid), None)
             elif "UPDATE ai_taxonomy_version SET status = 'published'" in s:

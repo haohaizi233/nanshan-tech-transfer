@@ -13,10 +13,11 @@ from core.middleware import identity
 
 
 def test_effective_platform_config_retains_disabled_snapshot_on_db_error(monkeypatch):
+    from core import platform_config
     from modules.system_management import config_service
 
-    with config_service._TRUSTED_CFG_LOCK:
-        config_service._LAST_TRUSTED_CFG = None
+    with platform_config._TRUSTED_CFG_LOCK:
+        platform_config._LAST_TRUSTED_CFG = None
 
     class _OkCur:
         def execute(self, sql, params=()):

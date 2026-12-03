@@ -6,15 +6,17 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 import pytest
-from modules.identity.provider import ExternalIdentity
 
 from core.errors import BizError
 from modules.identity import service as identity_svc
+from modules.identity.provider import ExternalIdentity
 from modules.system_management import config_service
 
 
 def test_g1_registration_switch_blocks_new_user_but_allows_existing_user(monkeypatch):
-    ext = ExternalIdentity(issuer="wechat_miniapp", tenant_id="app1", external_subject="openid-1", display_name="测试用户")
+    ext = ExternalIdentity(
+        issuer="wechat_miniapp", tenant_id="app1", external_subject="openid-1", display_name="测试用户"
+    )
     state = {"existing": None}
 
     class _Cur:
@@ -33,7 +35,7 @@ def test_g1_registration_switch_blocks_new_user_but_allows_existing_user(monkeyp
 
     monkeypatch.setattr(identity_svc, "get_cursor", fake_cur)
     with patch(
-        "modules.system_management.config_service.get_effective_platform_config",
+        "core.platform_config.get_effective_platform_config",
         return_value={"config": {"enableNewUserRegistration": False}},
     ):
         # New user creation blocked
@@ -50,8 +52,10 @@ def test_g1_registration_switch_blocks_new_user_but_allows_existing_user(monkeyp
 
 
 def test_g2_fail_closed_never_falls_back_to_stale_enabled_cache(monkeypatch):
+    from core import platform_config
+
     # Populate stale in-process cache with enabled=True
-    config_service._LAST_TRUSTED_CFG = {"versionNo": "v1", "config": {"enableNewUserRegistration": True}}
+    platform_config._LAST_TRUSTED_CFG = {"versionNo": "v1", "config": {"enableNewUserRegistration": True}}
 
     @contextmanager
     def broken_cur():
