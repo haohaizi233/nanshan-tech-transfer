@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../../../api/client'
+import { requestAdminStepUp } from '../../../utils/adminStepUp'
 import { useAbortable } from '../../../api/useAbortable'
 import { alertDialog } from '../../../utils/appDialog.js'
 
@@ -73,14 +74,22 @@ const saveRole = async () => {
   if (!selectedRole.value || isSuperAdmin.value) return
   saving.value = true
   try {
+    const { stepUpGrant } = await requestAdminStepUp({
+      purpose: 'admin_role_update',
+      targetResource: selectedRole.value.code,
+      title: '修改角色权限二次认证',
+      description: `正在更新角色「${selectedRole.value.name} (${selectedRole.value.code})」的权限配置。`,
+      requestPayload: { permissions: editPerms.value }
+    })
     await api(`/admin/system/roles/${selectedRole.value.code}`, {
       method: 'PATCH',
+      headers: { 'X-Step-Up-Grant': stepUpGrant },
       body: { name: editName.value, description: editDesc.value, permissions: editPerms.value }
     })
     await alertDialog('角色权限已更新并立即生效')
     await loadAll()
   } catch (err) {
-    await alertDialog(err.message || '保存失败')
+    if (!err?.cancelled) await alertDialog(err.message || '保存失败')
   } finally {
     saving.value = false
   }

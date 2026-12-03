@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../../../api/client'
+import { requestAdminStepUp } from '../../../utils/adminStepUp'
 import { useAbortable } from '../../../api/useAbortable'
 import { alertDialog, confirmDialog } from '../../../utils/appDialog.js'
 
@@ -105,28 +106,48 @@ const saveDraft = async () => {
 
 const publishSelected = async () => {
   if (!selectedStrategy.value) return
-  const ok = await confirmDialog(`确认发布策略 ${selectedStrategy.value.versionNo}？发布后将立即生效。`)
-  if (!ok) return
   try {
+    const { stepUpGrant } = await requestAdminStepUp({
+      purpose: 'admin_ai_strategy_publish',
+      targetResource: String(selectedStrategy.value.id),
+      title: '发布 AI 推荐策略二次认证',
+      description: `确认发布策略 ${selectedStrategy.value.versionNo}？发布后将立即影响线上 AI 推荐。`,
+      requestPayload: {
+        expectedActiveVersion: publishedStrategy.value?.versionNo || '',
+        paramsHash: selectedStrategy.value.paramsHash || ''
+      }
+    })
     await api(`/admin/ai/strategies/${selectedStrategy.value.id}/publish`, {
       method: 'POST',
-      body: { reason: formReason.value || '策略审核发布' }
+      headers: { 'X-Step-Up-Grant': stepUpGrant },
+      body: {
+        reason: formReason.value || '策略审核发布',
+        expectedActiveVersion: publishedStrategy.value?.versionNo || undefined
+      }
     })
     await loadAll()
     await alertDialog('策略已发布生效')
   } catch (err) {
-    await alertDialog(err.message || '发布失败')
+    if (!err?.cancelled) await alertDialog(err.message || '发布失败')
   }
 }
 
 const rollbackTo = async (s) => {
-  const ok = await confirmDialog(`确认将线上策略回滚至 ${s.versionNo}？`)
-  if (!ok) return
   try {
-    await api(`/admin/ai/strategies/${s.id}/rollback`, { method: 'POST', body: { reason: '后台版本回滚' } })
+    const { stepUpGrant } = await requestAdminStepUp({
+      purpose: 'admin_ai_strategy_rollback',
+      targetResource: String(s.id),
+      title: '回滚 AI 推荐策略二次认证',
+      description: `确认将线上策略回滚至 ${s.versionNo}？`
+    })
+    await api(`/admin/ai/strategies/${s.id}/rollback`, {
+      method: 'POST',
+      headers: { 'X-Step-Up-Grant': stepUpGrant },
+      body: { reason: '后台版本回滚' }
+    })
     await loadAll()
   } catch (err) {
-    await alertDialog(err.message || '回滚失败')
+    if (!err?.cancelled) await alertDialog(err.message || '回滚失败')
   }
 }
 

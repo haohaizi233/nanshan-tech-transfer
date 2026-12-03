@@ -219,6 +219,7 @@ def post_step_up_challenge(
         _finalize_idempotent_challenge_success(claim, res)
         return success(res)
 
+    target = body.targetResource or body.targetContact
     if body.method == "old_email_otp":
         email_request_gate(ctx, str(user["userId"]), purpose="step_up_auth")
     else:
@@ -229,7 +230,8 @@ def post_step_up_challenge(
             body.purpose,
             body.method,
             ctx,
-            target_contact=body.targetContact,
+            target_contact=target,
+            request_digest=body.requestDigest,
             session_ctx=sess_ctx,
         )
     )
@@ -254,7 +256,8 @@ def post_step_up_verify(
             current_password=body.currentPassword,
             challenge_id=body.challengeId,
             code=body.code,
-            target_contact=body.targetContact,
+            target_contact=body.targetResource or body.targetContact,
+            request_digest=body.requestDigest,
             request_id=get_request_id(),
         )
     )

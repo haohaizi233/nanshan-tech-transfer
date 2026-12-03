@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../../../api/client'
+import { requestAdminStepUp } from '../../../utils/adminStepUp'
 import { useAbortable } from '../../../api/useAbortable'
 import { alertDialog, confirmDialog } from '../../../utils/appDialog.js'
 
@@ -68,34 +69,44 @@ const publishDraft = async () => {
     await alertDialog('请先保存配置草稿')
     return
   }
-  const ok = await confirmDialog('确认发布当前配置草稿？发布后将立即成为线上生效版本。')
-  if (!ok) return
   saving.value = true
   try {
+    const { stepUpGrant } = await requestAdminStepUp({
+      purpose: 'admin_config_publish',
+      targetResource: String(state.value.draft.id),
+      title: '发布平台配置二次认证',
+      description: `确认发布配置草稿 ${state.value.draft.versionNo}？发布后将立即生效。`
+    })
     await api(`/admin/system/config/drafts/${state.value.draft.id}/publish`, {
       method: 'POST',
+      headers: { 'X-Step-Up-Grant': stepUpGrant },
       body: { changeReason: changeReason.value || '发布平台业务配置' }
     })
     await alertDialog('新配置已发布生效')
     await loadConfig()
   } catch (err) {
-    await alertDialog(err.message || '发布失败')
+    if (!err?.cancelled) await alertDialog(err.message || '发布失败')
   } finally {
     saving.value = false
   }
 }
 
 const rollbackVersion = async (ver) => {
-  const ok = await confirmDialog(`确认回滚至历史版本 ${ver.versionNo}？`)
-  if (!ok) return
   try {
+    const { stepUpGrant } = await requestAdminStepUp({
+      purpose: 'admin_config_rollback',
+      targetResource: String(ver.id),
+      title: '回滚平台配置二次认证',
+      description: `确认将平台配置回滚至历史版本 ${ver.versionNo}？`
+    })
     await api(`/admin/system/config/versions/${ver.id}/rollback`, {
       method: 'POST',
+      headers: { 'X-Step-Up-Grant': stepUpGrant },
       body: { reason: '后台版本回滚' }
     })
     await loadConfig()
   } catch (err) {
-    await alertDialog(err.message || '回滚失败')
+    if (!err?.cancelled) await alertDialog(err.message || '回滚失败')
   }
 }
 

@@ -6,6 +6,7 @@ import { api } from '../api/client'
 import AdminSidebar from '../components/layout/AdminSidebar.vue'
 import AdminHeader from '../components/layout/AdminHeader.vue'
 import AdminPageHeading from '../components/layout/AdminPageHeading.vue'
+import AdminStepUpDialog from '../components/admin/AdminStepUpDialog.vue'
 import './admin-theme.css'
 
 const collapsed = ref(false)
@@ -78,6 +79,7 @@ const toggleSidebar = () => {
         <AdminPageHeading v-if="heading" v-bind="heading" />
         <RouterView />
       </main>
+      <AdminStepUpDialog />
     </div>
   </div>
 </template>

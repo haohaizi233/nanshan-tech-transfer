@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../../../api/client'
+import { requestAdminStepUp } from '../../../utils/adminStepUp'
 import { useAbortable } from '../../../api/useAbortable'
 import { confirmDialog, alertDialog } from '../../../utils/appDialog.js'
 
@@ -97,10 +98,30 @@ const submitForm = async () => {
   saving.value = true
   try {
     if (modalMode.value === 'create') {
-      await api('/admin/system/administrators', { method: 'POST', body: { ...form } })
+      const targetRes = String(form.userNoOrId || '').trim()
+      const { stepUpGrant } = await requestAdminStepUp({
+        purpose: 'admin_grant',
+        targetResource: targetRes,
+        title: '新增管理员二次认证',
+        description: `正在为账号 ${targetRes} 授予后台角色 ${form.roleCode}，请完成二次身份认证。`,
+        requestPayload: { roleCode: form.roleCode, dataScope: form.dataScope }
+      })
+      await api('/admin/system/administrators', {
+        method: 'POST',
+        headers: { 'X-Step-Up-Grant': stepUpGrant },
+        body: { ...form }
+      })
     } else {
+      const { stepUpGrant } = await requestAdminStepUp({
+        purpose: 'admin_update',
+        targetResource: String(form.userId),
+        title: '修改管理员授权二次认证',
+        description: `正在变更管理员 ${form.userNoOrId || form.userId} 的角色/范围，请完成二次身份认证。`,
+        requestPayload: { roleCode: form.roleCode, dataScope: form.dataScope }
+      })
       await api(`/admin/system/administrators/${form.userId}`, {
         method: 'PATCH',
+        headers: { 'X-Step-Up-Grant': stepUpGrant },
         body: {
           roleCode: form.roleCode,
           department: form.department,
@@ -112,7 +133,7 @@ const submitForm = async () => {
     modalVisible.value = false
     await loadAll()
   } catch (err) {
-    await alertDialog(err.message || '保存失败')
+    if (!err?.cancelled) await alertDialog(err.message || '保存失败')
   } finally {
     saving.value = false
   }
@@ -120,32 +141,42 @@ const submitForm = async () => {
 
 const toggleStatus = async (item) => {
   const isEnable = item.status === 'disabled'
-  const ok = await confirmDialog(
-    isEnable
-      ? `确认重新启用管理员「${item.displayName}」的后台访问权限？`
-      : `确认停用管理员「${item.displayName}」的后台访问权限？停用后其现有会话将立即失效（不影响普通用户端账号）。`
-  )
-  if (!ok) return
   try {
+    const { stepUpGrant } = await requestAdminStepUp({
+      purpose: isEnable ? 'admin_enable' : 'admin_disable',
+      targetResource: String(item.userId),
+      title: isEnable ? '启用管理员二次认证' : '停用管理员二次认证',
+      description: isEnable
+        ? `确认重新启用管理员「${item.displayName}」的后台访问权限？`
+        : `确认停用管理员「${item.displayName}」的后台访问权限？停用后其现有会话将立即失效。`
+    })
     await api(`/admin/system/administrators/${item.userId}/${isEnable ? 'enable' : 'disable'}`, {
       method: 'POST',
+      headers: { 'X-Step-Up-Grant': stepUpGrant },
       body: isEnable ? {} : { reason: '管理员后台停用' }
     })
     await loadAll()
   } catch (err) {
-    await alertDialog(err.message || '操作失败')
+    if (!err?.cancelled) await alertDialog(err.message || '操作失败')
   }
 }
 
 const revokeSessions = async (item) => {
-  const ok = await confirmDialog(`确认强制下线「${item.displayName}」的所有有效会话？`)
-  if (!ok) return
   try {
-    await api(`/admin/system/administrators/${item.userId}/revoke-sessions`, { method: 'POST' })
+    const { stepUpGrant } = await requestAdminStepUp({
+      purpose: 'admin_revoke_sessions',
+      targetResource: String(item.userId),
+      title: '强制下线二次认证',
+      description: `确认强制下线「${item.displayName}」的所有有效会话？`
+    })
+    await api(`/admin/system/administrators/${item.userId}/revoke-sessions`, {
+      method: 'POST',
+      headers: { 'X-Step-Up-Grant': stepUpGrant }
+    })
     await alertDialog('已强制下线该管理员全部会话')
     await loadAll()
   } catch (err) {
-    await alertDialog(err.message || '操作失败')
+    if (!err?.cancelled) await alertDialog(err.message || '操作失败')
   }
 }
 

@@ -28,9 +28,17 @@ from fastapi import Request
 
 from config import settings
 from core.contact_validation import normalize_email
-from core.errors import TT_COMMON_40102, BizError, bad_request
+from core.errors import TT_ADMIN_40301, TT_COMMON_40102, BizError, bad_request
 from core.jwt_utils import decode_token
 from core.password import verify_password
+from core.rbac_enforcer import has_permission, resolve_authorization_context
+from core.step_up_policy import (
+    ALL_STEP_UP_PURPOSES,
+    SECURITY_OPERATION_POLICIES,
+    SecurityOperationPolicy,
+    compute_admin_request_digest,
+    get_security_operation_policy,
+)
 from db import get_cursor
 from modules.audit.service import record as audit_record
 from modules.security.delivery_models import (
@@ -57,137 +65,12 @@ from modules.security.state_machine import (
     transition_delivery_state,
 )
 
-
-@dataclass(frozen=True)
-class SecurityOperationPolicy:
-    purpose: str
-    requires_step_up: bool
-    requires_target_binding: bool
-    allowed_methods: tuple[str, ...]
-    max_auth_age_seconds: int
-
-
-SECURITY_OPERATION_POLICIES: dict[str, SecurityOperationPolicy] = {
-    "bind_email": SecurityOperationPolicy(
-        purpose="bind_email",
-        requires_step_up=True,
-        requires_target_binding=True,
-        allowed_methods=("password", "old_phone_otp", "recent_auth"),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-    "rebind_email": SecurityOperationPolicy(
-        purpose="rebind_email",
-        requires_step_up=True,
-        requires_target_binding=True,
-        allowed_methods=("password", "old_email_otp", "old_phone_otp", "recent_auth"),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-    "bind_phone": SecurityOperationPolicy(
-        purpose="bind_phone",
-        requires_step_up=False,
-        requires_target_binding=False,
-        allowed_methods=("password", "old_email_otp", "recent_auth"),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-    "rebind_phone": SecurityOperationPolicy(
-        purpose="rebind_phone",
-        requires_step_up=True,
-        requires_target_binding=True,
-        allowed_methods=("password", "old_email_otp", "old_phone_otp", "recent_auth"),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-    "password_recovery": SecurityOperationPolicy(
-        purpose="password_recovery",
-        requires_step_up=False,
-        requires_target_binding=False,
-        allowed_methods=(),
-        max_auth_age_seconds=0,
-    ),
-    "change_password": SecurityOperationPolicy(
-        purpose="change_password",
-        requires_step_up=True,
-        requires_target_binding=False,
-        allowed_methods=("password",),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-    "admin_grant": SecurityOperationPolicy(
-        purpose="admin_grant",
-        requires_step_up=True,
-        requires_target_binding=True,
-        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-    "admin_update": SecurityOperationPolicy(
-        purpose="admin_update",
-        requires_step_up=True,
-        requires_target_binding=True,
-        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-    "admin_disable": SecurityOperationPolicy(
-        purpose="admin_disable",
-        requires_step_up=True,
-        requires_target_binding=True,
-        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-    "admin_enable": SecurityOperationPolicy(
-        purpose="admin_enable",
-        requires_step_up=True,
-        requires_target_binding=True,
-        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-    "admin_revoke_sessions": SecurityOperationPolicy(
-        purpose="admin_revoke_sessions",
-        requires_step_up=True,
-        requires_target_binding=True,
-        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-    "admin_role_update": SecurityOperationPolicy(
-        purpose="admin_role_update",
-        requires_step_up=True,
-        requires_target_binding=True,
-        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-    "admin_config_publish": SecurityOperationPolicy(
-        purpose="admin_config_publish",
-        requires_step_up=True,
-        requires_target_binding=True,
-        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-    "admin_config_rollback": SecurityOperationPolicy(
-        purpose="admin_config_rollback",
-        requires_step_up=True,
-        requires_target_binding=True,
-        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-    "admin_ai_strategy_publish": SecurityOperationPolicy(
-        purpose="admin_ai_strategy_publish",
-        requires_step_up=True,
-        requires_target_binding=True,
-        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-    "admin_ai_strategy_rollback": SecurityOperationPolicy(
-        purpose="admin_ai_strategy_rollback",
-        requires_step_up=True,
-        requires_target_binding=True,
-        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
-        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
-    ),
-}
-
-
-def get_security_operation_policy(purpose: str) -> SecurityOperationPolicy:
-    policy = SECURITY_OPERATION_POLICIES.get(purpose)
-    if not policy:
-        raise bad_request("不支持的安全操作策略")
-    return policy
+# 统一策略矩阵由 core.step_up_policy 提供并在此向后兼容导出
+__all__ = [
+    "SECURITY_OPERATION_POLICIES",
+    "SecurityOperationPolicy",
+    "get_security_operation_policy",
+]
 
 
 @dataclass(frozen=True)
@@ -411,7 +294,11 @@ def _normalize_target_contact(purpose: str, target_contact: str | None) -> str |
     if not raw:
         return None
     if purpose.startswith("admin_"):
-        return f"target:{purpose}:{raw.lower()}"
+        lowered = raw.lower()
+        prefix = f"target:{purpose.lower()}:"
+        if lowered.startswith(prefix):
+            return lowered
+        return f"{prefix}{lowered}"
     if purpose in {"bind_email", "rebind_email"} or (purpose not in {"bind_phone", "rebind_phone"} and "@" in raw):
         return str(normalize_email(raw))
     if purpose in {"bind_phone", "rebind_phone"}:
@@ -435,12 +322,13 @@ def start_step_up_challenge(
     context: Any,
     *,
     target_contact: str | None = None,
+    request_digest: str | None = None,
     session_ctx: SessionAuthContext | None = None,
     idempotency_claim: IdempotencyClaim | None = None,
 ) -> dict[str, Any]:
     """通过原已验证安全邮箱或安全手机发起二次认证 OTP（强制现代 SID 与完整上下文绑定）。"""
     policy = get_security_operation_policy(purpose)
-    if purpose not in {"bind_email", "rebind_email", "bind_phone", "rebind_phone"}:
+    if purpose not in ALL_STEP_UP_PURPOSES:
         raise bad_request("不支持的二次认证用途")
     if method not in {"old_email_otp", "old_phone_otp"} or method not in policy.allowed_methods:
         raise bad_request("该二次认证方式不需要发送验证码或不受当前操作策略支持")
@@ -473,7 +361,11 @@ def start_step_up_challenge(
             raise BizError("TT_COMMON_50301", "认证服务暂时不可用", 503)
         session_ver = int(sess_res.session_version)
 
-        if purpose in {"bind_email", "rebind_email"}:
+        if purpose.startswith("admin_"):
+            auth_ctx = resolve_authorization_context(user_id, cur=cur)
+            if auth_ctx is None or (policy.required_permission and not has_permission(auth_ctx, policy.required_permission)):
+                raise BizError(TT_ADMIN_40301[0], "当前账号无权发起该管理操作的二次认证", 403)
+        elif purpose in {"bind_email", "rebind_email"}:
             existing_email = _get_verified_contact_for_step_up(cur, user_id, "email")
             if purpose == "rebind_email" and not existing_email:
                 raise bad_request("当前账号尚未绑定安全邮箱，请先完成首次绑定")
@@ -899,11 +791,12 @@ def issue_step_up_grant(
     challenge_id: str | None = None,
     code: str | None = None,
     target_contact: str | None = None,
+    request_digest: str | None = None,
     request_id: str | None = None,
 ) -> dict[str, Any]:
     """核验二次认证凭据后签发绑定用户、现代会话、用途与目标联系人的短期单次 Step-up Grant。"""
     policy = get_security_operation_policy(purpose)
-    if purpose not in {"bind_email", "rebind_email", "bind_phone", "rebind_phone"}:
+    if purpose not in ALL_STEP_UP_PURPOSES:
         raise bad_request("不支持的二次认证用途")
     if (
         method not in {"password", "old_email_otp", "old_phone_otp", "recent_auth"}
@@ -919,7 +812,7 @@ def issue_step_up_grant(
     if not effective_fp:
         raise BizError(TT_COMMON_40102[0], "当前会话无效，请重新登录", 401)
 
-    require_modern = purpose in {"bind_email", "rebind_email", "rebind_phone"} or method in {
+    require_modern = policy.requires_modern_sid or method in {
         "old_email_otp",
         "old_phone_otp",
     }
@@ -980,6 +873,13 @@ def issue_step_up_grant(
         elif require_modern:
             sess_res = validate_session_state(user_id, session_id, current_ver, cur=cur, require_modern=True)
             raise_for_session_state(sess_res, require_modern=True)
+
+        authz_ver: int | None = None
+        if purpose.startswith("admin_"):
+            auth_ctx = resolve_authorization_context(user_id, cur=cur)
+            if auth_ctx is None or (policy.required_permission and not has_permission(auth_ctx, policy.required_permission)):
+                raise BizError(TT_ADMIN_40301[0], "当前账号缺少执行该管理操作的权限", 403)
+            authz_ver = int(auth_ctx.authorization_version)
 
         if purpose == "rebind_phone":
             existing_phone = _get_verified_contact_for_step_up(cur, user_id, "phone")
@@ -1075,7 +975,8 @@ def issue_step_up_grant(
         grant_token = secrets.token_urlsafe(32)
         grant_hash = hashlib.sha256(grant_token.encode("utf-8")).hexdigest()
         grant_id = str(uuid.uuid4())
-        ttl = settings.STEP_UP_GRANT_TTL_SECONDS
+        ttl = policy.grant_ttl_seconds
+        clean_digest = (request_digest or "").strip() or None
 
         cur.execute(
             "UPDATE step_up_grant SET status='revoked' WHERE user_id=%s AND purpose=%s AND status='active'",
@@ -1085,21 +986,38 @@ def issue_step_up_grant(
             """
             INSERT INTO step_up_grant (
                 id, user_id, purpose, method, session_fingerprint, session_id, target_fingerprint,
-                grant_hash, status, expires_at
+                request_digest, authorization_version, grant_hash, status, expires_at
             ) VALUES (
                 %s, %s, %s, %s, %s, %s, %s,
-                %s, 'active', NOW() + make_interval(secs => %s)
+                %s, %s, %s, 'active', NOW() + make_interval(secs => %s)
             )
             """,
-            (grant_id, user_id, purpose, method, effective_fp, session_id, target_fp, grant_hash, ttl),
+            (
+                grant_id,
+                user_id,
+                purpose,
+                method,
+                effective_fp,
+                session_id,
+                target_fp,
+                clean_digest,
+                authz_ver,
+                grant_hash,
+                ttl,
+            ),
         )
         audit_record(
-            "user.step_up_verified",
+            policy.audit_action,
             "step_up_grant",
             resource_id=grant_id,
             actor_user_id=user_id,
             request_id=request_id,
-            details={"purpose": purpose, "method": method, "target_bound": bool(target_fp)},
+            details={
+                "purpose": purpose,
+                "method": method,
+                "target_bound": bool(target_fp),
+                "digest_bound": bool(clean_digest),
+            },
             cur=cur,
         )
 
@@ -1128,6 +1046,7 @@ def validate_step_up_grant(
     session_fingerprint: str = "",
     session_ctx: SessionAuthContext | None = None,
     target_contact: str | None = None,
+    request_digest: str | None = None,
     consume: bool = False,
 ) -> dict[str, Any]:
     """严格校验证件：用户、目的、现代逻辑会话、目标地址均强制绑定；`consume=True` 原子核销。"""
@@ -1155,7 +1074,7 @@ def validate_step_up_grant(
     cur.execute(
         """
         SELECT id, user_id, purpose, method, session_fingerprint, session_id,
-               target_fingerprint, status, expires_at
+               target_fingerprint, request_digest, authorization_version, status, expires_at
         FROM step_up_grant
         WHERE grant_hash = %s FOR UPDATE
         """,
@@ -1192,6 +1111,21 @@ def validate_step_up_grant(
         if not stored_target_fp or not expected_fp or not hmac.compare_digest(str(stored_target_fp), expected_fp):
             raise BizError("TT_COMMON_40301", f"二次身份认证授权绑定的{_target_label(purpose)}与当前请求不一致", 403)
 
+    if purpose.startswith("admin_"):
+        auth_ctx = resolve_authorization_context(user_id, cur=cur)
+        if auth_ctx is None or (policy.required_permission and not has_permission(auth_ctx, policy.required_permission)):
+            cur.execute("UPDATE step_up_grant SET status='revoked' WHERE id=%s", (row["id"],))
+            raise BizError("TT_COMMON_40301", "当前管理员授权已失效或权限不足，二次认证凭证已作废", 403)
+        row_authz_ver = row.get("authorization_version")
+        if row_authz_ver is not None and int(row_authz_ver) != int(auth_ctx.authorization_version):
+            cur.execute("UPDATE step_up_grant SET status='revoked' WHERE id=%s", (row["id"],))
+            raise BizError("TT_COMMON_40301", "管理员授权版本已变更，请重新完成二次认证", 403)
+        stored_digest = row.get("request_digest")
+        if stored_digest:
+            expected_digest = (request_digest or "").strip()
+            if not expected_digest or not hmac.compare_digest(str(stored_digest), expected_digest):
+                raise BizError("TT_COMMON_40301", "二次身份认证绑定的请求参数与当前提交不一致", 403)
+
     if consume:
         cur.execute(
             "UPDATE step_up_grant SET status='consumed', consumed_at=NOW() WHERE id=%s AND status='active'",
@@ -1220,6 +1154,7 @@ def require_admin_step_up(
         grant_token = str(body.get("stepUpGrant") or "").strip()
 
     session_ctx = session_context_from_request(request, int(actor["userId"])) if request is not None else None
+    expected_digest = compute_admin_request_digest(purpose, body)
     return validate_step_up_grant(
         cur,
         user_id=int(actor["userId"]),
@@ -1227,5 +1162,6 @@ def require_admin_step_up(
         purpose=purpose,
         session_ctx=session_ctx,
         target_contact=str(target_resource),
+        request_digest=expected_digest,
         consume=True,
     )
