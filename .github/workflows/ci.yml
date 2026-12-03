@@ -188,6 +188,8 @@ jobs:
 
       - name: Build H5 for browser tests
         working-directory: 南山小程序/南山
+        env:
+          UNI_INPUT_DIR: ${{ github.workspace }}/南山小程序/南山
         run: |
           npm ci
           npm run build:h5
