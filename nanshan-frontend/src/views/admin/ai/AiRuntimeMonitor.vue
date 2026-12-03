@@ -87,6 +87,14 @@ onMounted(loadRuntime)
     </section>
 
     <div v-if="usage?.note" class="note-banner">{{ usage.note }}</div>
+    <div v-if="usage?.outbox" class="note-banner">
+      计量同步 {{ { ok: '正常', delayed: '延迟', degraded: '降级', unavailable: '不可用' }[usage.outbox.status] }}
+      · 待同步 {{ usage.outbox.pending ?? '未知' }}
+      · 待定 {{ usage.outbox.deferred ?? '未知' }}
+      <span v-if="usage.outbox.oldestReadySeconds != null">· 最久待同步 {{ usage.outbox.oldestReadySeconds }} 秒</span>
+      <span v-if="usage.outbox.lastSuccessAt">· 最近入库确认 {{ new Date(usage.outbox.lastSuccessAt * 1000).toLocaleString('zh-CN') }}</span>
+      · 持久化失败 {{ usage.outbox.persistenceFailures ?? '未知' }}
+    </div>
 
     <section class="panel">
       <h2>AI 核心组件诊断</h2>

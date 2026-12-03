@@ -1,0 +1,79 @@
+{
+  "evidenceId": "R4-E2E-20261203T082525Z",
+  "generatedAt": "2026-12-03T08:25:25.604317+00:00",
+  "chain": "POST /ai/chat(respond-async) -> ai_chat_turn -> Chat Worker -> /internal/ai/chat/stream -> finish_run -> GET /ai/chat/turns/{turnId}",
+  "database": "tech_transfer_e2e",
+  "ports": {
+    "api": 18787,
+    "agent": 18001,
+    "fakeLlm": 18900
+  },
+  "fakeLlmCalls": 0,
+  "summary": {
+    "total": 12,
+    "passed": 12,
+    "failed": 0
+  },
+  "scenarios": [
+    {
+      "id": "S1 分层健康检查",
+      "status": "PASS",
+      "detail": "service /health=200; agent /health=200; internal/ai/ready=200 schemaVersion=1; worker_alive=True agent_alive=True"
+    },
+    {
+      "id": "S2 异步问答「你好」（202->轮询->succeeded）",
+      "status": "PASS",
+      "detail": "submit=200 polls=2 final status=succeeded stage=succeeded stageSeq=4 cards=0 replyLen=208 errorCode=None errorMessage=None"
+    },
+    {
+      "id": "S3 异步检索问答（cards>=1）",
+      "status": "PASS",
+      "detail": "submit=200 polls=2 final status=succeeded stage=succeeded stageSeq=6 cards=1 replyLen=81 errorCode=None errorMessage=None"
+    },
+    {
+      "id": "S4 历史恢复（含 S2/S3 轮次）",
+      "status": "PASS",
+      "detail": "http=200 messages=4 roles=['user', 'assistant', 'user', 'assistant']"
+    },
+    {
+      "id": "S5a LLM 故障降级 -> 明确终态 succeeded（真实卡片）",
+      "status": "PASS",
+      "detail": "submit=200 polls=2 final status=succeeded stage=succeeded stageSeq=6 cards=1 replyLen=81 errorCode=None errorMessage=None"
+    },
+    {
+      "id": "S5b LLM 故障无兜底 -> 结构化错误（TT_AI_50201）",
+      "status": "PASS",
+      "detail": "submit=202 status=failed errorCode=TT_AI_50201 errorMessage=AI 服务暂时不可用，请稍后重试。"
+    },
+    {
+      "id": "S5c LLM 挂起（CHAT-08）-> 有界明确终态",
+      "status": "PASS",
+      "detail": "submit=202 status=failed errorCode=TT_AI_50401 elapsed=55.5s"
+    },
+    {
+      "id": "S7a 重复提交幂等（CHAT-09）",
+      "status": "PASS",
+      "detail": "first=202 dup=202 dupStatus=running final=succeeded historyOccurrences=1"
+    },
+    {
+      "id": "S7b 同 turnId 异内容冲突 409（CHAT-10）",
+      "status": "PASS",
+      "detail": "second=409 body={\"code\": \"TT_COMMON_40902\", \"message\": \"相同 turnId 的请求内容不一致\", \"requestId\": \"8acc0f9b34bb45ccb0592b01c811d8f5\", \"details\": {\"reason\": \"turn_request_conflict\", \"ac"
+    },
+    {
+      "id": "S7c 内部密钥错误 -> 401（CHAT-03）",
+      "status": "PASS",
+      "detail": "wrongKey=401 noKey=401 rightKey=200"
+    },
+    {
+      "id": "S7d Worker 崩溃恢复/明确终止（CHAT-05/06）",
+      "status": "PASS",
+      "detail": "submit=202 final=succeeded errorCode=None stageSeq=6"
+    },
+    {
+      "id": "S6 Agent 下线 -> 结构化错误（TT_AI_50301）",
+      "status": "PASS",
+      "detail": "status=failed errorCode=TT_AI_50301 errorMessage=AI 助手暂时不可用，请稍后重试。"
+    }
+  ]
+}

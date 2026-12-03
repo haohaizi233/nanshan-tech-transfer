@@ -4,6 +4,17 @@ import { createImpressionTracker } from '../subpackages/tech-transfer/api/ai-imp
 
 const card = { recommendationId: 'rec-example', targetType: 'achievement', targetId: 12, position: 1 }
 
+test('rechecks the account and page scope when the visibility timer fires', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const sent = []
+  let currentAccount = 'first'
+  const tracker = createImpressionTracker(async (payload) => sent.push(payload))
+  tracker.observe('card', card, 1, () => currentAccount === 'first')
+  currentAccount = 'second'
+  t.mock.timers.tick(750)
+  assert.deepEqual(sent, [])
+})
+
 test('counts only continuously visible cards and keeps deduplication after re-render', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const sent = []

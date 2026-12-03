@@ -57,7 +57,7 @@ def probe_agent():
         return False
 
 
-def drain_usage_outbox():
+def drain_usage_outbox() -> bool:
     parsed = urlparse(settings.AI_CHAT_STREAM_URL)
     url = f"{parsed.scheme}://{parsed.netloc}/internal/ai/usage-outbox"
     headers = {"X-AI-Service-Key": settings.AI_INTERNAL_SERVICE_KEY, "Content-Type": "application/json"}
@@ -79,11 +79,13 @@ def drain_usage_outbox():
             )
             with private_response(ack, time.monotonic() + 2):
                 pass
+        return True
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
             logger.warning("LLM usage outbox transport failed: %s", exc.code)
     except Exception as exc:
         logger.warning("LLM usage outbox delivery deferred: %s", type(exc).__name__)
+    return False
 
 
 def main():
@@ -118,6 +120,8 @@ def main():
             )
     futures = set()
     last_housekeeping = 0.0
+    next_usage_sync = 0.0
+    consecutive_usage_failures = 0
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=settings.AI_CHAT_GLOBAL_SLOTS) as pool:
             while not stop.is_set():
@@ -137,8 +141,14 @@ def main():
                             chat_runs.heartbeat_worker(worker_id, probe_agent())
                         except Exception:
                             logger.exception("chat worker heartbeat failed")
-                        drain_usage_outbox()
                     last_housekeeping = now
+                if not args.reaper_only and now >= next_usage_sync:
+                    if drain_usage_outbox():
+                        consecutive_usage_failures = 0
+                    else:
+                        consecutive_usage_failures = min(consecutive_usage_failures + 1, 4)
+                        logger.warning("LLM usage sync deferred consecutive_failures=%s", consecutive_usage_failures)
+                    next_usage_sync = time.monotonic() + min(60, 5 * (2**consecutive_usage_failures))
                 if not args.reaper_only and len(futures) < settings.AI_CHAT_GLOBAL_SLOTS:
                     try:
                         run = chat_runs.claim_one(worker_id)

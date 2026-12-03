@@ -360,7 +360,7 @@ def _call_llm(
         attempt_timeout = min(timeout, remaining) if remaining is not None else timeout
         attempt_started = time.monotonic()
         call_id = f"llm-{uuid4().hex}"
-        spool_llm_usage(
+        persisted = spool_llm_usage(
             {
                 "llmCallId": call_id,
                 "requestId": current_trace_id() or None,
@@ -373,6 +373,8 @@ def _call_llm(
             },
             wait_seconds=max(attempt_timeout * 2, 120),
         )
+        if not persisted:
+            raise LLMError("LLM usage persistence unavailable", reason="usage_persistence_unavailable")
         try:
             response = requests.post(
                 api_url,

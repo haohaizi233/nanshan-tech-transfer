@@ -91,7 +91,41 @@ def admin_ai_usage(request: Request, admin: dict = Depends(admin_identity)):
         days = int(request.query_params.get("days") or 7)
     except ValueError:
         days = 7
-    return success(get_ai_usage(days))
+    return success({**get_ai_usage(days), "outbox": _usage_outbox_health()})
+
+
+def _usage_outbox_health() -> dict:
+    import json
+    import time
+    from urllib.parse import urlsplit
+    from urllib.request import Request as InternalRequest
+
+    from config import settings
+    from modules.ai.chat_runner import private_response
+    from modules.ai.chat_runs import configuration_ready
+
+    if not configuration_ready():
+        return {"status": "unavailable"}
+    agent = urlsplit(settings.AI_CHAT_STREAM_URL)
+    request = InternalRequest(
+        f"{agent.scheme}://{agent.netloc}/internal/ai/usage-outbox/health",
+        headers={"X-AI-Service-Key": settings.AI_INTERNAL_SERVICE_KEY},
+    )
+    try:
+        with private_response(request, time.monotonic() + 1) as response:
+            data = json.loads(response.read(2048))
+    except (OSError, ValueError):
+        return {"status": "unavailable"}
+    if not isinstance(data, dict) or data.get("status") not in ("ok", "delayed", "degraded", "unavailable"):
+        return {"status": "unavailable"}
+    return {
+        "status": data["status"],
+        **{
+            key: data[key]
+            for key in ("persistenceFailures", "pending", "deferred", "oldestReadySeconds", "lastSuccessAt")
+            if type(data.get(key)) in (int, float)
+        },
+    }
 
 
 @router.get("/admin/ai/recommendations", tags=["admin-ai"])

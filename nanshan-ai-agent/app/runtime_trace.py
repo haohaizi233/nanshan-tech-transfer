@@ -2,7 +2,7 @@ import logging
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
-from time import monotonic
+from time import monotonic, sleep
 from uuid import uuid4
 
 from app import llm_usage_outbox
@@ -79,13 +79,24 @@ def usage_observer(observer, attribution=None):
         _usage_attribution.reset(attribution_token)
 
 
-def spool_llm_usage(entry: dict, *, wait_seconds: float = 0) -> None:
+def spool_llm_usage(entry: dict, *, wait_seconds: float = 0) -> bool:
     if _llm_usages.get() is None:
-        return
-    try:
-        llm_usage_outbox.enqueue({**(_usage_attribution.get() or {}), **entry}, wait_seconds=wait_seconds)
-    except (OSError, ValueError, llm_usage_outbox.sqlite3.Error) as exc:
-        _logger.error("LLM usage outbox unavailable: %s", type(exc).__name__)
+        return True
+    payload = {**(_usage_attribution.get() or {}), **entry}
+    for attempt in range(3):
+        try:
+            llm_usage_outbox.enqueue(payload, wait_seconds=wait_seconds)
+        except (OSError, ValueError, llm_usage_outbox.sqlite3.Error) as exc:
+            if attempt < 2 and isinstance(exc, llm_usage_outbox.sqlite3.OperationalError) and "locked" in str(exc):
+                sleep(0.05 * (2 ** attempt))
+                continue
+            llm_usage_outbox.record_write_health(failed=True)
+            _logger.error("LLM usage outbox unavailable: %s", type(exc).__name__)
+            return False
+        else:
+            llm_usage_outbox.record_write_health(failed=False)
+            return True
+    return False
 
 
 def trace_llm_usage(entry: dict) -> None:
