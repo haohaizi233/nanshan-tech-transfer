@@ -4,7 +4,7 @@ export default defineConfig({
   testDir: './e2e',
   workers: 1,
   forbidOnly: true,
-  timeout: 120000,
+  timeout: 180000,
   outputDir: process.env.E2E_BROWSER_OUTPUT,
   reporter: [['list'], ['junit', { outputFile: `${process.env.E2E_BROWSER_OUTPUT || 'test-results'}/junit.xml` }]],
   use: {

@@ -70,10 +70,11 @@ test('real admin publishes configuration, strategy and taxonomy and revokes a re
     await page.goto('/admin/system/administrators')
     await page.getByRole('button', { name: '+ 新增授权' }).click()
     await page.getByPlaceholder('如 U202600001 或用户 ID').fill('e2e_reader')
-    await page.locator('.modal select').first().selectOption('release_reader')
+    const grantDialog = page.getByRole('dialog', { name: '授予后台管理员权限' })
+    await grantDialog.locator('select').first().selectOption('release_reader')
     await page.getByPlaceholder('必填，将记入安全审计日志').fill('Browser release integration')
     const restricted = await waitForWrite(page, '/admin/system/administrators', async () => {
-      await page.getByRole('button', { name: '确认提交' }).click()
+      await grantDialog.getByRole('button', { name: '确认提交' }).click()
       await authorize(page, '新增管理员二次认证')
     }, 201)
     await expect(page.getByText('授予后台管理员权限', { exact: true })).toBeHidden()
@@ -103,8 +104,9 @@ test('real admin publishes configuration, strategy and taxonomy and revokes a re
 
     await page.getByRole('button', { name: '行业术语词库' }).click()
     await page.getByRole('button', { name: '+ 新增术语' }).click()
-    await page.locator('.modal-body input').first().fill('工业质检集成词')
-    await waitForWrite(page, '/admin/ai/taxonomy', () => page.locator('.modal').getByRole('button', { name: '保存', exact: true }).click(), 201)
+    const taxDialog = page.getByRole('dialog', { name: '新增术语' })
+    await taxDialog.locator('input').first().fill('工业质检集成词')
+    await waitForWrite(page, '/admin/ai/taxonomy', () => taxDialog.getByRole('button', { name: '保存', exact: true }).click(), 201)
     const taxonomy = await waitForWrite(page, '/admin/ai/taxonomy/publish', async () => {
       await page.getByRole('button', { name: '发布词库', exact: true }).click()
       await authorize(page, '发布行业词库二次认证')
