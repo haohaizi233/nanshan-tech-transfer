@@ -76,13 +76,35 @@ jobs:
       - name: Run database migrations
         working-directory: tech-transfer-service
         env:
-          DB_HOST: 127.0.0.1
-          DB_PORT: 5432
-          DB_USER: mac
-          DB_PASSWORD: test
-          DB_NAME: tech_transfer_test
+          MIGRATIONS_PG_DSN: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
         run: |
-          python run_migration.py || echo "Migration skipped or failed (non-critical for unit tests)"
+          python tools/apply_pg_migrations.py
+          python -c "from modules.security.schema_gate import assert_required_application_schema; assert_required_application_schema()"
+
+      - name: migration-fresh-replay and migration-upgrade
+        working-directory: tech-transfer-service
+        env:
+          SMS_TEST_POSTGRES_DSN: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
+        run: pytest tests/test_migrations_fresh_replay.py --junit-xml=migrations-junit.xml -q
+
+      - name: Step-up and resource RBAC release integration
+        working-directory: tech-transfer-service
+        env:
+          SMS_TEST_POSTGRES_DSN: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
+          REDIS_ENABLED: "true"
+          REDIS_URL: redis://127.0.0.1:6379/14
+        run: pytest tests/test_phase_p4_r3_release_postgres.py --junit-xml=p4r3-junit.xml -q
+
+      - name: Verify release integration tests ran without skips
+        working-directory: tech-transfer-service
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          for path in ("migrations-junit.xml", "p4r3-junit.xml"):
+              cases = list(ET.parse(path).iter("testcase"))
+              if not cases or any(c.find(s) is not None for c in cases for s in ("skipped", "failure", "error")):
+                  raise SystemExit(f"{path}: expected an executed and passing case for every collected test")
+          PY
 
       - name: Run security gateway PostgreSQL & Redis integration tests
         working-directory: tech-transfer-service
@@ -149,6 +171,8 @@ jobs:
           path: |
             tech-transfer-service/junit.xml
             tech-transfer-service/security-junit.xml
+            tech-transfer-service/migrations-junit.xml
+            tech-transfer-service/p4r3-junit.xml
 
       - name: Run nanshan-ai-agent tests
         working-directory: nanshan-ai-agent

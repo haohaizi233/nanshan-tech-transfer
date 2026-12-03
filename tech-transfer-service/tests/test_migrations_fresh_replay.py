@@ -8,13 +8,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import shutil
+import subprocess
 import sys
 import uuid
 from pathlib import Path
 
 import psycopg2
 import pytest
+
+from modules.security.schema_gate import REQUIRED_APPLICATION_SCHEMA_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -63,26 +68,83 @@ def test_migration_chain_replays_cleanly_on_fresh_database(fresh_db):
     chain = discover_migrations(MIGRATION_DIR)
     assert len(results) == len(chain)
     assert all("smoke" not in name.lower() for _, name in ((r["version"], r["name"]) for r in results))
-    assert actual_schema_version(fresh_db) == "045"
+    assert actual_schema_version(fresh_db) == chain[-1][0]
 
 
 def test_migration_ledger_records_real_versions(fresh_db):
     """R7.2：可审计迁移台账（version/checksum/applied_at）必须真实记录，不伪造版本号。"""
-    from tools.apply_pg_migrations import actual_schema_version, apply_migrations
+    from tools.apply_pg_migrations import actual_schema_version, apply_migrations, discover_migrations
 
     apply_migrations(fresh_db, MIGRATION_DIR, log=lambda *_: None)
     with fresh_db.cursor() as cur:
         cur.execute("SELECT version, name, checksum, ok FROM public.schema_migrations ORDER BY version")
         rows = cur.fetchall()
-    assert rows, "台账必须有记录"
-    assert [r[0] for r in rows][-1] == "045"
-    assert all(len(r[2]) == 64 and r[3] for r in rows), "每个迁移必须有 checksum 且成功"
+    chain = discover_migrations(MIGRATION_DIR)
+    assert rows == sorted(
+        (version, file.name, hashlib.sha256(file.read_bytes()).hexdigest(), True) for version, file in chain
+    )
     # 幂等：重放跳过已应用迁移
     from tools.apply_pg_migrations import apply_migrations as again
 
     results = again(fresh_db, MIGRATION_DIR, log=lambda *_: None)
     assert all(r["status"] == "skipped" for r in results)
-    assert actual_schema_version(fresh_db) == "047"
+    assert actual_schema_version(fresh_db) == chain[-1][0]
+
+
+def test_migration_upgrade_from_046_preserves_history(fresh_db, tmp_path):
+    from tools.apply_pg_migrations import actual_schema_version, apply_migrations, discover_migrations
+
+    chain = discover_migrations(MIGRATION_DIR)
+    for version, file in chain:
+        if int(version) <= 46:
+            shutil.copy2(file, tmp_path / file.name)
+    apply_migrations(fresh_db, tmp_path, log=lambda *_: None)
+    assert actual_schema_version(fresh_db) == "046"
+    with fresh_db, fresh_db.cursor() as cur:
+        cur.execute("INSERT INTO app_user (user_no) VALUES ('P4R3-UPGRADE') RETURNING id")
+        user_id = cur.fetchone()[0]
+        cur.execute("INSERT INTO admin_user_role (user_id, role_code) VALUES (%s, 'auditor')", (user_id,))
+        cur.execute(
+            "INSERT INTO ai_chat_turn (user_id, turn_id, recommendation_id, user_message, status, cards) "
+            "VALUES (%s, 'historical', 'rec-historical', 'historical request', 'succeeded', '[]')",
+            (user_id,),
+        )
+
+    results = apply_migrations(fresh_db, MIGRATION_DIR, log=lambda *_: None)
+    assert [r["status"] for r in results] == ["skipped" if int(v) <= 46 else "applied" for v, _ in chain]
+    assert actual_schema_version(fresh_db) == chain[-1][0]
+    assert _gate(fresh_db)["ok"]
+    with fresh_db.cursor() as cur:
+        cur.execute(
+            "SELECT u.user_no, a.role_code, a.authorization_version, t.recommendation_id, t.cards "
+            "FROM app_user u JOIN admin_user_role a ON a.user_id = u.id "
+            "JOIN ai_chat_turn t ON t.user_id = u.id WHERE u.id = %s",
+            (user_id,),
+        )
+        assert cur.fetchone() == ("P4R3-UPGRADE", "auditor", 1, "rec-historical", [])
+        cur.execute("SELECT count(*) FROM ai_recommendation_impression")
+        assert cur.fetchone() == (0,)
+
+
+def test_migration_cli_fails_and_can_recover_after_rollback(fresh_db, tmp_path):
+    migration = tmp_path / "001_test.sql"
+    migration.write_text("CREATE TABLE migration_probe(id INTEGER); SELECT 1 / 0;", encoding="utf-8")
+    command = [sys.executable, str(ROOT / "tools" / "apply_pg_migrations.py"), "--dir", str(tmp_path)]
+    env = {**os.environ, "MIGRATIONS_PG_DSN": fresh_db.dsn}
+    failed = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
+    assert failed.returncode != 0
+    assert "DivisionByZero" in failed.stderr
+    with fresh_db.cursor() as cur:
+        cur.execute("SELECT to_regclass('public.migration_probe'), ok FROM schema_migrations")
+        assert cur.fetchone() == (None, False)
+    fresh_db.rollback()
+
+    migration.write_text("CREATE TABLE migration_probe(id INTEGER);", encoding="utf-8")
+    retried = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
+    assert retried.returncode == 0, retried.stderr
+    with fresh_db.cursor() as cur:
+        cur.execute("SELECT to_regclass('public.migration_probe')::text, ok FROM schema_migrations")
+        assert cur.fetchone() == ("migration_probe", True)
 
 
 # ---------------------------------------------------------------------------
@@ -110,7 +172,7 @@ def test_schema_gate_passes_on_fully_migrated_fresh_database(migrated_db):
     """全新库重放 001..047 后，应用 Schema Gate（047）必须真实通过（零缺失/零无效）。"""
     res = _gate(migrated_db)
     assert res["ok"] is True, res
-    assert res["required_version"] == "047"
+    assert res["required_version"] == REQUIRED_APPLICATION_SCHEMA_VERSION
     for key in ("missing_columns", "missing_constraints", "invalid_constraints", "missing_indexes", "invalid_indexes"):
         assert res[key] == [], f"{key}={res[key]}"
 
@@ -161,11 +223,11 @@ def test_read_actual_schema_version_never_fabricates(fresh_db):
 
     with fresh_db.cursor() as cur:
         assert read_actual_schema_version(cur) is None
-    from tools.apply_pg_migrations import apply_migrations
+    from tools.apply_pg_migrations import apply_migrations, discover_migrations
 
     apply_migrations(fresh_db, MIGRATION_DIR, log=lambda *_: None)
     with fresh_db.cursor() as cur:
-        assert read_actual_schema_version(cur) == "047"
+        assert read_actual_schema_version(cur) == discover_migrations(MIGRATION_DIR)[-1][0]
 
 
 # ---------------------------------------------------------------------------
