@@ -282,8 +282,8 @@ def admin_identity(request: Request) -> dict[str, Any]:
 
     route = request.scope.get("route")
     path_template = getattr(route, "path", None)
-    if path_template and path_template.startswith("/api/tech-transfer/v1/admin"):
-        enforce_route_permission(ctx, request.method, path_template)
+    if request.url.path.startswith("/api/tech-transfer/v1/admin/"):
+        enforce_route_permission(ctx, request.method, path_template or "")
 
     return {
         **user,
@@ -320,16 +320,17 @@ def org_admin_identity(request: Request) -> dict[str, Any]:
 def backend_identity(request: Request) -> dict[str, Any]:
     """后台内容管理访问身份（admin 路由 scope 契约 + RBAC 权限门禁）。"""
     from core.errors import TT_ADMIN_40301
-    from core.rbac_enforcer import enforce_route_permission, resolve_authorization_context
+    from core.rbac_enforcer import AuthorizationContext, enforce_route_permission, resolve_authorization_context
 
     user = identity(request)
     ctx = resolve_authorization_context(user["userId"])
+    route = request.scope.get("route")
+    path_template = getattr(route, "path", None)
+    is_admin_route = request.url.path.startswith("/api/tech-transfer/v1/admin/")
     if ctx is not None:
-        route = request.scope.get("route")
-        path_template = getattr(route, "path", None)
-        if path_template and path_template.startswith("/api/tech-transfer/v1/admin"):
-            enforce_route_permission(ctx, request.method, path_template)
-        if ctx.data_scope == "all" or ctx.is_super_admin:
+        if is_admin_route:
+            enforce_route_permission(ctx, request.method, path_template or "")
+        if ctx.data_scope == "all":
             return {
                 **user,
                 "isPlatformAdmin": True,
@@ -358,11 +359,22 @@ def backend_identity(request: Request) -> dict[str, Any]:
 
     org_ids, _is_system_admin = _org_admin_info(user["userId"])
     if org_ids:
+        if is_admin_route:
+            legacy_org_context = AuthorizationContext(
+                user_id=user["userId"],
+                role_code="org_admin",
+                permissions=frozenset({"business.read", "business.write"}),
+                data_scope="org",
+                organization_ids=tuple(org_ids),
+                is_super_admin=False,
+            )
+            enforce_route_permission(legacy_org_context, request.method, path_template or "")
         return {
             **user,
             "isPlatformAdmin": False,
             "orgId": org_ids[0],
             "orgIds": org_ids,
+            "dataScope": "org",
         }
 
     code, message, status = TT_ADMIN_40301

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 from fastapi import Request
@@ -34,11 +35,19 @@ class AuthorizationContext:
     authorization_version: int = 1
 
 
+class DataPolicy(StrEnum):
+    PLATFORM_ONLY = "platform_only"
+    ORGANIZATION_SCOPED = "organization_scoped"
+    SELF_SCOPED = "self_scoped"
+    SCOPE_AWARE = "scope_aware"
+    ADMIN_SELF = "admin_self"
+
+
 @dataclass(frozen=True)
 class PermissionRule:
     permission: str
     resource_type: str
-    data_scope_aware: bool = False
+    data_policy: DataPolicy
     step_up_purpose: str | None = None
 
 
@@ -125,8 +134,8 @@ def has_permission(ctx: AuthorizationContext | None, permission: str) -> bool:
     return permission in ctx.permissions
 
 
-def _r(perm: str, res: str, *, scope: bool = False, step_up: str | None = None) -> PermissionRule:
-    return PermissionRule(permission=perm, resource_type=res, data_scope_aware=scope, step_up_purpose=step_up)
+def _r(perm: str, res: str, data_policy: DataPolicy, *, step_up: str | None = None) -> PermissionRule:
+    return PermissionRule(permission=perm, resource_type=res, data_policy=data_policy, step_up_purpose=step_up)
 
 
 P = "/api/tech-transfer/v1"
@@ -134,192 +143,252 @@ P = "/api/tech-transfer/v1"
 # 全量后台路由权限清单（机器可验证，未声明路由默认拒绝）
 ADMIN_ROUTE_PERMISSIONS: dict[tuple[str, str], PermissionRule] = {
     # ── 当前管理员有效权限自查询 ──
-    ("GET", f"{P}/admin/me/permissions"): _r(SELF_PERMISSION, "admin_self"),
+    ("GET", f"{P}/admin/me/permissions"): _r(SELF_PERMISSION, "admin_self", DataPolicy.ADMIN_SELF),
     # ── 数据概览 & 通知 ──
-    ("GET", f"{P}/admin/dashboard/summary"): _r("business.read", "dashboard"),
-    ("GET", f"{P}/admin/dashboard/todos"): _r("business.read", "dashboard"),
-    ("GET", f"{P}/admin/dashboard/trend"): _r("business.read", "dashboard"),
-    ("GET", f"{P}/admin/analytics/metrics"): _r("business.read", "analytics"),
-    ("GET", f"{P}/admin/notifications/summary"): _r("business.read", "notification", scope=True),
+    ("GET", f"{P}/admin/dashboard/summary"): _r("business.read", "dashboard", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/dashboard/todos"): _r("business.read", "dashboard", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/dashboard/trend"): _r("business.read", "dashboard", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/analytics/metrics"): _r("business.read", "analytics", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/notifications/summary"): _r("business.read", "notification", DataPolicy.SCOPE_AWARE),
     # ── 成果管理 & 导入 ──
-    ("GET", f"{P}/admin/achievement-imports"): _r("business.read", "achievement_import"),
-    ("POST", f"{P}/admin/achievement-imports"): _r("business.write", "achievement_import"),
-    ("POST", f"{P}/admin/achievement-imports/clear"): _r("business.write", "achievement_import"),
-    ("GET", f"{P}/admin/achievement-imports/{{batch_id}}"): _r("business.read", "achievement_import"),
+    ("GET", f"{P}/admin/achievement-imports"): _r("business.read", "achievement_import", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/achievement-imports"): _r("business.write", "achievement_import", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/achievement-imports/clear"): _r(
+        "business.write", "achievement_import", DataPolicy.PLATFORM_ONLY
+    ),
+    ("GET", f"{P}/admin/achievement-imports/{{batch_id}}"): _r(
+        "business.read", "achievement_import", DataPolicy.PLATFORM_ONLY
+    ),
     ("POST", f"{P}/admin/achievement-imports/{{batch_id}}/items/{{item_id}}/confirm"): _r(
-        "business.write", "achievement_import"
+        "business.write", "achievement_import", DataPolicy.PLATFORM_ONLY
     ),
     ("POST", f"{P}/admin/achievement-imports/{{batch_id}}/items/{{item_id}}/publish"): _r(
-        "business.review", "achievement_import"
+        "business.review", "achievement_import", DataPolicy.PLATFORM_ONLY
     ),
-    ("GET", f"{P}/admin/achievements"): _r("business.read", "achievement", scope=True),
-    ("POST", f"{P}/admin/achievements"): _r("business.write", "achievement", scope=True),
-    ("GET", f"{P}/admin/achievements/review-queue"): _r("business.review", "achievement"),
-    ("GET", f"{P}/admin/achievements/{{ach_id}}"): _r("business.read", "achievement", scope=True),
-    ("PATCH", f"{P}/admin/achievements/{{ach_id}}"): _r("business.write", "achievement", scope=True),
-    ("POST", f"{P}/admin/achievements/{{ach_id}}/claim-organization"): _r("business.write", "achievement", scope=True),
-    ("POST", f"{P}/admin/achievements/{{ach_id}}/submit"): _r("business.write", "achievement", scope=True),
-    ("POST", f"{P}/admin/achievements/{{ach_id}}/approve"): _r("business.review", "achievement"),
-    ("POST", f"{P}/admin/achievements/{{ach_id}}/reject"): _r("business.review", "achievement"),
-    ("POST", f"{P}/admin/achievements/{{ach_id}}/offline"): _r("business.write", "achievement", scope=True),
-    ("DELETE", f"{P}/admin/achievements/{{ach_id}}"): _r("business.write", "achievement", scope=True),
+    ("GET", f"{P}/admin/achievements"): _r("business.read", "achievement", DataPolicy.SCOPE_AWARE),
+    ("POST", f"{P}/admin/achievements"): _r("business.write", "achievement", DataPolicy.SCOPE_AWARE),
+    ("GET", f"{P}/admin/achievements/review-queue"): _r("business.review", "achievement", DataPolicy.SCOPE_AWARE),
+    ("GET", f"{P}/admin/achievements/{{ach_id}}"): _r("business.read", "achievement", DataPolicy.SCOPE_AWARE),
+    ("PATCH", f"{P}/admin/achievements/{{ach_id}}"): _r("business.write", "achievement", DataPolicy.SCOPE_AWARE),
+    ("POST", f"{P}/admin/achievements/{{ach_id}}/claim-organization"): _r(
+        "business.write", "achievement", DataPolicy.ORGANIZATION_SCOPED
+    ),
+    ("POST", f"{P}/admin/achievements/{{ach_id}}/submit"): _r("business.write", "achievement", DataPolicy.SCOPE_AWARE),
+    ("POST", f"{P}/admin/achievements/{{ach_id}}/approve"): _r(
+        "business.review", "achievement", DataPolicy.SCOPE_AWARE
+    ),
+    ("POST", f"{P}/admin/achievements/{{ach_id}}/reject"): _r("business.review", "achievement", DataPolicy.SCOPE_AWARE),
+    ("POST", f"{P}/admin/achievements/{{ach_id}}/offline"): _r("business.write", "achievement", DataPolicy.SCOPE_AWARE),
+    ("DELETE", f"{P}/admin/achievements/{{ach_id}}"): _r("business.write", "achievement", DataPolicy.SCOPE_AWARE),
     # ── 需求管理 ──
-    ("GET", f"{P}/admin/demand-categories"): _r("business.read", "demand", scope=True),
-    ("GET", f"{P}/admin/content-organizations"): _r("business.read", "institution", scope=True),
-    ("GET", f"{P}/admin/demands"): _r("business.read", "demand", scope=True),
-    ("POST", f"{P}/admin/demands"): _r("business.write", "demand", scope=True),
-    ("GET", f"{P}/admin/demands/review-queue"): _r("business.review", "demand"),
-    ("GET", f"{P}/admin/demands/{{demand_id}}"): _r("business.read", "demand", scope=True),
-    ("PATCH", f"{P}/admin/demands/{{demand_id}}"): _r("business.write", "demand", scope=True),
-    ("POST", f"{P}/admin/demands/{{demand_id}}/claim-organization"): _r("business.write", "demand", scope=True),
-    ("POST", f"{P}/admin/demands/{{demand_id}}/submit"): _r("business.write", "demand", scope=True),
-    ("POST", f"{P}/admin/demands/{{demand_id}}/approve"): _r("business.review", "demand"),
-    ("POST", f"{P}/admin/demands/{{demand_id}}/reject"): _r("business.review", "demand"),
-    ("POST", f"{P}/admin/demands/{{demand_id}}/close"): _r("business.write", "demand", scope=True),
-    ("DELETE", f"{P}/admin/demands/{{demand_id}}"): _r("business.write", "demand", scope=True),
+    ("GET", f"{P}/admin/demand-categories"): _r("business.read", "demand", DataPolicy.SCOPE_AWARE),
+    ("GET", f"{P}/admin/content-organizations"): _r("business.read", "institution", DataPolicy.SCOPE_AWARE),
+    ("GET", f"{P}/admin/demands"): _r("business.read", "demand", DataPolicy.SCOPE_AWARE),
+    ("POST", f"{P}/admin/demands"): _r("business.write", "demand", DataPolicy.SCOPE_AWARE),
+    ("GET", f"{P}/admin/demands/review-queue"): _r("business.review", "demand", DataPolicy.SCOPE_AWARE),
+    ("GET", f"{P}/admin/demands/{{demand_id}}"): _r("business.read", "demand", DataPolicy.SCOPE_AWARE),
+    ("PATCH", f"{P}/admin/demands/{{demand_id}}"): _r("business.write", "demand", DataPolicy.SCOPE_AWARE),
+    ("POST", f"{P}/admin/demands/{{demand_id}}/claim-organization"): _r(
+        "business.write", "demand", DataPolicy.ORGANIZATION_SCOPED
+    ),
+    ("POST", f"{P}/admin/demands/{{demand_id}}/submit"): _r("business.write", "demand", DataPolicy.SCOPE_AWARE),
+    ("POST", f"{P}/admin/demands/{{demand_id}}/approve"): _r("business.review", "demand", DataPolicy.SCOPE_AWARE),
+    ("POST", f"{P}/admin/demands/{{demand_id}}/reject"): _r("business.review", "demand", DataPolicy.SCOPE_AWARE),
+    ("POST", f"{P}/admin/demands/{{demand_id}}/close"): _r("business.write", "demand", DataPolicy.SCOPE_AWARE),
+    ("DELETE", f"{P}/admin/demands/{{demand_id}}"): _r("business.write", "demand", DataPolicy.SCOPE_AWARE),
     # ── 合作对接 ──
-    ("GET", f"{P}/admin/cooperations"): _r("business.read", "cooperation", scope=True),
-    ("GET", f"{P}/admin/cooperations/{{intent_id}}"): _r("business.read", "cooperation", scope=True),
-    ("POST", f"{P}/admin/cooperations/{{intent_id}}/accept"): _r("business.write", "cooperation", scope=True),
-    ("POST", f"{P}/admin/cooperations/{{intent_id}}/reject"): _r("business.write", "cooperation", scope=True),
-    ("POST", f"{P}/admin/cooperations/{{intent_id}}/assist-status"): _r("business.write", "cooperation", scope=True),
+    ("GET", f"{P}/admin/cooperations"): _r("business.read", "cooperation", DataPolicy.SCOPE_AWARE),
+    ("GET", f"{P}/admin/cooperations/{{intent_id}}"): _r("business.read", "cooperation", DataPolicy.SCOPE_AWARE),
+    ("POST", f"{P}/admin/cooperations/{{intent_id}}/accept"): _r(
+        "business.write", "cooperation", DataPolicy.SCOPE_AWARE
+    ),
+    ("POST", f"{P}/admin/cooperations/{{intent_id}}/reject"): _r(
+        "business.write", "cooperation", DataPolicy.SCOPE_AWARE
+    ),
+    ("POST", f"{P}/admin/cooperations/{{intent_id}}/assist-status"): _r(
+        "business.write", "cooperation", DataPolicy.PLATFORM_ONLY
+    ),
     ("POST", f"{P}/admin/cooperations/{{intent_id}}/assist-transition"): _r(
-        "business.write", "cooperation", scope=True
+        "business.write", "cooperation", DataPolicy.PLATFORM_ONLY
     ),
     # ── 机构、资本、用户与认证审核 ──
-    ("GET", f"{P}/admin/institution-registrations"): _r("business.review", "institution_registration"),
+    ("GET", f"{P}/admin/institution-registrations"): _r(
+        "business.review", "institution_registration", DataPolicy.PLATFORM_ONLY
+    ),
     ("POST", f"{P}/admin/institution-registrations/{{institution_id}}/approve"): _r(
-        "business.review", "institution_registration"
+        "business.review", "institution_registration", DataPolicy.PLATFORM_ONLY
     ),
     ("POST", f"{P}/admin/institution-registrations/{{institution_id}}/reject"): _r(
-        "business.review", "institution_registration"
+        "business.review", "institution_registration", DataPolicy.PLATFORM_ONLY
     ),
-    ("GET", f"{P}/admin/institutions"): _r("business.read", "institution"),
-    ("POST", f"{P}/admin/institutions"): _r("business.write", "institution"),
-    ("POST", f"{P}/admin/institutions/import"): _r("business.write", "institution"),
-    ("GET", f"{P}/admin/institutions/{{institution_id}}"): _r("business.read", "institution"),
-    ("PATCH", f"{P}/admin/institutions/{{institution_id}}"): _r("business.write", "institution"),
-    ("DELETE", f"{P}/admin/institutions/{{institution_id}}"): _r("business.write", "institution"),
-    ("POST", f"{P}/admin/institutions/{{institution_id}}/online"): _r("business.write", "institution"),
-    ("POST", f"{P}/admin/institutions/{{institution_id}}/offline"): _r("business.write", "institution"),
-    ("GET", f"{P}/admin/users"): _r("business.read", "app_user"),
-    ("GET", f"{P}/admin/users/{{user_id}}"): _r("business.read", "app_user"),
-    ("GET", f"{P}/admin/certification-applications"): _r("business.review", "certification"),
-    ("GET", f"{P}/admin/organization-admin-applications"): _r("business.review", "org_admin_application"),
+    ("GET", f"{P}/admin/institutions"): _r("business.read", "institution", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/institutions"): _r("business.write", "institution", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/institutions/import"): _r("business.write", "institution", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/institutions/{{institution_id}}"): _r("business.read", "institution", DataPolicy.PLATFORM_ONLY),
+    ("PATCH", f"{P}/admin/institutions/{{institution_id}}"): _r(
+        "business.write", "institution", DataPolicy.PLATFORM_ONLY
+    ),
+    ("DELETE", f"{P}/admin/institutions/{{institution_id}}"): _r(
+        "business.write", "institution", DataPolicy.PLATFORM_ONLY
+    ),
+    ("POST", f"{P}/admin/institutions/{{institution_id}}/online"): _r(
+        "business.write", "institution", DataPolicy.PLATFORM_ONLY
+    ),
+    ("POST", f"{P}/admin/institutions/{{institution_id}}/offline"): _r(
+        "business.write", "institution", DataPolicy.PLATFORM_ONLY
+    ),
+    ("GET", f"{P}/admin/users"): _r("business.read", "app_user", DataPolicy.SCOPE_AWARE),
+    ("GET", f"{P}/admin/users/{{user_id}}"): _r("business.read", "app_user", DataPolicy.SCOPE_AWARE),
+    ("GET", f"{P}/admin/certification-applications"): _r("business.review", "certification", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/organization-admin-applications"): _r(
+        "business.review", "org_admin_application", DataPolicy.PLATFORM_ONLY
+    ),
     ("POST", f"{P}/admin/organization-admin-applications/{{application_id}}/approve"): _r(
-        "business.review", "org_admin_application"
+        "business.review", "org_admin_application", DataPolicy.PLATFORM_ONLY
     ),
     ("POST", f"{P}/admin/organization-admin-applications/{{application_id}}/reject"): _r(
-        "business.review", "org_admin_application"
+        "business.review", "org_admin_application", DataPolicy.PLATFORM_ONLY
     ),
-    ("GET", f"{P}/admin/organization-applications"): _r("business.review", "org_application"),
+    ("GET", f"{P}/admin/organization-applications"): _r("business.review", "org_application", DataPolicy.PLATFORM_ONLY),
     ("POST", f"{P}/admin/organization-applications/{{application_id}}/approve"): _r(
-        "business.review", "org_application"
+        "business.review", "org_application", DataPolicy.PLATFORM_ONLY
     ),
     ("POST", f"{P}/admin/organization-applications/{{application_id}}/reject"): _r(
-        "business.review", "org_application"
+        "business.review", "org_application", DataPolicy.PLATFORM_ONLY
     ),
-    ("GET", f"{P}/admin/organization-membership-applications"): _r("business.review", "org_membership_application"),
+    ("GET", f"{P}/admin/organization-membership-applications"): _r(
+        "business.review", "org_membership_application", DataPolicy.PLATFORM_ONLY
+    ),
     ("POST", f"{P}/admin/organization-membership-applications/{{application_id}}/approve"): _r(
-        "business.review", "org_membership_application"
+        "business.review", "org_membership_application", DataPolicy.PLATFORM_ONLY
     ),
     ("POST", f"{P}/admin/organization-membership-applications/{{application_id}}/reject"): _r(
-        "business.review", "org_membership_application"
+        "business.review", "org_membership_application", DataPolicy.PLATFORM_ONLY
     ),
     ("POST", f"{P}/admin/organization-memberships/{{membership_id}}/grant-admin"): _r(
-        "business.review", "org_membership"
+        "business.review", "org_membership", DataPolicy.PLATFORM_ONLY
     ),
     ("POST", f"{P}/admin/organization-memberships/{{membership_id}}/revoke-admin"): _r(
-        "business.review", "org_membership"
+        "business.review", "org_membership", DataPolicy.PLATFORM_ONLY
     ),
     # ── 内容生态治理 & 审计日志 ──
-    ("GET", f"{P}/admin/audit-logs"): _r("audit.read", "audit_log"),
-    ("GET", f"{P}/admin/moderation/summary"): _r("content.read", "content_moderation"),
-    ("GET", f"{P}/admin/moderation/records"): _r("content.read", "content_moderation"),
-    ("POST", f"{P}/admin/moderation/check"): _r("content.read", "content_moderation"),
-    ("GET", f"{P}/admin/moderation/sensitive-words"): _r("content.read", "sensitive_word"),
-    ("POST", f"{P}/admin/moderation/sensitive-words"): _r("content.write", "sensitive_word"),
-    ("PATCH", f"{P}/admin/moderation/sensitive-words/{{word_id}}"): _r("content.write", "sensitive_word"),
-    ("DELETE", f"{P}/admin/moderation/sensitive-words/{{word_id}}"): _r("content.write", "sensitive_word"),
-    ("GET", f"{P}/admin/reports"): _r("content.read", "content_report"),
-    ("POST", f"{P}/admin/reports/{{report_id}}/handle"): _r("content.review", "content_report"),
-    # ── 系统管理中心 ──
-    ("GET", f"{P}/admin/system/overview"): _r("system.overview.read", "system_overview"),
-    ("GET", f"{P}/admin/system/services"): _r("system.overview.read", "system_service"),
-    ("GET", f"{P}/admin/system/services/{{service_id}}"): _r("system.overview.read", "system_service"),
-    ("GET", f"{P}/admin/system/versions"): _r("system.version.read", "system_version"),
-    ("GET", f"{P}/admin/system/migrations"): _r("system.version.read", "system_migration"),
-    ("GET", f"{P}/admin/system/permissions"): _r("system.role.read", "admin_permission"),
-    ("GET", f"{P}/admin/system/roles"): _r("system.role.read", "admin_role"),
-    ("POST", f"{P}/admin/system/roles"): _r("system.role.create", "admin_role"),
-    ("PATCH", f"{P}/admin/system/roles/{{role_code}}"): _r(
-        "system.role.update", "admin_role", step_up="admin_role_update"
+    ("GET", f"{P}/admin/audit-logs"): _r("audit.read", "audit_log", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/moderation/summary"): _r("content.read", "content_moderation", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/moderation/records"): _r("content.read", "content_moderation", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/moderation/check"): _r("content.read", "content_moderation", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/moderation/sensitive-words"): _r("content.read", "sensitive_word", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/moderation/sensitive-words"): _r("content.write", "sensitive_word", DataPolicy.PLATFORM_ONLY),
+    ("PATCH", f"{P}/admin/moderation/sensitive-words/{{word_id}}"): _r(
+        "content.write", "sensitive_word", DataPolicy.PLATFORM_ONLY
     ),
-    ("GET", f"{P}/admin/system/administrators"): _r("system.admin.read", "admin_user"),
-    ("POST", f"{P}/admin/system/administrators"): _r("system.admin.grant", "admin_user", step_up="admin_grant"),
-    ("GET", f"{P}/admin/system/administrators/{{user_id}}"): _r("system.admin.read", "admin_user"),
+    ("DELETE", f"{P}/admin/moderation/sensitive-words/{{word_id}}"): _r(
+        "content.write", "sensitive_word", DataPolicy.PLATFORM_ONLY
+    ),
+    ("GET", f"{P}/admin/reports"): _r("content.read", "content_report", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/reports/{{report_id}}/handle"): _r(
+        "content.review", "content_report", DataPolicy.PLATFORM_ONLY
+    ),
+    # ── 系统管理中心 ──
+    ("GET", f"{P}/admin/system/overview"): _r("system.overview.read", "system_overview", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/system/services"): _r("system.overview.read", "system_service", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/system/services/{{service_id}}"): _r(
+        "system.overview.read", "system_service", DataPolicy.PLATFORM_ONLY
+    ),
+    ("GET", f"{P}/admin/system/versions"): _r("system.version.read", "system_version", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/system/migrations"): _r("system.version.read", "system_migration", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/system/permissions"): _r("system.role.read", "admin_permission", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/system/roles"): _r("system.role.read", "admin_role", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/system/roles"): _r("system.role.create", "admin_role", DataPolicy.PLATFORM_ONLY),
+    ("PATCH", f"{P}/admin/system/roles/{{role_code}}"): _r(
+        "system.role.update", "admin_role", DataPolicy.PLATFORM_ONLY, step_up="admin_role_update"
+    ),
+    ("GET", f"{P}/admin/system/administrators"): _r("system.admin.read", "admin_user", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/system/administrators"): _r(
+        "system.admin.grant", "admin_user", DataPolicy.PLATFORM_ONLY, step_up="admin_grant"
+    ),
+    ("GET", f"{P}/admin/system/administrators/{{user_id}}"): _r(
+        "system.admin.read", "admin_user", DataPolicy.PLATFORM_ONLY
+    ),
     ("PATCH", f"{P}/admin/system/administrators/{{user_id}}"): _r(
-        "system.admin.grant", "admin_user", step_up="admin_update"
+        "system.admin.grant", "admin_user", DataPolicy.PLATFORM_ONLY, step_up="admin_update"
     ),
     ("POST", f"{P}/admin/system/administrators/{{user_id}}/disable"): _r(
-        "system.admin.disable", "admin_user", step_up="admin_disable"
+        "system.admin.disable", "admin_user", DataPolicy.PLATFORM_ONLY, step_up="admin_disable"
     ),
     ("POST", f"{P}/admin/system/administrators/{{user_id}}/enable"): _r(
-        "system.admin.disable", "admin_user", step_up="admin_enable"
+        "system.admin.disable", "admin_user", DataPolicy.PLATFORM_ONLY, step_up="admin_enable"
     ),
     ("POST", f"{P}/admin/system/administrators/{{user_id}}/revoke-sessions"): _r(
-        "system.admin.session.revoke", "admin_user", step_up="admin_revoke_sessions"
+        "system.admin.session.revoke", "admin_user", DataPolicy.PLATFORM_ONLY, step_up="admin_revoke_sessions"
     ),
-    ("GET", f"{P}/admin/system/config"): _r("system.config.read", "platform_config"),
-    ("POST", f"{P}/admin/system/config/drafts"): _r("system.config.edit", "platform_config"),
-    ("PATCH", f"{P}/admin/system/config/drafts/{{draft_id}}"): _r("system.config.edit", "platform_config"),
+    ("GET", f"{P}/admin/system/config"): _r("system.config.read", "platform_config", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/system/config/drafts"): _r("system.config.edit", "platform_config", DataPolicy.PLATFORM_ONLY),
+    ("PATCH", f"{P}/admin/system/config/drafts/{{draft_id}}"): _r(
+        "system.config.edit", "platform_config", DataPolicy.PLATFORM_ONLY
+    ),
     ("POST", f"{P}/admin/system/config/drafts/{{draft_id}}/publish"): _r(
-        "system.config.publish", "platform_config", step_up="admin_config_publish"
+        "system.config.publish", "platform_config", DataPolicy.PLATFORM_ONLY, step_up="admin_config_publish"
     ),
     ("POST", f"{P}/admin/system/config/versions/{{version_id}}/rollback"): _r(
-        "system.config.publish", "platform_config", step_up="admin_config_rollback"
+        "system.config.publish", "platform_config", DataPolicy.PLATFORM_ONLY, step_up="admin_config_rollback"
     ),
-    ("GET", f"{P}/admin/system/integrations"): _r("system.integration.read", "integration"),
-    ("POST", f"{P}/admin/system/integrations/{{integration_id}}/check"): _r("system.integration.test", "integration"),
-    ("GET", f"{P}/admin/system/maintenance"): _r("system.config.read", "maintenance_notice"),
-    ("POST", f"{P}/admin/system/maintenance"): _r("system.config.edit", "maintenance_notice"),
-    ("PATCH", f"{P}/admin/system/maintenance/{{notice_id}}"): _r("system.config.edit", "maintenance_notice"),
+    ("GET", f"{P}/admin/system/integrations"): _r("system.integration.read", "integration", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/system/integrations/{{integration_id}}/check"): _r(
+        "system.integration.test", "integration", DataPolicy.PLATFORM_ONLY
+    ),
+    ("GET", f"{P}/admin/system/maintenance"): _r("system.config.read", "maintenance_notice", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/system/maintenance"): _r("system.config.edit", "maintenance_notice", DataPolicy.PLATFORM_ONLY),
+    ("PATCH", f"{P}/admin/system/maintenance/{{notice_id}}"): _r(
+        "system.config.edit", "maintenance_notice", DataPolicy.PLATFORM_ONLY
+    ),
     # ── AI 推荐运营中心 ──
-    ("GET", f"{P}/admin/ai/overview"): _r("ai.overview.read", "ai_overview"),
-    ("GET", f"{P}/admin/ai/funnel"): _r("ai.overview.read", "ai_funnel"),
-    ("GET", f"{P}/admin/ai/usage"): _r("ai.model.monitor", "ai_usage"),
-    ("GET", f"{P}/admin/ai/recommendations"): _r("ai.recommendation.read", "ai_recommendation"),
-    ("GET", f"{P}/admin/ai/recommendations/{{turn_id}}"): _r("ai.recommendation.detail", "ai_recommendation"),
-    ("GET", f"{P}/admin/ai/strategies"): _r("ai.strategy.read", "ai_strategy"),
-    ("POST", f"{P}/admin/ai/strategies"): _r("ai.strategy.edit", "ai_strategy"),
-    ("PATCH", f"{P}/admin/ai/strategies/{{strategy_id}}"): _r("ai.strategy.edit", "ai_strategy"),
-    ("POST", f"{P}/admin/ai/strategies/{{strategy_id}}/validate"): _r("ai.strategy.edit", "ai_strategy"),
+    ("GET", f"{P}/admin/ai/overview"): _r("ai.overview.read", "ai_overview", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/ai/funnel"): _r("ai.overview.read", "ai_funnel", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/ai/usage"): _r("ai.model.monitor", "ai_usage", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/ai/recommendations"): _r(
+        "ai.recommendation.read", "ai_recommendation", DataPolicy.PLATFORM_ONLY
+    ),
+    ("GET", f"{P}/admin/ai/recommendations/{{turn_id}}"): _r(
+        "ai.recommendation.detail", "ai_recommendation", DataPolicy.PLATFORM_ONLY
+    ),
+    ("GET", f"{P}/admin/ai/strategies"): _r("ai.strategy.read", "ai_strategy", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/ai/strategies"): _r("ai.strategy.edit", "ai_strategy", DataPolicy.PLATFORM_ONLY),
+    ("PATCH", f"{P}/admin/ai/strategies/{{strategy_id}}"): _r(
+        "ai.strategy.edit", "ai_strategy", DataPolicy.PLATFORM_ONLY
+    ),
+    ("POST", f"{P}/admin/ai/strategies/{{strategy_id}}/validate"): _r(
+        "ai.strategy.edit", "ai_strategy", DataPolicy.PLATFORM_ONLY
+    ),
     ("POST", f"{P}/admin/ai/strategies/{{strategy_id}}/publish"): _r(
-        "ai.strategy.publish", "ai_strategy", step_up="admin_ai_strategy_publish"
+        "ai.strategy.publish", "ai_strategy", DataPolicy.PLATFORM_ONLY, step_up="admin_ai_strategy_publish"
     ),
     ("POST", f"{P}/admin/ai/strategies/{{strategy_id}}/rollback"): _r(
-        "ai.strategy.rollback", "ai_strategy", step_up="admin_ai_strategy_rollback"
+        "ai.strategy.rollback", "ai_strategy", DataPolicy.PLATFORM_ONLY, step_up="admin_ai_strategy_rollback"
     ),
-    ("GET", f"{P}/admin/ai/taxonomy"): _r("ai.strategy.read", "ai_taxonomy"),
-    ("POST", f"{P}/admin/ai/taxonomy"): _r("ai.strategy.edit", "ai_taxonomy"),
-    ("PATCH", f"{P}/admin/ai/taxonomy/{{term_id}}"): _r("ai.strategy.edit", "ai_taxonomy"),
-    ("DELETE", f"{P}/admin/ai/taxonomy/{{term_id}}"): _r("ai.strategy.edit", "ai_taxonomy"),
-    ("POST", f"{P}/admin/ai/taxonomy/test"): _r("ai.strategy.read", "ai_taxonomy"),
+    ("GET", f"{P}/admin/ai/taxonomy"): _r("ai.strategy.read", "ai_taxonomy", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/ai/taxonomy"): _r("ai.strategy.edit", "ai_taxonomy", DataPolicy.PLATFORM_ONLY),
+    ("PATCH", f"{P}/admin/ai/taxonomy/{{term_id}}"): _r("ai.strategy.edit", "ai_taxonomy", DataPolicy.PLATFORM_ONLY),
+    ("DELETE", f"{P}/admin/ai/taxonomy/{{term_id}}"): _r("ai.strategy.edit", "ai_taxonomy", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/ai/taxonomy/test"): _r("ai.strategy.read", "ai_taxonomy", DataPolicy.PLATFORM_ONLY),
     ("POST", f"{P}/admin/ai/taxonomy/publish"): _r(
-        "ai.strategy.edit", "ai_taxonomy", step_up="admin_ai_taxonomy_publish"
+        "ai.strategy.edit", "ai_taxonomy", DataPolicy.PLATFORM_ONLY, step_up="admin_ai_taxonomy_publish"
     ),
-    ("GET", f"{P}/admin/ai/taxonomy/versions"): _r("ai.strategy.read", "ai_taxonomy"),
-    ("GET", f"{P}/admin/ai/taxonomy/diff"): _r("ai.strategy.read", "ai_taxonomy"),
+    ("GET", f"{P}/admin/ai/taxonomy/versions"): _r("ai.strategy.read", "ai_taxonomy", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/ai/taxonomy/diff"): _r("ai.strategy.read", "ai_taxonomy", DataPolicy.PLATFORM_ONLY),
     ("POST", f"{P}/admin/ai/taxonomy/versions/{{version_id}}/rollback"): _r(
-        "ai.strategy.rollback", "ai_taxonomy", step_up="admin_ai_taxonomy_rollback"
+        "ai.strategy.rollback", "ai_taxonomy", DataPolicy.PLATFORM_ONLY, step_up="admin_ai_taxonomy_rollback"
     ),
-    ("GET", f"{P}/admin/ai/lab/runs"): _r("ai.lab.execute", "ai_lab"),
-    ("POST", f"{P}/admin/ai/lab/runs"): _r("ai.lab.execute", "ai_lab"),
-    ("POST", f"{P}/admin/ai/lab/comparisons"): _r("ai.lab.execute", "ai_lab"),
-    ("GET", f"{P}/admin/ai/feedback"): _r("ai.feedback.read", "ai_feedback"),
-    ("POST", f"{P}/admin/ai/feedback/{{fb_id}}/handle"): _r("ai.feedback.handle", "ai_feedback"),
-    ("POST", f"{P}/admin/ai/feedback/{{fb_id}}/create-sample"): _r("ai.feedback.handle", "ai_eval_sample"),
-    ("GET", f"{P}/admin/ai/samples"): _r("ai.evaluation.execute", "ai_eval_sample"),
+    ("GET", f"{P}/admin/ai/lab/runs"): _r("ai.lab.execute", "ai_lab", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/ai/lab/runs"): _r("ai.lab.execute", "ai_lab", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/ai/lab/comparisons"): _r("ai.lab.execute", "ai_lab", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/ai/feedback"): _r("ai.feedback.read", "ai_feedback", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/ai/feedback/{{fb_id}}/handle"): _r(
+        "ai.feedback.handle", "ai_feedback", DataPolicy.PLATFORM_ONLY
+    ),
+    ("POST", f"{P}/admin/ai/feedback/{{fb_id}}/create-sample"): _r(
+        "ai.feedback.handle", "ai_eval_sample", DataPolicy.PLATFORM_ONLY
+    ),
+    ("GET", f"{P}/admin/ai/samples"): _r("ai.evaluation.execute", "ai_eval_sample", DataPolicy.PLATFORM_ONLY),
 }
 
 
@@ -338,19 +407,20 @@ def enforce_route_permission(ctx: AuthorizationContext | None, method: str, path
         code, _msg, status = TT_ADMIN_40301
         raise BizError(code, f"缺少所需操作权限: {rule.permission}", status)
 
-    if rule.data_scope_aware and ctx.data_scope == "org" and not ctx.is_super_admin and not ctx.organization_ids:
+    data_policy = rule.data_policy
+    allowed_scopes = {
+        DataPolicy.PLATFORM_ONLY: {"all"},
+        DataPolicy.ORGANIZATION_SCOPED: {"org"},
+        DataPolicy.SELF_SCOPED: {"self"},
+        DataPolicy.SCOPE_AWARE: {"all", "org", "self"},
+        DataPolicy.ADMIN_SELF: {"all", "org", "self"},
+    }
+    if ctx.data_scope not in allowed_scopes.get(data_policy, set()):
+        code, _msg, status = TT_ADMIN_40301
+        raise BizError(code, "当前管理员数据范围无权访问该接口", status)
+    if data_policy != DataPolicy.ADMIN_SELF and ctx.data_scope == "org" and not ctx.organization_ids:
         code, _msg, status = TT_ADMIN_40301
         raise BizError(code, "当前机构范围授权无效：未绑定活跃机构管理员身份", status)
-
-    if (
-        not rule.data_scope_aware
-        and rule.permission != SELF_PERMISSION
-        and rule.permission.startswith(("system.", "ai.", "audit.", "content."))
-        and not ctx.is_super_admin
-        and ctx.data_scope != "all"
-    ):
-        code, _msg, status = TT_ADMIN_40301
-        raise BizError(code, "该平台运营模块仅限平台全量范围管理员访问", status)
 
     return rule
 

@@ -31,15 +31,20 @@ def resolve_resource_scope(actor: dict[str, Any] | None) -> ResourceScope:
         return ResourceScope(user_id=0, data_scope="self", organization_ids=(), is_platform_wide=False)
 
     uid = int(actor.get("userId") or 0)
-    is_super = bool(actor.get("isSuperAdmin"))
-    data_scope = str(actor.get("dataScope") or ("all" if actor.get("isPlatformAdmin") else "")).strip()
+    data_scope = str(actor.get("dataScope") or "").strip()
 
     raw_orgs = actor.get("organizationIds") or actor.get("orgIds") or actor.get("organizationAdminOrgIds") or []
     org_ids = tuple(int(x) for x in raw_orgs if x is not None)
     if not org_ids and actor.get("orgId") is not None:
         org_ids = (int(actor["orgId"]),)
 
-    if is_super or data_scope == "all" or actor.get("isPlatformAdmin") is True:
+    if not data_scope:
+        if actor.get("isSuperAdmin") or actor.get("isPlatformAdmin") is True:
+            data_scope = "all"
+        elif org_ids:
+            data_scope = "org"
+
+    if data_scope == "all":
         return ResourceScope(
             user_id=uid,
             data_scope="all",
@@ -48,7 +53,7 @@ def resolve_resource_scope(actor: dict[str, Any] | None) -> ResourceScope:
             role_code=str(actor.get("roleCode") or ""),
         )
 
-    if data_scope == "org" or org_ids:
+    if data_scope == "org":
         return ResourceScope(
             user_id=uid,
             data_scope="org",
