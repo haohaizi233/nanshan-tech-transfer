@@ -70,18 +70,8 @@ def transfer_sec_env(migrated_db, monkeypatch):
         org_a_id = _make_user(cur, username=org_a_u, role_code="platform_operator", data_scope="org", org_id=org_a)
         org_b_id = _make_user(cur, username=org_b_u, role_code="platform_operator", data_scope="org", org_id=org_b)
         self_id = _make_user(cur, username=self_u, role_code="platform_operator", data_scope="self")
-        readonly_id = _make_user(cur, username=readonly_u, role_code="auditor", data_scope="all")
+        readonly_id = _make_user(cur, username=readonly_u, role_code="content_auditor", data_scope="all")
         normal_id = _make_user(cur, username=normal_u, role_code=None, data_scope=None)
-
-        # Grant business.read only to auditor role in case seed didn't include it
-        cur.execute(
-            """
-            INSERT INTO admin_role (role_code, name, permissions, status)
-            VALUES ('auditor', 'Auditor', '["business.read", "audit.read"]'::jsonb, 'active')
-            ON CONFLICT (role_code) DO UPDATE
-              SET permissions = '["business.read", "audit.read"]'::jsonb
-            """
-        )
 
         # Seed achievements, demand, cooperation_intent, and transfer_lead
         cur.execute(
