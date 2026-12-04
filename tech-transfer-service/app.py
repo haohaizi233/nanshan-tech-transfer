@@ -17,16 +17,15 @@ import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from config import assert_environment, settings
+from core.exception_handlers import configure_logging, register_exception_handlers
+from core.response import get_request_id, set_request_id
+from db import close_pool, get_cursor, init_pool
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-
-from config import assert_environment, settings
-from core.exception_handlers import configure_logging, register_exception_handlers
-from core.response import get_request_id, set_request_id
-from db import close_pool, get_cursor, init_pool
 from routes.achievement import router as achievement_router
 from routes.admin import router as admin_router
 from routes.admin_changes import router as admin_changes_router
@@ -50,6 +49,7 @@ from routes.perf import router as perf_router
 from routes.recommendation_ops import router as recommendation_ops_router
 from routes.search import router as search_router
 from routes.system_management import router as system_management_router
+from routes.transfer_ops import router as transfer_ops_router
 
 assert_environment()
 configure_logging()
@@ -222,6 +222,7 @@ app.include_router(membership_router)
 app.include_router(moderation_router)
 app.include_router(system_management_router)
 app.include_router(recommendation_ops_router)
+app.include_router(transfer_ops_router)
 # 服务间内部 API（nanshan-ai-agent 调用，X-AI-Service-Key 鉴权，不走用户 JWT）
 app.include_router(internal_ai_router)
 
@@ -649,9 +650,8 @@ def health_deps(request: Request):
 
 @app.get("/metrics", tags=["health"], summary="Prometheus 监控指标（需管理员或内部密钥）")
 def prometheus_metrics(request: Request):
-    from fastapi.responses import PlainTextResponse
-
     from core.observability import metrics
+    from fastapi.responses import PlainTextResponse
 
     _require_internal_diagnostics(request)
     return PlainTextResponse(
