@@ -322,8 +322,16 @@ def review_achievement(admin_user: dict, ach_id: int, body: dict, request_id=Non
         )
         if to_status == "published":
             from modules.ai.embedding_worker import enqueue_embedding_job
+            from modules.transfer_ops.match_worker import enqueue_match_task_for_publish
 
             enqueue_embedding_job(cur, "achievement", ach_id, trigger_source="approve")
+            enqueue_match_task_for_publish(
+                cur,
+                "achievement",
+                ach_id,
+                org_id=row.get("org_id"),
+                actor_user_id=row.get("owner_user_id") or admin_user.get("userId"),
+            )
 
     return {"status": to_status}
 
@@ -399,8 +407,16 @@ def review_demand(admin_user: dict, demand_id: int, body: dict, request_id=None)
         )
         if to_status == "published":
             from modules.ai.embedding_worker import enqueue_embedding_job
+            from modules.transfer_ops.match_worker import enqueue_match_task_for_publish
 
             enqueue_embedding_job(cur, "demand", demand_id, trigger_source="approve")
+            enqueue_match_task_for_publish(
+                cur,
+                "demand",
+                demand_id,
+                org_id=row.get("org_id"),
+                actor_user_id=row.get("owner_user_id") or admin_user.get("userId"),
+            )
 
     return {"status": to_status}
 

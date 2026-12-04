@@ -10,10 +10,11 @@ from typing import Any
 
 from psycopg2.errors import UniqueViolation
 
-from core.errors import bad_request, conflict
+from core.errors import bad_request, conflict, forbidden, not_found
 from core.resource_scope import build_scope_filter
 from db import get_cursor
 from modules.audit.service import record as audit_record
+from modules.notification.service import emit_notification
 from modules.transfer_ops.authz import (
     assert_lead_access,
     assert_manager_assignable,
@@ -478,6 +479,333 @@ def create_or_get_match_task(
     }
 
 
+def _format_match_task(row: dict[str, Any], *, include_results: bool = True) -> dict[str, Any]:
+    results = row.get("results_json")
+    if isinstance(results, str):
+        try:
+            results = json.loads(results)
+        except Exception:
+            results = []
+    if not isinstance(results, list):
+        results = []
+    payload = {
+        "id": row["id"],
+        "idempotencyKey": row["idempotency_key"],
+        "sourceType": row["source_type"],
+        "sourceId": row["source_id"],
+        "orgId": row.get("org_id"),
+        "actorUserId": row.get("actor_user_id"),
+        "status": row["status"],
+        "matchedCount": int(row.get("matched_count") or 0),
+        "attempts": int(row.get("attempts") or 0),
+        "maxAttempts": int(row.get("max_attempts") or 3),
+        "workerId": row.get("worker_id"),
+        "errorMessage": row.get("error_message"),
+        "startedAt": _iso(row.get("started_at")),
+        "completedAt": _iso(row.get("completed_at")),
+        "cancelledAt": _iso(row.get("cancelled_at")),
+        "createdAt": _iso(row.get("created_at")),
+        "updatedAt": _iso(row.get("updated_at")),
+    }
+    if include_results:
+        payload["results"] = results
+    return payload
+
+
+def list_match_tasks(args: dict[str, Any], scope_actor: dict[str, Any]) -> dict[str, Any]:
+    scope = resolve_transfer_scope(scope_actor)
+    page = max(1, int(args.get("page") or 1))
+    page_size = max(1, min(50, int(args.get("pageSize") or 20)))
+    scope_sql, scope_params = build_scope_filter(scope, "org_id", owner_column="actor_user_id")
+    where = [scope_sql]
+    params: list[Any] = list(scope_params)
+    if args.get("status"):
+        where.append("status = %s")
+        params.append(str(args["status"]).strip())
+    if args.get("sourceType"):
+        where.append("source_type = %s")
+        params.append(str(args["sourceType"]).strip())
+    where_sql = "WHERE " + " AND ".join(where)
+    with get_cursor() as cur:
+        cur.execute(f"SELECT COUNT(*) AS total FROM bidirectional_match_task {where_sql}", params)
+        total = int((cur.fetchone() or {}).get("total") or 0)
+        cur.execute(
+            f"SELECT * FROM bidirectional_match_task {where_sql} ORDER BY id DESC LIMIT %s OFFSET %s",
+            params + [page_size, (page - 1) * page_size],
+        )
+        rows = [_format_match_task(r) for r in (cur.fetchall() or [])]
+    return {"total": total, "page": page, "pageSize": page_size, "list": rows}
+
+
+def _assert_match_task_access(cur: Any, scope: Any, task_id: int, *, lock_for_update: bool = False) -> dict[str, Any]:
+    lock_sql = " FOR UPDATE" if lock_for_update else " FOR SHARE"
+    cur.execute(f"SELECT * FROM bidirectional_match_task WHERE id = %s{lock_sql}", (int(task_id),))
+    row = cur.fetchone()
+    if not row:
+        raise not_found("匹配任务不存在")
+    if scope.is_platform_wide:
+        return row
+    if scope.data_scope == "org":
+        if row.get("org_id") is None or int(row["org_id"]) not in scope.organization_ids:
+            raise forbidden("无权访问或操作其他机构的匹配任务")
+        return row
+    if row.get("actor_user_id") != scope.user_id:
+        raise forbidden("仅可访问或操作本人发起的匹配任务")
+    return row
+
+
+def get_match_task(actor: dict[str, Any], task_id: int) -> dict[str, Any]:
+    scope = resolve_transfer_scope(actor)
+    with get_cursor() as cur:
+        row = _assert_match_task_access(cur, scope, task_id)
+    return _format_match_task(row)
+
+
+def retry_match_task(actor: dict[str, Any], task_id: int, request_id: str | None = None) -> dict[str, Any]:
+    scope = resolve_transfer_scope(actor)
+    with get_cursor(commit=True) as cur:
+        row = _assert_match_task_access(cur, scope, task_id, lock_for_update=True)
+        if row["status"] == "running":
+            raise conflict("任务正在执行中，暂不可重试")
+        if row["status"] == "queued":
+            return _format_match_task(row)
+        cur.execute(
+            """
+            UPDATE bidirectional_match_task
+               SET status = 'queued',
+                   attempts = 0,
+                   next_retry_at = NULL,
+                   lease_expires_at = NULL,
+                   worker_id = NULL,
+                   error_message = NULL,
+                   cancelled_at = NULL,
+                   updated_at = NOW()
+             WHERE id = %s
+            RETURNING *
+            """,
+            (int(task_id),),
+        )
+        updated = cur.fetchone()
+        audit_record(
+            "transfer_match_task.retry",
+            "bidirectional_match_task",
+            resource_id=int(task_id),
+            actor_user_id=scope.user_id,
+            actor_user_no=actor.get("userNo", ""),
+            details={"from": row["status"], "to": "queued"},
+            request_id=request_id,
+            cur=cur,
+        )
+    return _format_match_task(updated)
+
+
+def cancel_match_task(actor: dict[str, Any], task_id: int, request_id: str | None = None) -> dict[str, Any]:
+    scope = resolve_transfer_scope(actor)
+    with get_cursor(commit=True) as cur:
+        row = _assert_match_task_access(cur, scope, task_id, lock_for_update=True)
+        if row["status"] in ("completed", "cancelled"):
+            raise conflict(f"当前状态 {row['status']} 不可取消")
+        cur.execute(
+            """
+            UPDATE bidirectional_match_task
+               SET status = 'cancelled',
+                   lease_expires_at = NULL,
+                   next_retry_at = NULL,
+                   cancelled_at = NOW(),
+                   updated_at = NOW()
+             WHERE id = %s
+            RETURNING *
+            """,
+            (int(task_id),),
+        )
+        updated = cur.fetchone()
+        audit_record(
+            "transfer_match_task.cancel",
+            "bidirectional_match_task",
+            resource_id=int(task_id),
+            actor_user_id=scope.user_id,
+            actor_user_no=actor.get("userNo", ""),
+            details={"from": row["status"], "to": "cancelled"},
+            request_id=request_id,
+            cur=cur,
+        )
+    return _format_match_task(updated)
+
+
+def assign_lead_manager(
+    actor: dict[str, Any],
+    lead_id: int,
+    body: dict[str, Any],
+    request_id: str | None = None,
+) -> dict[str, Any]:
+    if body.get("managerUserId") is None:
+        raise bad_request("必须提供 managerUserId")
+    scope = resolve_transfer_scope(actor)
+    with get_cursor(commit=True) as cur:
+        row = assert_lead_access(cur, scope, lead_id, lock_for_update=True)
+        manager_id = assert_manager_assignable(cur, scope, int(body["managerUserId"]), row.get("org_id"))
+        cur.execute(
+            """
+            UPDATE transfer_lead
+               SET manager_user_id = %s,
+                   version = version + 1,
+                   updated_at = NOW()
+             WHERE id = %s
+            RETURNING *
+            """,
+            (manager_id, int(lead_id)),
+        )
+        updated = cur.fetchone()
+        cur.execute(
+            """
+            INSERT INTO transfer_lead_followup (
+                lead_id, actor_user_id, note, from_stage, to_stage
+            )
+            VALUES (%s, %s, %s, %s, %s)
+            """,
+            (
+                int(lead_id),
+                scope.user_id,
+                f"指派技术经理人 #{manager_id}",
+                row["stage"],
+                row["stage"],
+            ),
+        )
+        audit_record(
+            "transfer_lead.assign_manager",
+            "transfer_lead",
+            resource_id=int(lead_id),
+            actor_user_id=scope.user_id,
+            actor_user_no=actor.get("userNo", ""),
+            details={"fromManager": row.get("manager_user_id"), "toManager": manager_id},
+            request_id=request_id,
+            cur=cur,
+        )
+        dispatch_transfer_notification(
+            cur,
+            manager_id,
+            alert_category="followup_reminder",
+            event_type="transfer_lead.assigned",
+            source_type="transfer_lead",
+            source_id=int(lead_id),
+            title="您有新的转化线索待跟进",
+            body=str(row.get("summary") or f"线索 #{lead_id}")[:200],
+            target_path="/admin/transfer-workbench",
+            event_key=f"transfer_lead.assigned:{lead_id}:{manager_id}:{updated['version']}",
+        )
+    return _format_lead(updated)
+
+
+def convert_lead_to_project(
+    actor: dict[str, Any],
+    lead_id: int,
+    body: dict[str, Any],
+    request_id: str | None = None,
+) -> dict[str, Any]:
+    scope = resolve_transfer_scope(actor)
+    with get_cursor(commit=True) as cur:
+        lead = assert_lead_access(cur, scope, lead_id, lock_for_update=True)
+        if lead["stage"] in ("closed_lost", "closed_won"):
+            raise conflict(f"已终结线索（{lead['stage']}）不可转为转化项目")
+
+        title = str(body.get("title") or lead.get("summary") or f"线索 #{lead_id} 转化项目").strip()[:200]
+        if not title:
+            raise bad_request("项目名称不能为空")
+
+        target_org_id = lead.get("org_id")
+        if body.get("orgId") is not None:
+            target_org_id = assert_org_writable(cur, scope, body.get("orgId"))
+        elif target_org_id is None and scope.data_scope == "org" and scope.organization_ids:
+            target_org_id = scope.organization_ids[0]
+
+        manager_id = assert_manager_assignable(
+            cur,
+            scope,
+            int(body.get("managerUserId") or lead.get("manager_user_id") or scope.user_id),
+            target_org_id,
+        )
+
+        coop_id = body.get("cooperationIntentId")
+        if coop_id is not None:
+            verify_linked_cooperation(cur, scope, int(coop_id))
+
+        ach_id = body.get("achievementId") if body.get("achievementId") is not None else lead.get("achievement_id")
+        dmd_id = body.get("demandId") if body.get("demandId") is not None else lead.get("demand_id")
+        if ach_id is not None:
+            verify_linked_content(cur, scope, "achievement", int(ach_id))
+        if dmd_id is not None:
+            verify_linked_content(cur, scope, "demand", int(dmd_id))
+
+        cur.execute(
+            """
+            INSERT INTO transfer_project (
+                lead_id, cooperation_intent_id, title, achievement_id, demand_id,
+                org_id, manager_user_id, status, contract_amount_wan, risk_level, risk_notes
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'initiated', %s, %s, %s)
+            RETURNING *
+            """,
+            (
+                int(lead_id),
+                coop_id,
+                title,
+                ach_id,
+                dmd_id,
+                target_org_id,
+                manager_id,
+                body.get("contractAmountWan"),
+                str(body.get("riskLevel") or "low"),
+                str(body.get("riskNotes") or "")[:1000],
+            ),
+        )
+        proj = cur.fetchone()
+
+        if lead["stage"] != "project_converted":
+            cur.execute(
+                """
+                UPDATE transfer_lead
+                   SET stage = 'project_converted',
+                       version = version + 1,
+                       updated_at = NOW()
+                 WHERE id = %s
+                """,
+                (int(lead_id),),
+            )
+            cur.execute(
+                """
+                INSERT INTO transfer_lead_followup (
+                    lead_id, actor_user_id, note, from_stage, to_stage
+                )
+                VALUES (%s, %s, %s, %s, 'project_converted')
+                """,
+                (int(lead_id), scope.user_id, f"已立项转化为项目 #{proj['id']}：{title}", lead["stage"]),
+            )
+
+        audit_record(
+            "transfer_lead.convert_project",
+            "transfer_project",
+            resource_id=proj["id"],
+            actor_user_id=scope.user_id,
+            actor_user_no=actor.get("userNo", ""),
+            details={"leadId": int(lead_id), "projectId": proj["id"], "title": title},
+            request_id=request_id,
+            cur=cur,
+        )
+        dispatch_transfer_notification(
+            cur,
+            manager_id,
+            alert_category="followup_reminder",
+            event_type="transfer_project.created",
+            source_type="transfer_project",
+            source_id=int(proj["id"]),
+            title="线索已转为转化项目",
+            body=title[:200],
+            target_path="/admin/transfer-workbench",
+            event_key=f"transfer_project.created:{proj['id']}:{manager_id}",
+        )
+    return _format_project(proj)
+
+
 def create_project(actor: dict[str, Any], body: dict[str, Any], request_id: str | None = None) -> dict[str, Any]:
     title = str(body.get("title") or "").strip()[:200]
     if not title:
@@ -626,6 +954,19 @@ def update_project_status(
             request_id=request_id,
             cur=cur,
         )
+        if updated.get("manager_user_id"):
+            dispatch_transfer_notification(
+                cur,
+                int(updated["manager_user_id"]),
+                alert_category="followup_reminder",
+                event_type="transfer_project.status",
+                source_type="transfer_project",
+                source_id=int(project_id),
+                title="转化项目状态已更新",
+                body=f"{updated['title']} 状态流转为 {to_status}"[:200],
+                target_path="/admin/transfer-workbench",
+                event_key=f"transfer_project.status:{project_id}:{to_status}",
+            )
     return _format_project(updated)
 
 
@@ -819,6 +1160,329 @@ def should_dispatch_notification(
             return False, "quiet_hours"
 
     return True, "allowed"
+
+
+def dispatch_transfer_notification(
+    cur: Any,
+    recipient_user_id: int,
+    *,
+    alert_category: str,
+    event_type: str,
+    source_type: str,
+    source_id: int,
+    title: str,
+    body: str | None = None,
+    target_path: str | None = None,
+    event_key: str,
+    current_hour: int | None = None,
+) -> tuple[bool, str]:
+    """真实业务提醒入口：读取通知偏好、当日发送量与去重键，通过门控后写入站内通知箱。"""
+    uid = int(recipient_user_id)
+    cur.execute(
+        """
+        SELECT allow_match_alerts, allow_followup_reminders, daily_cap, quiet_hours_start, quiet_hours_end
+          FROM notification_preference
+         WHERE user_id = %s
+        """,
+        (uid,),
+    )
+    pref_row = cur.fetchone()
+    pref: dict[str, Any] = (
+        dict(pref_row)
+        if pref_row
+        else {
+            "allow_match_alerts": True,
+            "allow_followup_reminders": True,
+            "daily_cap": 10,
+            "quiet_hours_start": None,
+            "quiet_hours_end": None,
+        }
+    )
+
+    cur.execute(
+        """
+        SELECT COUNT(*) AS c
+          FROM notification_inbox
+         WHERE recipient_user_id = %s
+           AND occurred_at >= DATE_TRUNC('day', NOW())
+        """,
+        (uid,),
+    )
+    sent_today = int((cur.fetchone() or {}).get("c") or 0)
+
+    cur.execute(
+        "SELECT 1 FROM notification_inbox WHERE dedupe_key = %s LIMIT 1",
+        (event_key,),
+    )
+    dedup_keys = {event_key} if cur.fetchone() else set()
+
+    hour = current_hour if current_hour is not None else datetime.now(UTC).hour
+    allowed, reason = should_dispatch_notification(
+        pref,
+        category=alert_category,
+        sent_today=sent_today,
+        dedup_keys=dedup_keys,
+        event_key=event_key,
+        current_hour=hour,
+    )
+    if not allowed:
+        return False, reason
+
+    res = emit_notification(
+        cur,
+        recipient_user_id=uid,
+        category="cooperation",
+        event_type=event_type,
+        source_type=source_type,
+        source_id=int(source_id),
+        title=title,
+        body=body,
+        target_path=target_path,
+        dedupe_key=event_key,
+    )
+    if res.get("created"):
+        return True, "dispatched"
+    return False, "duplicate_event"
+
+
+def _format_notification_preference(user_id: int, row: dict[str, Any] | None) -> dict[str, Any]:
+    if not row:
+        return {
+            "userId": int(user_id),
+            "allowMatchAlerts": True,
+            "allowFollowupReminders": True,
+            "dailyCap": 10,
+            "quietHoursStart": None,
+            "quietHoursEnd": None,
+            "updatedAt": None,
+        }
+    return {
+        "userId": int(row["user_id"]),
+        "allowMatchAlerts": bool(row.get("allow_match_alerts", True)),
+        "allowFollowupReminders": bool(row.get("allow_followup_reminders", True)),
+        "dailyCap": int(row.get("daily_cap") if row.get("daily_cap") is not None else 10),
+        "quietHoursStart": row.get("quiet_hours_start"),
+        "quietHoursEnd": row.get("quiet_hours_end"),
+        "updatedAt": _iso(row.get("updated_at")),
+    }
+
+
+def get_notification_preference(actor: dict[str, Any]) -> dict[str, Any]:
+    scope = resolve_transfer_scope(actor)
+    with get_cursor() as cur:
+        cur.execute("SELECT * FROM notification_preference WHERE user_id = %s", (scope.user_id,))
+        row = cur.fetchone()
+    return _format_notification_preference(scope.user_id, row)
+
+
+def update_notification_preference(actor: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    scope = resolve_transfer_scope(actor)
+    allow_match = bool(body.get("allowMatchAlerts", True))
+    allow_followup = bool(body.get("allowFollowupReminders", True))
+    daily_cap = max(0, min(200, int(body.get("dailyCap") if body.get("dailyCap") is not None else 10)))
+    q_start = body.get("quietHoursStart")
+    q_end = body.get("quietHoursEnd")
+    if q_start is not None:
+        q_start = int(q_start)
+        if not (0 <= q_start <= 23):
+            raise bad_request("quietHoursStart 必须在 0-23 之间")
+    if q_end is not None:
+        q_end = int(q_end)
+        if not (0 <= q_end <= 23):
+            raise bad_request("quietHoursEnd 必须在 0-23 之间")
+
+    with get_cursor(commit=True) as cur:
+        cur.execute(
+            """
+            INSERT INTO notification_preference (
+                user_id, allow_match_alerts, allow_followup_reminders,
+                daily_cap, quiet_hours_start, quiet_hours_end, updated_at
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, NOW())
+            ON CONFLICT (user_id) DO UPDATE SET
+                allow_match_alerts = EXCLUDED.allow_match_alerts,
+                allow_followup_reminders = EXCLUDED.allow_followup_reminders,
+                daily_cap = EXCLUDED.daily_cap,
+                quiet_hours_start = EXCLUDED.quiet_hours_start,
+                quiet_hours_end = EXCLUDED.quiet_hours_end,
+                updated_at = NOW()
+            RETURNING *
+            """,
+            (scope.user_id, allow_match, allow_followup, daily_cap, q_start, q_end),
+        )
+        row = cur.fetchone()
+    return _format_notification_preference(scope.user_id, row)
+
+
+def _table_available(cur: Any, table_name: str) -> bool:
+    cur.execute("SELECT to_regclass(%s) AS rel", (table_name,))
+    row = cur.fetchone()
+    return bool(row and row.get("rel"))
+
+
+def get_transfer_funnel(scope_actor: dict[str, Any]) -> dict[str, Any]:
+    """真实数据库查询全链路转化漏斗（曝光→点击→线索→合作意向→项目→成单），无占位零值。"""
+    scope = resolve_transfer_scope(scope_actor)
+    lead_sql, lead_params = build_scope_filter(scope, "org_id", owner_column="manager_user_id")
+    proj_sql, proj_params = build_scope_filter(scope, "org_id", owner_column="manager_user_id")
+
+    data_sources: dict[str, str] = {}
+    exposures = 0
+    ai_exposures = 0
+    clicks = 0
+    ai_clicks = 0
+    cooperations = 0
+    ai_cooperations = 0
+
+    with get_cursor() as cur:
+        # 1. 曝光：ai_recommendation_impression
+        if _table_available(cur, "ai_recommendation_impression"):
+            data_sources["exposure"] = "available"
+            if scope.is_platform_wide:
+                cur.execute("SELECT COUNT(*) AS c FROM ai_recommendation_impression")
+                exposures = int((cur.fetchone() or {}).get("c") or 0)
+            elif scope.data_scope == "org" and scope.organization_ids:
+                cur.execute(
+                    """
+                    SELECT COUNT(*) AS c
+                      FROM ai_recommendation_impression i
+                      LEFT JOIN achievement a ON i.target_type = 'achievement' AND i.target_id = a.id
+                      LEFT JOIN demand d ON i.target_type = 'demand' AND i.target_id = d.id
+                     WHERE COALESCE(a.org_id, d.org_id) = ANY(%s)
+                    """,
+                    (list(scope.organization_ids),),
+                )
+                exposures = int((cur.fetchone() or {}).get("c") or 0)
+            else:
+                cur.execute(
+                    "SELECT COUNT(*) AS c FROM ai_recommendation_impression WHERE user_id = %s",
+                    (scope.user_id,),
+                )
+                exposures = int((cur.fetchone() or {}).get("c") or 0)
+            ai_exposures = exposures
+        else:
+            data_sources["exposure"] = "unavailable"
+
+        # 2. 点击：product_event (event_name = 'ai_result_clicked')
+        if _table_available(cur, "product_event"):
+            data_sources["click"] = "available"
+            if scope.is_platform_wide:
+                cur.execute("SELECT COUNT(*) AS c FROM product_event WHERE event_name = 'ai_result_clicked'")
+                clicks = int((cur.fetchone() or {}).get("c") or 0)
+            elif scope.data_scope == "org" and scope.organization_ids:
+                cur.execute(
+                    """
+                    SELECT COUNT(*) AS c
+                      FROM product_event e
+                      LEFT JOIN achievement a ON e.target_type = 'achievement' AND e.target_id = a.id
+                      LEFT JOIN demand d ON e.target_type = 'demand' AND e.target_id = d.id
+                     WHERE e.event_name = 'ai_result_clicked'
+                       AND COALESCE(a.org_id, d.org_id) = ANY(%s)
+                    """,
+                    (list(scope.organization_ids),),
+                )
+                clicks = int((cur.fetchone() or {}).get("c") or 0)
+            else:
+                cur.execute(
+                    "SELECT COUNT(*) AS c FROM product_event WHERE event_name = 'ai_result_clicked' AND actor_user_id = %s",
+                    (scope.user_id,),
+                )
+                clicks = int((cur.fetchone() or {}).get("c") or 0)
+            ai_clicks = clicks
+        else:
+            data_sources["click"] = "unavailable"
+
+        # 3. 线索：transfer_lead
+        data_sources["lead"] = "available"
+        cur.execute(f"SELECT COUNT(*) AS c FROM transfer_lead WHERE {lead_sql}", lead_params)
+        leads = int((cur.fetchone() or {}).get("c") or 0)
+        cur.execute(
+            f"SELECT COUNT(*) AS c FROM transfer_lead WHERE {lead_sql} AND recommendation_id IS NOT NULL",
+            lead_params,
+        )
+        ai_leads = int((cur.fetchone() or {}).get("c") or 0)
+        cur.execute(
+            f"SELECT COUNT(*) AS c FROM transfer_lead WHERE {lead_sql} AND stage = 'closed_won'",
+            lead_params,
+        )
+        won = int((cur.fetchone() or {}).get("c") or 0)
+        cur.execute(
+            f"SELECT COUNT(*) AS c FROM transfer_lead WHERE {lead_sql} AND stage = 'closed_won' AND recommendation_id IS NOT NULL",
+            lead_params,
+        )
+        ai_won = int((cur.fetchone() or {}).get("c") or 0)
+
+        # 4. 合作意向：cooperation_intent
+        data_sources["cooperation"] = "available"
+        has_attr = _table_available(cur, "ai_cooperation_attribution")
+        attr_join = "LEFT JOIN ai_cooperation_attribution aca ON aca.cooperation_id = ci.id" if has_attr else ""
+        attr_sel = "COUNT(DISTINCT aca.cooperation_id) AS ai_c" if has_attr else "0 AS ai_c"
+        if scope.is_platform_wide:
+            cur.execute(f"SELECT COUNT(*) AS c, {attr_sel} FROM cooperation_intent ci {attr_join}")
+        elif scope.data_scope == "org" and scope.organization_ids:
+            cur.execute(
+                f"""
+                SELECT COUNT(*) AS c, {attr_sel}
+                  FROM cooperation_intent ci
+                  LEFT JOIN achievement a ON ci.target_type = 'achievement' AND ci.target_id = a.id
+                  LEFT JOIN demand d ON ci.target_type = 'demand' AND ci.target_id = d.id
+                  {attr_join}
+                 WHERE COALESCE(ci.target_org_id, a.org_id, d.org_id) = ANY(%s)
+                """,
+                (list(scope.organization_ids),),
+            )
+        else:
+            cur.execute(
+                f"""
+                SELECT COUNT(*) AS c, {attr_sel}
+                  FROM cooperation_intent ci
+                  {attr_join}
+                 WHERE ci.initiator_user_id = %s
+                    OR ci.target_owner_user_id = %s
+                    OR ci.handled_by_user_id = %s
+                """,
+                (scope.user_id, scope.user_id, scope.user_id),
+            )
+        coop_row = cur.fetchone() or {}
+        cooperations = int(coop_row.get("c") or 0)
+        ai_cooperations = int(coop_row.get("ai_c") or 0)
+
+        # 5. 转化项目：transfer_project
+        data_sources["project"] = "available"
+        cur.execute(f"SELECT COUNT(*) AS c FROM transfer_project WHERE {proj_sql}", proj_params)
+        projects = int((cur.fetchone() or {}).get("c") or 0)
+        cur.execute(
+            f"""
+            SELECT COUNT(*) AS c
+              FROM transfer_project p
+              JOIN transfer_lead l ON l.id = p.lead_id
+             WHERE ({proj_sql})
+               AND l.recommendation_id IS NOT NULL
+            """.replace("org_id", "p.org_id").replace("manager_user_id", "p.manager_user_id"),
+            proj_params,
+        )
+        ai_projects = int((cur.fetchone() or {}).get("c") or 0)
+
+    funnel = compute_transfer_funnel(
+        {
+            "exposure": exposures,
+            "click": clicks,
+            "lead": leads,
+            "cooperation": cooperations,
+            "project": projects,
+            "closed_won": won,
+        },
+        ai_attributed_counts={
+            "exposure": ai_exposures,
+            "click": ai_clicks,
+            "lead": ai_leads,
+            "cooperation": ai_cooperations,
+            "project": ai_projects,
+            "closed_won": ai_won,
+        },
+    )
+    funnel["dataSources"] = data_sources
+    return funnel
 
 
 def compute_transfer_funnel(

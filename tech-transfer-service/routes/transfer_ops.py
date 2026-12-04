@@ -8,26 +8,32 @@ from fastapi import APIRouter, Body, Depends, Request
 
 from config import settings
 from core.middleware import transfer_ops_identity
-from core.resource_scope import build_scope_filter, resolve_resource_scope
 from core.response import get_request_id, success
-from db import get_cursor
 from modules.transfer_ops.service import (
     add_project_milestone,
+    assign_lead_manager,
     assign_project_manager,
-    compute_transfer_funnel,
+    cancel_match_task,
+    convert_lead_to_project,
     create_lead,
     create_or_get_match_task,
     create_project,
     delete_milestone,
     get_lead,
+    get_match_task,
+    get_notification_preference,
     get_project,
+    get_transfer_funnel,
     list_lead_followups,
     list_leads,
+    list_match_tasks,
     list_overdue_leads,
     list_project_milestones,
     list_projects,
+    retry_match_task,
     transition_lead,
     update_milestone_status,
+    update_notification_preference,
     update_project_status,
 )
 
@@ -68,6 +74,29 @@ def route_transition_lead(
     return success(transition_lead(scope, lead_id, body, get_request_id()), "线索阶段已更新")
 
 
+@router.post("/leads/{lead_id}/assign")
+def route_assign_lead_manager(
+    lead_id: int,
+    body: dict[str, Any] = Body(...),
+    scope: dict = Depends(transfer_ops_identity),
+):
+    return success(assign_lead_manager(scope, lead_id, body, get_request_id()), "线索负责人已更新")
+
+
+@router.post("/leads/{lead_id}/convert-project")
+def route_convert_lead_to_project(
+    lead_id: int,
+    body: dict[str, Any] = Body(default={}),
+    scope: dict = Depends(transfer_ops_identity),
+):
+    return success(convert_lead_to_project(scope, lead_id, body, get_request_id()), "线索已转为转化项目")
+
+
+@router.get("/matches/tasks")
+def route_list_match_tasks(request: Request, scope: dict = Depends(transfer_ops_identity)):
+    return success(list_match_tasks(dict(request.query_params), scope))
+
+
 @router.post("/matches/tasks")
 def route_create_match_task(body: dict[str, Any] = Body(...), scope: dict = Depends(transfer_ops_identity)):
     return success(
@@ -80,6 +109,21 @@ def route_create_match_task(body: dict[str, Any] = Body(...), scope: dict = Depe
         ),
         "匹配任务已受理",
     )
+
+
+@router.get("/matches/tasks/{task_id}")
+def route_get_match_task(task_id: int, scope: dict = Depends(transfer_ops_identity)):
+    return success(get_match_task(scope, task_id))
+
+
+@router.post("/matches/tasks/{task_id}/retry")
+def route_retry_match_task(task_id: int, scope: dict = Depends(transfer_ops_identity)):
+    return success(retry_match_task(scope, task_id, get_request_id()), "匹配任务已重新入队")
+
+
+@router.post("/matches/tasks/{task_id}/cancel")
+def route_cancel_match_task(task_id: int, scope: dict = Depends(transfer_ops_identity)):
+    return success(cancel_match_task(scope, task_id, get_request_id()), "匹配任务已取消")
 
 
 @router.get("/projects")
@@ -152,38 +196,19 @@ def route_delete_milestone(milestone_id: int, scope: dict = Depends(transfer_ops
     return success(delete_milestone(scope, milestone_id, get_request_id()), "里程碑已删除")
 
 
+@router.get("/notification-preferences")
+def route_get_notification_preference(scope: dict = Depends(transfer_ops_identity)):
+    return success(get_notification_preference(scope))
+
+
+@router.put("/notification-preferences")
+def route_update_notification_preference(
+    body: dict[str, Any] = Body(...),
+    scope: dict = Depends(transfer_ops_identity),
+):
+    return success(update_notification_preference(scope, body), "提醒偏好已保存")
+
+
 @router.get("/funnel")
 def route_transfer_funnel(scope: dict = Depends(transfer_ops_identity)):
-    res_scope = resolve_resource_scope(scope)
-    lead_sql, lead_params = build_scope_filter(res_scope, "org_id", owner_column="manager_user_id")
-    proj_sql, proj_params = build_scope_filter(res_scope, "org_id", owner_column="manager_user_id")
-    with get_cursor() as cur:
-        cur.execute(f"SELECT COUNT(*) AS c FROM transfer_lead WHERE {lead_sql}", lead_params)
-        leads = int((cur.fetchone() or {}).get("c") or 0)
-        cur.execute(
-            f"SELECT COUNT(*) AS c FROM transfer_lead WHERE {lead_sql} AND recommendation_id IS NOT NULL",
-            lead_params,
-        )
-        ai_leads = int((cur.fetchone() or {}).get("c") or 0)
-        cur.execute(
-            f"SELECT COUNT(*) AS c FROM transfer_lead WHERE {lead_sql} AND stage = 'closed_won'",
-            lead_params,
-        )
-        won = int((cur.fetchone() or {}).get("c") or 0)
-        cur.execute(f"SELECT COUNT(*) AS c FROM transfer_project WHERE {proj_sql}", proj_params)
-        projects = int((cur.fetchone() or {}).get("c") or 0)
-        cur.execute("SELECT COUNT(*) AS c FROM cooperation_intent")
-        cooperations = int((cur.fetchone() or {}).get("c") or 0)
-    return success(
-        compute_transfer_funnel(
-            {
-                "exposure": 0,
-                "click": 0,
-                "lead": leads,
-                "cooperation": cooperations,
-                "project": projects,
-                "closed_won": won,
-            },
-            ai_attributed_counts={"lead": ai_leads},
-        )
-    )
+    return success(get_transfer_funnel(scope))

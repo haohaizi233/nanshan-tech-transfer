@@ -400,8 +400,32 @@ ADMIN_ROUTE_PERMISSIONS: dict[tuple[str, str], PermissionRule] = {
     ("POST", f"{P}/admin/transfer-ops/leads/{{lead_id}}/transition"): _r(
         "business.write", "transfer_lead", DataPolicy.SCOPE_AWARE
     ),
+    ("POST", f"{P}/admin/transfer-ops/leads/{{lead_id}}/assign"): _r(
+        "business.write", "transfer_lead", DataPolicy.SCOPE_AWARE
+    ),
+    ("POST", f"{P}/admin/transfer-ops/leads/{{lead_id}}/convert-project"): _r(
+        "business.write", "transfer_project", DataPolicy.SCOPE_AWARE
+    ),
+    ("GET", f"{P}/admin/transfer-ops/matches/tasks"): _r(
+        "business.read", "bidirectional_match", DataPolicy.SCOPE_AWARE
+    ),
     ("POST", f"{P}/admin/transfer-ops/matches/tasks"): _r(
         "business.write", "bidirectional_match", DataPolicy.SCOPE_AWARE
+    ),
+    ("GET", f"{P}/admin/transfer-ops/matches/tasks/{{task_id}}"): _r(
+        "business.read", "bidirectional_match", DataPolicy.SCOPE_AWARE
+    ),
+    ("POST", f"{P}/admin/transfer-ops/matches/tasks/{{task_id}}/retry"): _r(
+        "business.write", "bidirectional_match", DataPolicy.SCOPE_AWARE
+    ),
+    ("POST", f"{P}/admin/transfer-ops/matches/tasks/{{task_id}}/cancel"): _r(
+        "business.write", "bidirectional_match", DataPolicy.SCOPE_AWARE
+    ),
+    ("GET", f"{P}/admin/transfer-ops/notification-preferences"): _r(
+        "business.read", "notification_preference", DataPolicy.SCOPE_AWARE
+    ),
+    ("PUT", f"{P}/admin/transfer-ops/notification-preferences"): _r(
+        "business.write", "notification_preference", DataPolicy.SCOPE_AWARE
     ),
     ("GET", f"{P}/admin/transfer-ops/projects"): _r("business.read", "transfer_project", DataPolicy.SCOPE_AWARE),
     ("POST", f"{P}/admin/transfer-ops/projects"): _r("business.write", "transfer_project", DataPolicy.SCOPE_AWARE),

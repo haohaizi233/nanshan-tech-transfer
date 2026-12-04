@@ -54,6 +54,11 @@ const menuList = [
     icon: 'cooperation'
   },
   {
+    name: '技术经理工作台',
+    path: '/admin/transfer-workbench',
+    icon: 'cooperation'
+  },
+  {
     name: '资本对接管理',
     path: '/admin/capital',
     icon: 'capital'

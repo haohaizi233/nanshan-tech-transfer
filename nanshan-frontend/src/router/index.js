@@ -309,6 +309,12 @@ const routes = [
         name: 'knowledge-graph',
         component: () => import('../views/admin/KnowledgeGraphView.vue'),
         meta: { parent: '系统管理', title: '科技知识图谱' }
+      },
+      {
+        path: 'transfer-workbench',
+        name: 'transfer-workbench',
+        component: () => import('../views/admin/TransferWorkbenchView.vue'),
+        meta: { parent: '合作对接管理', title: '技术经理工作台' }
       }
     ]
   },

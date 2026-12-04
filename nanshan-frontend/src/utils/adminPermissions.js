@@ -19,6 +19,7 @@ export const MENU_PERMISSIONS = {
   '/admin/logs': 'audit.read',
   '/admin/security': '__admin_self__',
   '/admin/knowledge-graph': 'business.read',
+  '/admin/transfer-workbench': 'business.read',
 }
 
 export const SUBROUTE_PERMISSIONS = {
@@ -49,6 +50,7 @@ const platformPages = new Set([
 ])
 const legacyOrgPages = new Set([
   '/admin/achievements', '/admin/requirements', '/admin/cooperation', '/admin/users', '/admin/security',
+  '/admin/transfer-workbench',
 ])
 
 export function firstAccessibleChild(path, ctx) {
