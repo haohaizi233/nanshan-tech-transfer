@@ -311,18 +311,18 @@ def _search(route, request, target_ids=None):
 
     if target_ids is None and getattr(strategy, "retrieval_engine", "legacy") == "hybrid_v1":
         from app.services.embedding_service import DeterministicHashEmbeddingProvider
-        from app.services.hybrid_retrieval import HybridRetrievalEngine
+        from app.services.hybrid_retrieval import HybridRetrievalEngine, RecallHit
 
         provider = DeterministicHashEmbeddingProvider(model_version=strategy.embedding_model)
         pool_by_id = {int(item["id"]): dict(item) for item in base_items if item.get("id") is not None}
 
         if strategy.enable_vector_channel:
             try:
-                from app.database import get_cursor as _agent_cursor
+                from app.database import get_db as _agent_db
                 from app.services.pgvector_retrieval import query_pgvector_nearest
 
                 q_vec = provider.embed(" ".join(route.keywords) or request.message)
-                with _agent_cursor() as cur:
+                with _agent_db() as conn, conn.cursor() as cur:
                     vec_hits, _used_pgvec = query_pgvector_nearest(
                         cur,
                         entity_type=entity_type,
@@ -355,6 +355,58 @@ def _search(route, request, target_ids=None):
             except Exception:
                 pass
 
+        graph_recall_hits: list[RecallHit] = []
+        if getattr(strategy, "enable_graph_channel", False) and pool_by_id:
+            try:
+                from app.database import get_db as _agent_db
+                from app.services.graph_retrieval import query_graph_augmented_recall
+
+                seed_ids = list(pool_by_id.keys())[:10]
+                with _agent_db() as conn, conn.cursor() as cur:
+                    g_rows, _used_graph = query_graph_augmented_recall(
+                        cur,
+                        entity_type=entity_type,
+                        seed_ids=seed_ids,
+                        max_hops=2,
+                        limit=strategy.candidate_limit,
+                    )
+                missing_g = [r["entityId"] for r in g_rows if r["entityId"] not in pool_by_id]
+                if missing_g:
+                    g_common = {**common, "target_ids": missing_g, "limit": len(missing_g)}
+                    extra_g = (
+                        search_achievements(
+                            **g_common,
+                            min_price_wan=route.min_price_wan,
+                            max_price_wan=route.max_price_wan,
+                            min_maturity=route.min_maturity,
+                        )
+                        if entity_type == "achievement"
+                        else search_demands(
+                            **g_common,
+                            region=route.region,
+                            min_budget_wan=route.min_budget_wan,
+                            max_budget_wan=route.max_budget_wan,
+                            coop_modes=route.coop_modes,
+                        )
+                    )
+                    for item in extra_g:
+                        if item.get("id") is not None:
+                            pool_by_id[int(item["id"])] = dict(item)
+                for rank_idx, gr in enumerate(g_rows, start=1):
+                    eid = int(gr["entityId"])
+                    if eid in pool_by_id:
+                        graph_recall_hits.append(
+                            RecallHit(
+                                item_id=eid,
+                                channel="graph",
+                                raw_score=float(gr["graphScore"]),
+                                rank=rank_idx,
+                                reason=f"知识图谱{gr['minHop']}跳关联(分={gr['graphScore']})",
+                            )
+                        )
+            except Exception:
+                graph_recall_hits = []
+
         engine = HybridRetrievalEngine(embedding_provider=provider)
         hybrid_out = engine.search(
             entity_type=entity_type,
@@ -363,6 +415,7 @@ def _search(route, request, target_ids=None):
             keywords=route.keywords,
             constraints=constraints,
             top_k=strategy.candidate_limit,
+            graph_hits=graph_recall_hits or None,
         )
         enriched: list[dict] = []
         for entry in hybrid_out.get("results") or []:

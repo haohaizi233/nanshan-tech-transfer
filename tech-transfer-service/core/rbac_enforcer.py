@@ -452,9 +452,17 @@ ADMIN_ROUTE_PERMISSIONS: dict[tuple[str, str], PermissionRule] = {
     ),
     ("GET", f"{P}/admin/transfer-ops/funnel"): _r("business.read", "transfer_funnel", DataPolicy.SCOPE_AWARE),
     # ── P8 Knowledge Graph ────────────────────────────────────
+    ("POST", f"{P}/admin/knowledge-graph/build"): _r("business.write", "knowledge_graph", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/knowledge-graph/entities/search"): _r(
+        "business.read", "knowledge_graph", DataPolicy.PLATFORM_ONLY
+    ),
     ("POST", f"{P}/admin/knowledge-graph/aliases"): _r("business.write", "knowledge_graph", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/knowledge-graph/edges"): _r("business.read", "knowledge_graph", DataPolicy.PLATFORM_ONLY),
     ("POST", f"{P}/admin/knowledge-graph/edges"): _r("business.write", "knowledge_graph", DataPolicy.PLATFORM_ONLY),
     ("POST", f"{P}/admin/knowledge-graph/edges/{{edge_id}}/review"): _r(
+        "business.review", "knowledge_graph", DataPolicy.PLATFORM_ONLY
+    ),
+    ("POST", f"{P}/admin/knowledge-graph/edges/{{edge_id}}/revoke"): _r(
         "business.review", "knowledge_graph", DataPolicy.PLATFORM_ONLY
     ),
     ("GET", f"{P}/admin/knowledge-graph/subgraph"): _r("business.read", "knowledge_graph", DataPolicy.PLATFORM_ONLY),

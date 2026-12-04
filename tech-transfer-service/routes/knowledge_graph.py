@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query, Request
 
 from config import settings
 from core.middleware import backend_identity
@@ -12,8 +12,12 @@ from core.response import get_request_id, success
 from db import get_cursor
 from modules.knowledge_graph.service import (
     build_industry_intelligence,
+    build_knowledge_graph_from_db,
+    list_relation_edges,
     query_subgraph_db,
     review_relation_edge,
+    revoke_relation_edge,
+    search_kg_entities,
     upsert_entity_alias,
     upsert_relation_edge,
 )
@@ -21,14 +25,34 @@ from modules.knowledge_graph.service import (
 router = APIRouter(prefix=f"{settings.API_PREFIX}/admin/knowledge-graph", tags=["knowledge-graph"])
 
 
+@router.post("/build")
+def route_build_knowledge_graph(scope: dict = Depends(backend_identity)):
+    return success(build_knowledge_graph_from_db(scope, get_request_id()), "知识图谱已同步构建")
+
+
+@router.get("/entities/search")
+def route_search_kg_entities(
+    entityType: str = Query(...),
+    keyword: str = Query(""),
+    limit: int = Query(20, ge=1, le=50),
+    _: dict = Depends(backend_identity),
+):
+    return success({"list": search_kg_entities(entityType, keyword, limit)})
+
+
 @router.post("/aliases")
 def route_upsert_alias(body: dict[str, Any] = Body(...), scope: dict = Depends(backend_identity)):
-    return success(upsert_entity_alias(scope, body, get_request_id()), "别名已更新")
+    return success(upsert_entity_alias(scope, body, get_request_id(), validate_entities=True), "别名已更新")
+
+
+@router.get("/edges")
+def route_list_edges(request: Request, _: dict = Depends(backend_identity)):
+    return success(list_relation_edges(dict(request.query_params)))
 
 
 @router.post("/edges")
 def route_upsert_edge(body: dict[str, Any] = Body(...), scope: dict = Depends(backend_identity)):
-    return success(upsert_relation_edge(scope, body, get_request_id()), "图谱关系已记录")
+    return success(upsert_relation_edge(scope, body, get_request_id(), validate_entities=True), "图谱关系已记录")
 
 
 @router.post("/edges/{edge_id}/review")
@@ -41,6 +65,11 @@ def route_review_edge(
         review_relation_edge(scope, edge_id, str(body.get("decision") or ""), get_request_id()),
         "图谱关系审核完成",
     )
+
+
+@router.post("/edges/{edge_id}/revoke")
+def route_revoke_edge(edge_id: int, scope: dict = Depends(backend_identity)):
+    return success(revoke_relation_edge(scope, edge_id, get_request_id()), "图谱关系已撤销")
 
 
 @router.get("/subgraph")

@@ -129,6 +129,7 @@ def rrf_fuse(
         "trigram": 0.9,
         "semantic_vector": 1.0,
         "taxonomy": 1.0,
+        "graph": 0.85,
     }
     merged: dict[int, dict[str, Any]] = {}
     for channel, hits in channel_hits.items():
@@ -258,6 +259,7 @@ class HybridRetrievalEngine:
         constraints: dict[str, Any] | None = None,
         top_k: int = 10,
         precomputed_embeddings: dict[int, list[float]] | None = None,
+        graph_hits: list[RecallHit] | None = None,
     ) -> dict[str, Any]:
         clean_query = str(query or "").strip()
         kw_list = list(keywords or ([clean_query] if clean_query else []))
@@ -367,6 +369,8 @@ class HybridRetrievalEngine:
             "semantic_vector": semantic_hits,
             "taxonomy": taxonomy_hits,
         }
+        if graph_hits:
+            channel_hits["graph"] = list(graph_hits)
         fused = rrf_fuse(channel_hits)
 
         by_id = {int(item["id"]): item for item in corpus}
