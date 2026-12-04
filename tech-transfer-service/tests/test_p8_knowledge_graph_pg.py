@@ -29,9 +29,15 @@ def kg_pg_env(migrated_db, monkeypatch):
         )
         org_id = cur.fetchone()[0]
 
-        cur.execute("INSERT INTO achievement_category (name) VALUES ('光电子与传感器') RETURNING id")
+        cur.execute(
+            "INSERT INTO achievement_category (code, name) VALUES (%s, %s) RETURNING id",
+            (f"kg_cat_{uuid.uuid4().hex[:8]}", "光电子与传感器"),
+        )
         ach_cat_id = cur.fetchone()[0]
-        cur.execute("INSERT INTO demand_category (name) VALUES ('智能制造装备') RETURNING id")
+        cur.execute(
+            "INSERT INTO demand_category (code, name) VALUES (%s, %s) RETURNING id",
+            (f"kg_dmd_{uuid.uuid4().hex[:8]}", "智能制造装备"),
+        )
         dmd_cat_id = cur.fetchone()[0]
 
         uid = int(uuid.uuid4().hex[:12], 16)
