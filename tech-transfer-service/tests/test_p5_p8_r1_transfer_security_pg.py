@@ -297,7 +297,7 @@ def test_a03_rbac_roles_and_revoked_user(transfer_sec_env):
 
     # 撤权/停用账号旧 Token 立即失效
     with conn, conn.cursor() as cur:
-        cur.execute("UPDATE admin_user_role SET status = 'inactive' WHERE user_id = %s", (ids["self_id"],))
+        cur.execute("UPDATE admin_user_role SET status = 'disabled' WHERE user_id = %s", (ids["self_id"],))
     assert c.get(f"{OPS}/leads", headers=tok["self"]).status_code == 403
 
 
