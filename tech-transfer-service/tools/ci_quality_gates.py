@@ -7,8 +7,15 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
+
+_TOOLS_DIR = Path(__file__).resolve().parent
+if str(_TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TOOLS_DIR))
+
+from architecture_audit import audit_modules  # noqa: E402
 
 _SECRET_PATTERNS = [
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
@@ -96,9 +103,14 @@ def main() -> int:
 
     ok_mig, mig_err = check_migrations(repo_root / "tech-transfer-service" / "migrations" / "pg")
     ok_sec, sec_err = check_secrets(repo_root)
+    arch = audit_modules(repo_root / "tech-transfer-service" / "modules")
+    ok_arch = arch["cycleCount"] == 0
     manifest = generate_release_manifest(repo_root, Path(args.manifest))
-    if not ok_mig or not ok_sec:
-        print("CI_QUALITY_GATES=FAIL", {"migrations": mig_err, "secrets": sec_err})
+    if not ok_mig or not ok_sec or not ok_arch:
+        print(
+            "CI_QUALITY_GATES=FAIL",
+            {"migrations": mig_err, "secrets": sec_err, "architectureCycles": arch["cycles"]},
+        )
         return 1
     print("CI_QUALITY_GATES=PASS", manifest)
     return 0

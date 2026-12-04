@@ -562,7 +562,7 @@ def create_intent(user_id: int, user_no: str, body: dict, request_id=None):
 
         placeholders = ",".join(["%s"] * len(ACTIVE_STATUSES))
         cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"coop_limit:{user_id}",))
-        from modules.system_management.config_service import get_effective_platform_config
+        from core.platform_config import get_effective_platform_config
 
         plat_cfg = get_effective_platform_config(cur=cur, fail_closed_on_error=True)["config"]
         max_pending = max(1, int(plat_cfg.get("maxPendingCooperationPerUser", 10) or 10))

@@ -938,10 +938,18 @@ def clear_import_batches(actor: dict) -> dict:
 
 
 def publish_import_item(
-    batch_id: int, item_id: int, actor: dict, overrides: dict | None = None, request_id=None
+    batch_id: int,
+    item_id: int,
+    actor: dict,
+    overrides: dict | None = None,
+    request_id=None,
+    *,
+    submit_fn=None,
+    review_fn=None,
 ) -> dict:
     """一步完成：确认暂存条目 → 提交审核 → 审核通过发布。仅限管理员一键发布。"""
-    from modules.admin.service import review_achievement, submit_achievement_admin
+    if not callable(submit_fn) or not callable(review_fn):
+        raise ValueError("publish_import_item requires explicit submit_fn and review_fn callables")
 
     confirmed = confirm_import_item(batch_id, item_id, actor, overrides, request_id)
     ach_id = confirmed["achievementId"]
@@ -953,7 +961,7 @@ def publish_import_item(
         raise bad_request("成果草稿创建失败，无法发布")
     version = row["version"]
 
-    submit_achievement_admin(actor, ach_id, {"version": version}, request_id=request_id)
+    submit_fn(actor, ach_id, {"version": version}, request_id=request_id)
 
     with get_cursor() as cur:
         cur.execute("SELECT version FROM achievement WHERE id=%s AND deleted_at IS NULL", (ach_id,))
@@ -962,7 +970,7 @@ def publish_import_item(
         raise bad_request("成果提交审核后状态异常，无法发布")
     version = row["version"]
 
-    review_achievement(actor, ach_id, {"_action": "approve", "version": version}, request_id=request_id)
+    review_fn(actor, ach_id, {"_action": "approve", "version": version}, request_id=request_id)
 
     with get_cursor(commit=True) as cur:
         cur.execute(

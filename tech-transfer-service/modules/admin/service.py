@@ -77,16 +77,54 @@ _STATUS_LABELS = {
 }
 
 
-def _page_args(args) -> tuple[int, int]:
-    try:
-        page = max(1, int(args.get("page") or 1))
-    except (ValueError, TypeError):
-        page = 1
-    try:
-        page_size = max(1, min(50, int(args.get("pageSize") or 10)))
-    except (ValueError, TypeError):
-        page_size = 10
-    return page, page_size
+from modules.admin.dashboard import (
+    _notification_categories as _notification_categories,
+)
+from modules.admin.dashboard import (
+    dashboard_summary as _dashboard_summary_impl,
+)
+from modules.admin.dashboard import (
+    dashboard_todos as _dashboard_todos_impl,
+)
+from modules.admin.dashboard import (
+    dashboard_trend as _dashboard_trend_impl,
+)
+from modules.admin.dashboard import (
+    notification_summary as _notification_summary_impl,
+)
+from modules.admin.scope import (
+    _coop_org_visibility_sql as _coop_org_visibility_sql,
+)
+from modules.admin.scope import (
+    _page_args as _page_args,
+)
+from modules.admin.scope import (
+    _page_of as _page_of,
+)
+from modules.admin.scope import (
+    _restrict_org_admin_fields as _restrict_org_admin_fields,
+)
+from modules.admin.scope import (
+    _sql_in as _sql_in,
+)
+from modules.admin.scope import (
+    _user_membership_scope_sql as _user_membership_scope_sql,
+)
+from modules.admin.scope import (
+    append_content_scope as append_content_scope,
+)
+from modules.admin.scope import (
+    append_org_row_filter as append_org_row_filter,
+)
+from modules.admin.scope import (
+    can_claim_unassigned_content as can_claim_unassigned_content,
+)
+from modules.admin.scope import (
+    organization_content_scope as organization_content_scope,
+)
+from modules.admin.scope import (
+    scope_org_ids as scope_org_ids,
+)
 
 
 def list_demand_categories_admin() -> list[dict]:
@@ -94,84 +132,6 @@ def list_demand_categories_admin() -> list[dict]:
     with get_cursor() as cur:
         cur.execute("SELECT id, code, name FROM demand_category ORDER BY sort_order, id")
         return [{"id": row["id"], "code": row["code"], "name": row["name"]} for row in (cur.fetchall() or [])]
-
-
-def scope_org_ids(scope: dict) -> list[int]:
-    """Canonical institutions an org-admin may manage; empty for platform admins."""
-    if scope.get("isPlatformAdmin"):
-        return []
-    raw = scope.get("orgIds")
-    if raw:
-        return [int(item) for item in raw]
-    if scope.get("orgId") is not None:
-        return [int(scope["orgId"])]
-    return []
-
-
-def _sql_in(column: str, values: list) -> tuple[str, list]:
-    placeholders = ",".join(["%s"] * len(values))
-    return f"{column} IN ({placeholders})", list(values)
-
-
-def _coop_org_visibility_sql(scope: dict) -> tuple[str, list]:
-    org_ids = scope_org_ids(scope)
-    if not org_ids:
-        raise forbidden("机构管理员未绑定有效机构")
-    placeholders = ",".join(["%s"] * len(org_ids))
-    sql = (
-        f"(COALESCE(ci.target_org_id, d.org_id, a.org_id) IN ({placeholders})"
-        f" OR EXISTS (SELECT 1 FROM organization_membership m"
-        f" WHERE m.user_id = ci.initiator_user_id AND m.status = 'active'"
-        f" AND m.org_id IN ({placeholders})))"
-    )
-    return sql, list(org_ids) + list(org_ids)
-
-
-def _user_membership_scope_sql(scope: dict) -> tuple[str, list]:
-    org_ids = scope_org_ids(scope)
-    if not org_ids:
-        raise forbidden("机构管理员未绑定有效机构")
-    placeholders = ",".join(["%s"] * len(org_ids))
-    sql = (
-        "EXISTS (SELECT 1 FROM organization_membership om"
-        " WHERE om.user_id = u.id AND om.status = 'active'"
-        f" AND om.org_id IN ({placeholders}))"
-    )
-    return sql, list(org_ids)
-
-
-def append_org_row_filter(where: list, params: list, scope: dict, column: str = "org_id") -> None:
-    org_ids = scope_org_ids(scope)
-    if not org_ids:
-        return
-    clause, values = _sql_in(column, org_ids)
-    where.append(clause)
-    params.extend(values)
-
-
-def append_content_scope(where: list, params: list, scope: dict, alias: str) -> None:
-    """Filter writes with the same visibility as list/detail, including unassigned legacy rows."""
-    predicate, values = organization_content_scope(scope, alias)
-    if predicate:
-        where.append(predicate)
-        params.extend(values)
-
-
-def _restrict_org_admin_fields(scope: dict, fields: dict, *, is_create: bool, kind: str) -> None:
-    if scope.get("isPlatformAdmin"):
-        return
-    fields.pop("org_name", None)
-    fields.pop("org_intro", None)
-    fields.pop("org_name_snapshot", None)
-    if kind == "achievement":
-        fields.pop("source_org_name", None)
-    if not is_create:
-        fields.pop("org_id", None)
-        return
-    requested = fields.get("org_id")
-    org_ids = scope_org_ids(scope)
-    if requested is not None and org_ids and int(requested) not in org_ids:
-        fields.pop("org_id", None)
 
 
 def list_content_organizations_admin(scope: dict) -> list[dict]:
@@ -659,17 +619,6 @@ from modules.admin.audit import list_audit_logs as list_audit_logs
 # ── helpers ──────────────────────────────────────────────────
 
 
-def _page_of(rows, page, page_size, total, fn):
-    total_pages = (total + page_size - 1) // page_size if total else 0
-    return {
-        "total": total,
-        "page": page,
-        "pageSize": page_size,
-        "totalPages": total_pages,
-        "list": [fn(r) for r in rows],
-    }
-
-
 def _ach_queue_item(r):
     return {
         "id": r["id"],
@@ -755,284 +704,22 @@ INST_EDITABLE = {
 
 def dashboard_summary() -> dict:
     """GET /admin/dashboard/summary —— 单查询真实 COUNT，无假数据、无趋势。"""
-    with get_cursor() as cur:
-        cur.execute(
-            """
-            SELECT
-              (SELECT COUNT(*) FROM app_user
-                WHERE status = 'active' AND deleted_at IS NULL)                 AS users,
-              (SELECT COUNT(*) FROM achievement WHERE deleted_at IS NULL)       AS achievements,
-              (SELECT COUNT(*) FROM demand WHERE deleted_at IS NULL)            AS demands,
-              (SELECT COUNT(*) FROM cooperation_intent)                         AS cooperations,
-              (SELECT COUNT(*) FROM achievement
-                WHERE status = 'pending_review' AND deleted_at IS NULL)         AS pending_achievements,
-              (SELECT COUNT(*) FROM demand
-                WHERE status = 'pending_review' AND deleted_at IS NULL)         AS pending_demands,
-              (SELECT COUNT(*) FROM organization_application
-                WHERE status = 'pending')                                        AS pending_organization_applications,
-              (SELECT COUNT(*) FROM organization_admin_application
-                WHERE status = 'pending')                                        AS pending_organization_admin_applications,
-              (SELECT COUNT(*) FROM organization_membership_application
-                WHERE status = 'pending')                                        AS pending_membership_applications,
-              (SELECT COUNT(*) FROM cooperation_intent
-                WHERE status = 'pending')                                        AS pending_cooperations,
-              (SELECT COUNT(*) FROM institution WHERE status = 'active')        AS institutions
-            """
-        )
-        r = cur.fetchone()
-        cur.execute("SELECT status, COUNT(*) AS c FROM achievement WHERE deleted_at IS NULL GROUP BY status")
-        ach_status = {row["status"]: int(row["c"]) for row in (cur.fetchall() or [])}
-        cur.execute("SELECT status, COUNT(*) AS c FROM demand WHERE deleted_at IS NULL GROUP BY status")
-        dmd_status = {row["status"]: int(row["c"]) for row in (cur.fetchall() or [])}
-
-    pending_total = sum(
-        int(r[key])
-        for key in (
-            "pending_achievements",
-            "pending_demands",
-            "pending_organization_applications",
-            "pending_organization_admin_applications",
-            "pending_membership_applications",
-            "pending_cooperations",
-        )
-    )
-    return {
-        "users": int(r["users"]),
-        "achievements": int(r["achievements"]),
-        "demands": int(r["demands"]),
-        "cooperations": int(r["cooperations"]),
-        "pendingAchievements": int(r["pending_achievements"]),
-        "pendingDemands": int(r["pending_demands"]),
-        "pendingOrganizationApplications": int(r["pending_organization_applications"]),
-        "pendingOrganizationAdminApplications": int(r["pending_organization_admin_applications"]),
-        "pendingMembershipApplications": int(r["pending_membership_applications"]),
-        "pendingCooperations": int(r["pending_cooperations"]),
-        "pendingTotal": pending_total,
-        "institutions": int(r["institutions"]),
-        "achievementStatusCounts": ach_status,
-        "demandStatusCounts": dmd_status,
-    }
-
-
-def _notification_categories(
-    *, achievements: int, demands: int, cooperation: int, organization: int, membership: int
-) -> dict:
-    review_breakdown = {"achievement": int(achievements), "demand": int(demands)}
-    categories = {
-        "review": sum(review_breakdown.values()),
-        "cooperation": int(cooperation),
-        "organization": int(organization),
-        "membership": int(membership),
-    }
-    return {"total": sum(categories.values()), "categories": categories, "reviewBreakdown": review_breakdown}
+    return _dashboard_summary_impl(get_cursor_fn=get_cursor)
 
 
 def notification_summary(scope: dict | None = None) -> dict:
-    """轻量后台角标：仅聚合待处理数量，不读取待办正文或列表。
-
-    平台管理员看全平台待办；机构管理员只看本机构成果/需求待审、相关对接，
-    以及本机构成员认证申请。机构入驻/机构管理员申请仍属平台审核范围。
-    """
-    if not scope or scope.get("isPlatformAdmin"):
-        data = dashboard_summary()
-        return _notification_categories(
-            achievements=data["pendingAchievements"],
-            demands=data["pendingDemands"],
-            cooperation=data["pendingCooperations"],
-            organization=data["pendingOrganizationApplications"],
-            membership=data["pendingOrganizationAdminApplications"] + data["pendingMembershipApplications"],
-        )
-
-    org_ids = scope_org_ids(scope)
-    if not org_ids:
-        return _notification_categories(achievements=0, demands=0, cooperation=0, organization=0, membership=0)
-
-    ach_pred, ach_params = organization_content_scope(scope, "a")
-    dmd_pred, dmd_params = organization_content_scope(scope, "d")
-    coop_sql, coop_params = _coop_org_visibility_sql(scope)
-    member_clause, member_params = _sql_in("org_id", org_ids)
-
-    with get_cursor() as cur:
-        cur.execute(
-            f"""
-            SELECT
-              (SELECT COUNT(*) FROM achievement a
-                WHERE a.status = 'pending_review' AND a.deleted_at IS NULL
-                  AND ({ach_pred})) AS pending_achievements,
-              (SELECT COUNT(*) FROM demand d
-                WHERE d.status = 'pending_review' AND d.deleted_at IS NULL
-                  AND ({dmd_pred})) AS pending_demands,
-              (SELECT COUNT(*) FROM cooperation_intent ci
-                LEFT JOIN achievement a ON ci.target_type = 'achievement' AND ci.target_id = a.id
-                LEFT JOIN demand d ON ci.target_type = 'demand' AND ci.target_id = d.id
-                WHERE ci.status = 'pending' AND ({coop_sql})) AS pending_cooperations,
-              (SELECT COUNT(*) FROM organization_membership_application
-                WHERE status = 'pending' AND {member_clause}) AS pending_membership_applications
-            """,
-            ach_params + dmd_params + coop_params + member_params,
-        )
-        row = cur.fetchone() or {}
-
-    return _notification_categories(
-        achievements=int(row.get("pending_achievements") or 0),
-        demands=int(row.get("pending_demands") or 0),
-        cooperation=int(row.get("pending_cooperations") or 0),
-        organization=0,
-        membership=int(row.get("pending_membership_applications") or 0),
-    )
+    """轻量后台角标：仅聚合待处理数量，不读取待办正文或列表。"""
+    return _notification_summary_impl(scope, get_cursor_fn=get_cursor)
 
 
 def dashboard_todos(limit: int = 20) -> dict:
     """Unified system-admin work queue; organization applications appear only once."""
-    limit = max(1, min(int(limit or 20), 100))
-    union_from = """
-            FROM (
-                SELECT 'achievement' AS kind, a.id, a.title,
-                       COALESCE(a.updated_at, a.created_at) AS created_at
-                FROM achievement a
-                WHERE a.status = 'pending_review' AND a.deleted_at IS NULL
-                UNION ALL
-                SELECT 'demand' AS kind, d.id, d.title,
-                       COALESCE(d.updated_at, d.created_at) AS created_at
-                FROM demand d
-                WHERE d.status = 'pending_review' AND d.deleted_at IS NULL
-                UNION ALL
-                SELECT 'organization_application' AS kind, a.id, a.requested_name AS title, a.created_at
-                FROM organization_application a
-                WHERE a.status = 'pending'
-                UNION ALL
-                SELECT 'organization_admin_application' AS kind, a.id,
-                       CONCAT(COALESCE(u.user_no, '用户'), ' 申请成为 ', COALESCE(o.name, '机构'), ' 管理员') AS title,
-                       a.created_at
-                FROM organization_admin_application a
-                JOIN app_user u ON u.id = a.user_id
-                JOIN institution o ON o.id = a.org_id
-                WHERE a.status = 'pending'
-                UNION ALL
-                SELECT 'membership_application' AS kind, a.id,
-                       CONCAT(COALESCE(u.user_no, '用户'), ' 申请加入 ', COALESCE(o.name, '机构')) AS title,
-                       a.created_at
-                FROM organization_membership_application a
-                JOIN app_user u ON u.id = a.user_id
-                JOIN institution o ON o.id = a.org_id
-                WHERE a.status = 'pending'
-                UNION ALL
-                SELECT 'cooperation' AS kind, c.id,
-                       COALESCE(a.title, d.title, '待处理合作对接') AS title, c.created_at
-                FROM cooperation_intent c
-                LEFT JOIN achievement a ON c.target_type = 'achievement' AND c.target_id = a.id
-                LEFT JOIN demand d ON c.target_type = 'demand' AND c.target_id = d.id
-                WHERE c.status = 'pending'
-            ) AS todo
-    """
-    with get_cursor() as cur:
-        cur.execute(f"SELECT COUNT(*) AS total {union_from}")
-        total = int((cur.fetchone() or {}).get("total") or 0)
-        cur.execute(
-            f"""
-            SELECT kind, id, title, created_at
-            {union_from}
-            ORDER BY created_at DESC, id DESC
-            LIMIT %s
-            """,
-            (limit,),
-        )
-        rows = cur.fetchall() or []
-
-    routes = {
-        "achievement": "/admin/achievements",
-        "demand": "/admin/requirements",
-        "organization_application": "/admin/membership-review?tab=organization",
-        "organization_admin_application": "/admin/membership-review?tab=org-admin",
-        "membership_application": "/admin/membership-review?tab=member",
-        "cooperation": "/admin/cooperation",
-    }
-    labels = {
-        "achievement": "成果待审",
-        "demand": "需求待审",
-        "organization_application": "机构入驻审核",
-        "organization_admin_application": "机构管理员审核",
-        "membership_application": "成员认证审核",
-        "cooperation": "待处理对接",
-    }
-    items = [
-        {
-            "id": f"{row['kind']}-{row['id']}",
-            "kind": row["kind"],
-            "title": row.get("title") or "待处理事项",
-            "label": labels[row["kind"]],
-            "route": routes[row["kind"]],
-            "createdAt": row.get("created_at"),
-        }
-        for row in rows
-    ]
-    return {"total": total, "list": items}
+    return _dashboard_todos_impl(limit, get_cursor_fn=get_cursor)
 
 
 def dashboard_trend(days) -> dict:
     """GET /admin/dashboard/trend?days= —— 近 N 日每日新增（用户/成果/需求），无数据补 0。"""
-    try:
-        days = int(days)
-    except (ValueError, TypeError):
-        days = 7
-    days = max(1, min(90, days))
-
-    with get_cursor() as cur:
-        cur.execute(
-            """
-            SELECT to_char(created_at AT TIME ZONE 'Asia/Shanghai', 'MM-DD') AS day,
-                   COUNT(*) AS c
-            FROM app_user
-            WHERE created_at >= CURRENT_TIMESTAMP - make_interval(days => %s)
-                  AND deleted_at IS NULL
-            GROUP BY 1
-            """,
-            (days - 1,),
-        )
-        users = {row["day"]: int(row["c"]) for row in (cur.fetchall() or [])}
-        cur.execute(
-            """
-            SELECT to_char(created_at AT TIME ZONE 'Asia/Shanghai', 'MM-DD') AS day,
-                   COUNT(*) AS c
-            FROM achievement
-            WHERE created_at >= CURRENT_TIMESTAMP - make_interval(days => %s)
-                  AND deleted_at IS NULL
-            GROUP BY 1
-            """,
-            (days - 1,),
-        )
-        achievements = {row["day"]: int(row["c"]) for row in (cur.fetchall() or [])}
-        cur.execute(
-            """
-            SELECT to_char(created_at AT TIME ZONE 'Asia/Shanghai', 'MM-DD') AS day,
-                   COUNT(*) AS c
-            FROM demand
-            WHERE created_at >= CURRENT_TIMESTAMP - make_interval(days => %s)
-                  AND deleted_at IS NULL
-            GROUP BY 1
-            """,
-            (days - 1,),
-        )
-        demands = {row["day"]: int(row["c"]) for row in (cur.fetchall() or [])}
-
-    from datetime import datetime, timedelta, timezone
-
-    today = datetime.now(timezone(timedelta(hours=8))).date()
-    labels, users_seq, ach_seq, dmd_seq = [], [], [], []
-    for i in range(days - 1, -1, -1):
-        day = today - timedelta(days=i)
-        key = day.strftime("%m-%d")
-        labels.append(key)
-        users_seq.append(users.get(key, 0))
-        ach_seq.append(achievements.get(key, 0))
-        dmd_seq.append(demands.get(key, 0))
-    return {
-        "days": days,
-        "labels": labels,
-        "users": users_seq,
-        "achievements": ach_seq,
-        "demands": dmd_seq,
-    }
+    return _dashboard_trend_impl(days, get_cursor_fn=get_cursor)
 
 
 # ── P0-2 Institution 管理端 ─────────────────────────────────
@@ -1513,45 +1200,6 @@ _DMD_STATUS_LABELS = {
     "closed": "已关闭",
     "rejected": "已驳回",
 }
-
-
-def organization_content_scope(scope: dict, alias: str) -> tuple[str | None, list]:
-    """Return the content visibility predicate for a platform/org administrator.
-
-    Institution administrators manage their institution's content plus unassigned
-    publications owned by current members (legacy posts from before certification).
-    Content already bound to another institution stays out of this scope.
-    """
-    if scope.get("isPlatformAdmin"):
-        return None, []
-    org_ids = scope_org_ids(scope)
-    if not org_ids and scope.get("orgId") is not None:
-        org_ids = [int(scope["orgId"])]
-    if not org_ids:
-        return (
-            f"({alias}.org_id = %s OR ({alias}.org_id IS NULL AND {alias}.owner_user_id = %s))",
-            [scope.get("orgId"), scope["userId"]],
-        )
-    org_clause, org_params = _sql_in(f"{alias}.org_id", org_ids)
-    member_clause, member_params = _sql_in("m.org_id", org_ids)
-    return (
-        f"({org_clause} OR ({alias}.org_id IS NULL AND {alias}.owner_user_id IN ("
-        f"SELECT m.user_id FROM organization_membership m "
-        f"WHERE {member_clause} AND m.status='active')))",
-        org_params + member_params,
-    )
-
-
-def can_claim_unassigned_content(scope: dict, row: dict) -> bool:
-    if scope.get("isPlatformAdmin") or not (scope.get("orgId") or scope_org_ids(scope)):
-        return False
-    if row.get("org_id") is not None or not row.get("owner_user_id"):
-        return False
-    if row.get("owner_in_org") is False:
-        return False
-    if row.get("owner_in_org") is True:
-        return True
-    return row.get("owner_user_id") == scope.get("userId")
 
 
 def claim_unassigned_content(scope: dict, content_type: str, content_id: int, version: int, request_id=None) -> dict:
@@ -2925,3 +2573,24 @@ def submit_demand_admin(admin_user: dict, demand_id: int, body: dict, request_id
             cur=cur,
         )
     return {"status": "pending_review"}
+
+
+def publish_import_item(
+    batch_id: int,
+    item_id: int,
+    actor: dict,
+    overrides: dict | None = None,
+    request_id=None,
+) -> dict:
+    """一步完成：确认暂存条目 → 提交审核 → 审核通过发布（编排层在 admin 服务中注入，消除反向依赖）。"""
+    from modules.achievement.importer import publish_import_item as _publish_import_item
+
+    return _publish_import_item(
+        batch_id,
+        item_id,
+        actor,
+        overrides,
+        request_id,
+        submit_fn=submit_achievement_admin,
+        review_fn=review_achievement,
+    )

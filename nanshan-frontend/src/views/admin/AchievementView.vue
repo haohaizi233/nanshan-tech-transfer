@@ -29,6 +29,7 @@ import { extractAchievementFields, mergeExtractedFields } from '../../utils/extr
 import { useAbortable } from '../../api/useAbortable'
 import { useAuthStore } from '../../stores/auth.js'
 import { reconcileAdminRow, removeAdminRow } from '../../utils/adminRowRefresh.js'
+import { useAchievementMeta } from '../../composables/useAchievementMeta.js'
 
 const { run: runApi } = useAbortable()
 
@@ -41,22 +42,7 @@ const authStore = useAuthStore()
 const isPlatformAdmin = computed(() => (authStore.user?.roles || []).includes('admin'))
 const router = useRouter()
 
-const statusOptions = [
-  { value: 'draft', label: '草稿' },
-  { value: 'pending_review', label: '待审核' },
-  { value: 'published', label: '已发布' },
-  { value: 'offline', label: '已下架' },
-  { value: 'rejected', label: '已驳回' },
-]
-
-const MATURITY_LABELS = {
-  '01_idea': '概念阶段',
-  '02_lab': '实验室验证',
-  '03_pilot_ready': '可中试',
-  '04_pilot_done': '中试完成',
-  '05_mass_ready': '量产准备',
-}
-const maturityLabel = (v) => MATURITY_LABELS[v] || v || '-'
+const { statusOptions, maturityLabel } = useAchievementMeta()
 
 const filters = reactive({
   keyword: '',

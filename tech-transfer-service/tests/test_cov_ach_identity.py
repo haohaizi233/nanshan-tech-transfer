@@ -1557,7 +1557,7 @@ class TestPublishImportItem:
         mock_gc.return_value.__enter__ = MagicMock(return_value=cur)
         mock_gc.return_value.__exit__ = MagicMock(return_value=False)
         mock_confirm.return_value = {"itemId": 5, "achievementId": 6, "status": "imported"}
-        from modules.achievement.importer import publish_import_item
+        from modules.admin.service import publish_import_item
 
         out = publish_import_item(2, 5, {"userId": 1, "userNo": "U001"})
         assert out == {"itemId": 5, "achievementId": 6, "status": "published"}
@@ -1571,7 +1571,7 @@ class TestPublishImportItem:
         mock_gc.return_value.__enter__ = MagicMock(return_value=cur)
         mock_gc.return_value.__exit__ = MagicMock(return_value=False)
         mock_confirm.return_value = {"itemId": 5, "achievementId": 6, "status": "imported"}
-        from modules.achievement.importer import publish_import_item
+        from modules.admin.service import publish_import_item
 
         with pytest.raises(BizError):
             publish_import_item(2, 5, {"userId": 1})
@@ -1585,7 +1585,7 @@ class TestPublishImportItem:
         mock_gc.return_value.__enter__ = MagicMock(return_value=cur)
         mock_gc.return_value.__exit__ = MagicMock(return_value=False)
         mock_confirm.return_value = {"itemId": 5, "achievementId": 6, "status": "imported"}
-        from modules.achievement.importer import publish_import_item
+        from modules.admin.service import publish_import_item
 
         with pytest.raises(BizError):
             publish_import_item(2, 5, {"userId": 1})

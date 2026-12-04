@@ -32,3 +32,40 @@ export function normalizeHistoryMessages(messages, mapCardFn) {
     }
   })
 }
+
+export function normalizeRecommendationCard(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return null
+  }
+  const targetType = raw.targetType || raw.target_type || (raw.demandId ? 'demand' : 'achievement')
+  const id = raw.id ?? raw.targetId ?? raw.target_id ?? null
+  if (id === null || id === undefined || id === '') {
+    return null
+  }
+  const scoreRaw = Number(raw.score ?? raw.matchScore ?? 0)
+  const score = Number.isFinite(scoreRaw) ? Math.max(0, Math.min(100, Math.round(scoreRaw * 100) / 100)) : 0
+  const evidence = Array.isArray(raw.evidence)
+    ? raw.evidence.filter((item) => typeof item === 'string' && item.trim())
+    : []
+
+  return {
+    id: String(id),
+    targetType,
+    title: String(raw.title || raw.name || '未命名推荐项').trim(),
+    summary: String(raw.summary || raw.reason || '').trim(),
+    orgName: String(raw.orgName || raw.org_name || '').trim(),
+    score,
+    evidence,
+  }
+}
+
+export function validateAiMatchPrompt(text, maxLength = 500) {
+  const cleaned = String(text || '').trim()
+  if (!cleaned) {
+    return { ok: false, reason: '请输入检索需求或技术关键词', value: '' }
+  }
+  if (cleaned.length > maxLength) {
+    return { ok: false, reason: `输入内容不能超过 ${maxLength} 字`, value: cleaned.slice(0, maxLength) }
+  }
+  return { ok: true, reason: '', value: cleaned }
+}
