@@ -177,8 +177,8 @@ class MetricsRegistry:
                     "# TYPE nanshan_ai_stage_duration_seconds_sum counter",
                 ]
             )
-            for stage, val in sorted(self._ai_stage_sum.items()):
-                lines.append(f'nanshan_ai_stage_duration_seconds_sum{{stage="{stage}"}} {val:.6f}')
+            for stage, stage_total in sorted(self._ai_stage_sum.items()):
+                lines.append(f'nanshan_ai_stage_duration_seconds_sum{{stage="{stage}"}} {stage_total:.6f}')
             lines.extend(
                 [
                     "# HELP nanshan_ai_stage_duration_seconds_count Total AI stage executions.",
