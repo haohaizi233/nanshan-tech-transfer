@@ -379,3 +379,27 @@ def backend_identity(request: Request) -> dict[str, Any]:
 
     code, message, status = TT_ADMIN_40301
     raise BizError(code, message, status)
+
+
+def transfer_ops_identity(request: Request) -> dict[str, Any]:
+    """转化工作台访问身份：支持平台(all)、机构(org)与技术经理人(self)三类数据范围。"""
+    from core.rbac_enforcer import enforce_route_permission, resolve_authorization_context
+
+    user = identity(request)
+    ctx = resolve_authorization_context(user["userId"])
+    route = request.scope.get("route")
+    path_template = getattr(route, "path", None)
+    if ctx is not None:
+        enforce_route_permission(ctx, request.method, path_template or "")
+        if ctx.data_scope == "self":
+            return {
+                **user,
+                "isPlatformAdmin": False,
+                "orgId": None,
+                "orgIds": [],
+                "roleCode": ctx.role_code,
+                "permissions": sorted(ctx.permissions),
+                "dataScope": "self",
+                "isSuperAdmin": False,
+            }
+    return backend_identity(request)

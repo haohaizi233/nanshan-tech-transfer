@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, Request
 
 from config import settings
-from core.middleware import backend_identity
+from core.middleware import transfer_ops_identity
 from core.resource_scope import build_scope_filter, resolve_resource_scope
 from core.response import get_request_id, success
 from db import get_cursor
@@ -35,27 +35,27 @@ router = APIRouter(prefix=f"{settings.API_PREFIX}/admin/transfer-ops", tags=["tr
 
 
 @router.get("/leads")
-def route_list_leads(request: Request, scope: dict = Depends(backend_identity)):
+def route_list_leads(request: Request, scope: dict = Depends(transfer_ops_identity)):
     return success(list_leads(dict(request.query_params), scope))
 
 
 @router.post("/leads")
-def route_create_lead(body: dict[str, Any] = Body(...), scope: dict = Depends(backend_identity)):
+def route_create_lead(body: dict[str, Any] = Body(...), scope: dict = Depends(transfer_ops_identity)):
     return success(create_lead(scope, body, get_request_id()), "线索已创建")
 
 
 @router.get("/leads/overdue")
-def route_overdue_leads(scope: dict = Depends(backend_identity)):
+def route_overdue_leads(scope: dict = Depends(transfer_ops_identity)):
     return success({"list": list_overdue_leads(scope)})
 
 
 @router.get("/leads/{lead_id}")
-def route_get_lead(lead_id: int, scope: dict = Depends(backend_identity)):
+def route_get_lead(lead_id: int, scope: dict = Depends(transfer_ops_identity)):
     return success(get_lead(scope, lead_id))
 
 
 @router.get("/leads/{lead_id}/followups")
-def route_list_lead_followups(lead_id: int, scope: dict = Depends(backend_identity)):
+def route_list_lead_followups(lead_id: int, scope: dict = Depends(transfer_ops_identity)):
     return success({"list": list_lead_followups(scope, lead_id)})
 
 
@@ -63,13 +63,13 @@ def route_list_lead_followups(lead_id: int, scope: dict = Depends(backend_identi
 def route_transition_lead(
     lead_id: int,
     body: dict[str, Any] = Body(...),
-    scope: dict = Depends(backend_identity),
+    scope: dict = Depends(transfer_ops_identity),
 ):
     return success(transition_lead(scope, lead_id, body, get_request_id()), "线索阶段已更新")
 
 
 @router.post("/matches/tasks")
-def route_create_match_task(body: dict[str, Any] = Body(...), scope: dict = Depends(backend_identity)):
+def route_create_match_task(body: dict[str, Any] = Body(...), scope: dict = Depends(transfer_ops_identity)):
     return success(
         create_or_get_match_task(
             scope,
@@ -83,17 +83,17 @@ def route_create_match_task(body: dict[str, Any] = Body(...), scope: dict = Depe
 
 
 @router.get("/projects")
-def route_list_projects(request: Request, scope: dict = Depends(backend_identity)):
+def route_list_projects(request: Request, scope: dict = Depends(transfer_ops_identity)):
     return success(list_projects(dict(request.query_params), scope))
 
 
 @router.post("/projects")
-def route_create_project(body: dict[str, Any] = Body(...), scope: dict = Depends(backend_identity)):
+def route_create_project(body: dict[str, Any] = Body(...), scope: dict = Depends(transfer_ops_identity)):
     return success(create_project(scope, body, get_request_id()), "转化项目已创建")
 
 
 @router.get("/projects/{project_id}")
-def route_get_project(project_id: int, scope: dict = Depends(backend_identity)):
+def route_get_project(project_id: int, scope: dict = Depends(transfer_ops_identity)):
     return success(get_project(scope, project_id))
 
 
@@ -101,7 +101,7 @@ def route_get_project(project_id: int, scope: dict = Depends(backend_identity)):
 def route_update_project_status(
     project_id: int,
     body: dict[str, Any] = Body(...),
-    scope: dict = Depends(backend_identity),
+    scope: dict = Depends(transfer_ops_identity),
 ):
     return success(update_project_status(scope, project_id, body, get_request_id()), "项目状态已更新")
 
@@ -110,13 +110,13 @@ def route_update_project_status(
 def route_assign_project_manager(
     project_id: int,
     body: dict[str, Any] = Body(...),
-    scope: dict = Depends(backend_identity),
+    scope: dict = Depends(transfer_ops_identity),
 ):
     return success(assign_project_manager(scope, project_id, body, get_request_id()), "项目负责人已更新")
 
 
 @router.get("/projects/{project_id}/milestones")
-def route_list_milestones(project_id: int, scope: dict = Depends(backend_identity)):
+def route_list_milestones(project_id: int, scope: dict = Depends(transfer_ops_identity)):
     return success({"list": list_project_milestones(scope, project_id)})
 
 
@@ -124,7 +124,7 @@ def route_list_milestones(project_id: int, scope: dict = Depends(backend_identit
 def route_add_milestone(
     project_id: int,
     body: dict[str, Any] = Body(...),
-    scope: dict = Depends(backend_identity),
+    scope: dict = Depends(transfer_ops_identity),
 ):
     return success(add_project_milestone(scope, project_id, body, get_request_id()), "里程碑已添加")
 
@@ -133,7 +133,7 @@ def route_add_milestone(
 def route_update_milestone(
     milestone_id: int,
     body: dict[str, Any] = Body(...),
-    scope: dict = Depends(backend_identity),
+    scope: dict = Depends(transfer_ops_identity),
 ):
     return success(
         update_milestone_status(
@@ -148,12 +148,12 @@ def route_update_milestone(
 
 
 @router.delete("/milestones/{milestone_id}")
-def route_delete_milestone(milestone_id: int, scope: dict = Depends(backend_identity)):
+def route_delete_milestone(milestone_id: int, scope: dict = Depends(transfer_ops_identity)):
     return success(delete_milestone(scope, milestone_id, get_request_id()), "里程碑已删除")
 
 
 @router.get("/funnel")
-def route_transfer_funnel(scope: dict = Depends(backend_identity)):
+def route_transfer_funnel(scope: dict = Depends(transfer_ops_identity)):
     res_scope = resolve_resource_scope(scope)
     lead_sql, lead_params = build_scope_filter(res_scope, "org_id", owner_column="manager_user_id")
     proj_sql, proj_params = build_scope_filter(res_scope, "org_id", owner_column="manager_user_id")
