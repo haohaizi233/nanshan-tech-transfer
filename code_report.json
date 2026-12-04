@@ -1,62 +1,62 @@
 {
   "root": "D:\\Users\\Administrator\\Desktop\\南山小程序",
   "repository_url": "https://github.com/haohaizi233/nanshan-tech-transfer",
-  "total_dirs": 197,
-  "total_files": 1218,
-  "code_files": 870,
-  "test_cases": 3519,
+  "total_dirs": 210,
+  "total_files": 1312,
+  "code_files": 944,
+  "test_cases": 3605,
   "totals": {
     "all": {
-      "files": 870,
-      "total": 233024,
-      "blank": 27318,
-      "comment": 6823,
-      "code": 198883
+      "files": 944,
+      "total": 269108,
+      "blank": 28721,
+      "comment": 6943,
+      "code": 233444
     },
     "prod": {
-      "files": 601,
-      "total": 167457,
-      "blank": 16720,
-      "comment": 5315,
-      "code": 145422
+      "files": 655,
+      "total": 200303,
+      "blank": 17697,
+      "comment": 5362,
+      "code": 177244
     },
     "test": {
-      "files": 269,
-      "total": 65567,
-      "blank": 10598,
-      "comment": 1508,
-      "code": 53461
+      "files": 289,
+      "total": 68805,
+      "blank": 11024,
+      "comment": 1581,
+      "code": 56200
     }
   },
   "by_language": {
     "all": {
       "JSON": {
-        "files": 44,
-        "total": 10646,
+        "files": 51,
+        "total": 33658,
         "blank": 0,
         "comment": 0,
-        "code": 10646
+        "code": 33658
       },
       "Shell": {
-        "files": 3,
-        "total": 720,
-        "blank": 86,
-        "comment": 85,
-        "code": 549
+        "files": 5,
+        "total": 901,
+        "blank": 100,
+        "comment": 84,
+        "code": 717
       },
       "JavaScript": {
-        "files": 222,
-        "total": 22849,
-        "blank": 2028,
-        "comment": 1634,
-        "code": 19187
+        "files": 225,
+        "total": 23211,
+        "blank": 2067,
+        "comment": 1652,
+        "code": 19492
       },
       "YAML": {
-        "files": 3,
-        "total": 5103,
-        "blank": 226,
-        "comment": 11,
-        "code": 4866
+        "files": 5,
+        "total": 5269,
+        "blank": 238,
+        "comment": 14,
+        "code": 5017
       },
       "Batch": {
         "files": 2,
@@ -66,11 +66,11 @@
         "code": 13
       },
       "Python": {
-        "files": 417,
-        "total": 121135,
-        "blank": 17617,
-        "comment": 2594,
-        "code": 100924
+        "files": 465,
+        "total": 131128,
+        "blank": 18773,
+        "comment": 2669,
+        "code": 109686
       },
       "HTML": {
         "files": 9,
@@ -80,11 +80,11 @@
         "code": 1234
       },
       "Vue": {
-        "files": 104,
-        "total": 62526,
-        "blank": 5645,
-        "comment": 774,
-        "code": 56107
+        "files": 106,
+        "total": 63581,
+        "blank": 5710,
+        "comment": 782,
+        "code": 57089
       },
       "CSS": {
         "files": 4,
@@ -92,6 +92,13 @@
         "blank": 84,
         "comment": 18,
         "code": 555
+      },
+      "TypeScript": {
+        "files": 1,
+        "total": 857,
+        "blank": 73,
+        "comment": 2,
+        "code": 782
       },
       "TOML": {
         "files": 1,
@@ -101,11 +108,11 @@
         "code": 104
       },
       "SQL": {
-        "files": 59,
-        "total": 7802,
-        "blank": 1540,
-        "comment": 1642,
-        "code": 4620
+        "files": 68,
+        "total": 8260,
+        "blank": 1584,
+        "comment": 1657,
+        "code": 5019
       },
       "SCSS": {
         "files": 2,
@@ -117,32 +124,32 @@
     },
     "prod": {
       "JSON": {
-        "files": 40,
-        "total": 9976,
+        "files": 47,
+        "total": 32988,
         "blank": 0,
         "comment": 0,
-        "code": 9976
+        "code": 32988
       },
       "Shell": {
-        "files": 3,
-        "total": 720,
-        "blank": 86,
-        "comment": 85,
-        "code": 549
+        "files": 5,
+        "total": 901,
+        "blank": 100,
+        "comment": 84,
+        "code": 717
       },
       "JavaScript": {
-        "files": 138,
-        "total": 14879,
-        "blank": 1320,
-        "comment": 1544,
-        "code": 12015
+        "files": 140,
+        "total": 15117,
+        "blank": 1344,
+        "comment": 1550,
+        "code": 12223
       },
       "YAML": {
-        "files": 3,
-        "total": 5103,
-        "blank": 226,
-        "comment": 11,
-        "code": 4866
+        "files": 5,
+        "total": 5269,
+        "blank": 238,
+        "comment": 14,
+        "code": 5017
       },
       "Batch": {
         "files": 2,
@@ -152,11 +159,11 @@
         "code": 13
       },
       "Python": {
-        "files": 237,
-        "total": 64313,
-        "blank": 7745,
-        "comment": 1192,
-        "code": 55376
+        "files": 266,
+        "total": 71192,
+        "blank": 8490,
+        "comment": 1206,
+        "code": 61496
       },
       "HTML": {
         "files": 9,
@@ -166,11 +173,11 @@
         "code": 1234
       },
       "Vue": {
-        "files": 104,
-        "total": 62526,
-        "blank": 5645,
-        "comment": 774,
-        "code": 56107
+        "files": 106,
+        "total": 63581,
+        "blank": 5710,
+        "comment": 782,
+        "code": 57089
       },
       "CSS": {
         "files": 4,
@@ -178,6 +185,13 @@
         "blank": 84,
         "comment": 18,
         "code": 555
+      },
+      "TypeScript": {
+        "files": 1,
+        "total": 857,
+        "blank": 73,
+        "comment": 2,
+        "code": 782
       },
       "TOML": {
         "files": 1,
@@ -187,11 +201,11 @@
         "code": 104
       },
       "SQL": {
-        "files": 58,
-        "total": 7697,
-        "blank": 1522,
-        "comment": 1626,
-        "code": 4549
+        "files": 67,
+        "total": 8155,
+        "blank": 1566,
+        "comment": 1641,
+        "code": 4948
       },
       "SCSS": {
         "files": 2,
@@ -203,11 +217,11 @@
     },
     "test": {
       "Python": {
-        "files": 180,
-        "total": 56822,
-        "blank": 9872,
-        "comment": 1402,
-        "code": 45548
+        "files": 199,
+        "total": 59936,
+        "blank": 10283,
+        "comment": 1463,
+        "code": 48190
       },
       "JSON": {
         "files": 4,
@@ -217,11 +231,11 @@
         "code": 670
       },
       "JavaScript": {
-        "files": 84,
-        "total": 7970,
-        "blank": 708,
-        "comment": 90,
-        "code": 7172
+        "files": 85,
+        "total": 8094,
+        "blank": 723,
+        "comment": 102,
+        "code": 7269
       },
       "SQL": {
         "files": 1,
@@ -234,95 +248,95 @@
   },
   "by_module": {
     "backend/core": {
-      "files": 24,
-      "total": 3570,
-      "blank": 599,
-      "comment": 79,
-      "code": 2892
+      "files": 26,
+      "total": 4130,
+      "blank": 639,
+      "comment": 81,
+      "code": 3410
     },
     "backend/routes": {
-      "files": 25,
-      "total": 4393,
-      "blank": 783,
-      "comment": 93,
-      "code": 3517
+      "files": 27,
+      "total": 4733,
+      "blank": 864,
+      "comment": 89,
+      "code": 3780
     },
     "backend/modules": {
-      "files": 112,
-      "total": 36795,
-      "blank": 3800,
-      "comment": 495,
-      "code": 32500
+      "files": 122,
+      "total": 40592,
+      "blank": 4140,
+      "comment": 502,
+      "code": 35950
     },
     "backend/migrations": {
-      "files": 54,
-      "total": 4107,
-      "blank": 412,
-      "comment": 528,
-      "code": 3167
+      "files": 63,
+      "total": 4565,
+      "blank": 456,
+      "comment": 543,
+      "code": 3566
     },
     "backend/tools": {
-      "files": 22,
-      "total": 3729,
-      "blank": 374,
-      "comment": 42,
-      "code": 3313
+      "files": 32,
+      "total": 4703,
+      "blank": 534,
+      "comment": 46,
+      "code": 4123
     },
     "backend/tests": {
-      "files": 108,
-      "total": 45024,
-      "blank": 8154,
-      "comment": 1022,
-      "code": 35848
+      "files": 125,
+      "total": 47814,
+      "blank": 8519,
+      "comment": 1081,
+      "code": 38214
     },
     "backend/other": {
       "files": 65,
-      "total": 13411,
-      "blank": 1660,
+      "total": 13448,
+      "blank": 1667,
       "comment": 484,
-      "code": 11267
+      "code": 11297
     },
     "ai-agent/app": {
-      "files": 27,
-      "total": 7111,
-      "blank": 1087,
-      "comment": 265,
-      "code": 5759
+      "files": 31,
+      "total": 8119,
+      "blank": 1181,
+      "comment": 270,
+      "code": 6668
     },
     "ai-agent/tests": {
-      "files": 19,
-      "total": 2506,
-      "blank": 392,
-      "comment": 38,
-      "code": 2076
+      "files": 21,
+      "total": 2830,
+      "blank": 438,
+      "comment": 40,
+      "code": 2352
     },
     "ai-agent/other": {
-      "files": 17,
-      "total": 5113,
-      "blank": 76,
+      "files": 21,
+      "total": 13324,
+      "blank": 99,
       "comment": 10,
-      "code": 5027
+      "code": 13215
     },
     "admin-web/views": {
-      "files": 32,
-      "total": 20982,
-      "blank": 2687,
-      "comment": 36,
-      "code": 18259
+      "files": 34,
+      "total": 22027,
+      "blank": 2752,
+      "comment": 44,
+      "code": 19231
     },
     "admin-web/components": {
       "files": 10,
-      "total": 2696,
+      "total": 2706,
       "blank": 367,
       "comment": 9,
-      "code": 2320
+      "code": 2330
     },
     "admin-web/api-utils": {
       "files": 34,
-      "total": 3357,
+      "total": 3372,
       "blank": 313,
       "comment": 99,
-      "code": 2945
+      "code": 2960
     },
     "admin-web/tests": {
       "files": 4,
@@ -332,25 +346,25 @@
       "code": 122
     },
     "admin-web/other": {
-      "files": 14,
-      "total": 1147,
-      "blank": 112,
-      "comment": 13,
-      "code": 1022
+      "files": 17,
+      "total": 2101,
+      "blank": 195,
+      "comment": 21,
+      "code": 1885
     },
     "miniapp/pages": {
       "files": 85,
-      "total": 26534,
-      "blank": 1884,
+      "total": 26660,
+      "blank": 1898,
       "comment": 997,
-      "code": 23653
+      "code": 23765
     },
     "miniapp/tests": {
-      "files": 64,
-      "total": 6686,
-      "blank": 589,
-      "comment": 86,
-      "code": 6011
+      "files": 65,
+      "total": 6810,
+      "blank": 604,
+      "comment": 98,
+      "code": 6108
     },
     "miniapp/other": {
       "files": 123,
@@ -358,6 +372,13 @@
       "blank": 2493,
       "comment": 1348,
       "code": 30849
+    },
+    "deploy": {
+      "files": 7,
+      "total": 547,
+      "blank": 12,
+      "comment": 7,
+      "code": 528
     },
     "tools": {
       "files": 8,
@@ -368,42 +389,42 @@
     },
     "ci": {
       "files": 1,
-      "total": 371,
-      "blank": 39,
+      "total": 424,
+      "blank": 44,
       "comment": 6,
-      "code": 326
+      "code": 374
     },
     "docs": {
-      "files": 13,
-      "total": 5378,
+      "files": 14,
+      "total": 19946,
       "blank": 187,
       "comment": 5,
-      "code": 5186
+      "code": 19754
     },
     "root": {
       "files": 9,
-      "total": 861,
-      "blank": 89,
-      "comment": 92,
-      "code": 680
+      "total": 1004,
+      "blank": 98,
+      "comment": 87,
+      "code": 819
     }
   },
   "by_suite": {
     "backend": {
-      "files": 160,
-      "total": 54137,
-      "blank": 9468,
-      "comment": 1376,
-      "code": 43293,
-      "test_cases": 2828
+      "files": 177,
+      "total": 56927,
+      "blank": 9833,
+      "comment": 1435,
+      "code": 45659,
+      "test_cases": 2900
     },
     "ai-agent": {
-      "files": 23,
-      "total": 3294,
-      "blank": 400,
-      "comment": 42,
-      "code": 2852,
-      "test_cases": 177
+      "files": 25,
+      "total": 3618,
+      "blank": 446,
+      "comment": 44,
+      "code": 3128,
+      "test_cases": 188
     },
     "admin-web": {
       "files": 21,
@@ -414,15 +435,48 @@
       "test_cases": 68
     },
     "miniapp": {
-      "files": 65,
-      "total": 6838,
-      "blank": 611,
-      "comment": 86,
-      "code": 6141,
-      "test_cases": 446
+      "files": 66,
+      "total": 6962,
+      "blank": 626,
+      "comment": 98,
+      "code": 6238,
+      "test_cases": 449
     }
   },
   "largest_files": [
+    {
+      "path": "docs/api/openapi.json",
+      "total": 14568,
+      "code": 14568,
+      "is_test": false,
+      "lang": "JSON",
+      "module": "docs",
+      "suite": "",
+      "risk": "risk",
+      "test_cases": 0
+    },
+    {
+      "path": "nanshan-ai-agent/evaluation/datasets/v3_p6_200_pool.json",
+      "total": 4235,
+      "code": 4235,
+      "is_test": false,
+      "lang": "JSON",
+      "module": "ai-agent/other",
+      "suite": "",
+      "risk": "risk",
+      "test_cases": 0
+    },
+    {
+      "path": "nanshan-ai-agent/evaluation/reports/p6_hybrid_eval_report.json",
+      "total": 3702,
+      "code": 3702,
+      "is_test": false,
+      "lang": "JSON",
+      "module": "ai-agent/other",
+      "suite": "",
+      "risk": "risk",
+      "test_cases": 0
+    },
     {
       "path": "南山小程序/南山/src/subpackages/tech-transfer/pages/mine/mine.vue",
       "total": 3361,
@@ -444,39 +498,6 @@
       "suite": "",
       "risk": "risk",
       "test_cases": 0
-    },
-    {
-      "path": "tools/codex_membership_task4_20260907_backup.sql",
-      "total": 3333,
-      "code": 1187,
-      "is_test": false,
-      "lang": "SQL",
-      "module": "tools",
-      "suite": "",
-      "risk": "risk",
-      "test_cases": 0
-    },
-    {
-      "path": "tech-transfer-service/modules/admin/service.py",
-      "total": 2927,
-      "code": 2542,
-      "is_test": false,
-      "lang": "Python",
-      "module": "backend/modules",
-      "suite": "",
-      "risk": "watch",
-      "test_cases": 0
-    },
-    {
-      "path": "tech-transfer-service/tests/test_coverage_boost.py",
-      "total": 2838,
-      "code": 2075,
-      "is_test": true,
-      "lang": "Python",
-      "module": "backend/tests",
-      "suite": "backend",
-      "risk": "watch",
-      "test_cases": 226
     }
   ],
   "complexity_hotspots": [
@@ -527,7 +548,7 @@
       "module": "ai-agent/app",
       "name": "_process_ai_chat",
       "complexity": 61,
-      "lineno": 496
+      "lineno": 666
     },
     {
       "path": "nanshan-ai-agent/app/router.py",
@@ -583,7 +604,7 @@
       "module": "admin-web/views",
       "name": "saveAchievement",
       "complexity": 49,
-      "lineno": 585
+      "lineno": 571
     },
     {
       "path": "tech-transfer-service/modules/admin/institutions.py",
