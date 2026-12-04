@@ -47,6 +47,7 @@ _acquire_cond = threading.Condition()
 # 连接复用上限（秒）：超过则视为过期，归还前关闭重建，避免长期持有
 # 已被对端/网络中断的连接。与 keepalives_idle=30 互补，提供应用层兜底。
 _CONN_RECYCLE_SECONDS = 300
+_DB_SLOW_QUERY_MS = 500.0  # 单游标作用域耗时超过此阈值计入 nanshan_db_slow_queries_total
 # 借出连接时记录的创建/复用时间戳，用于过期判定。
 _conn_born: dict[int, float] = {}
 
@@ -226,6 +227,7 @@ def get_cursor(commit: bool = False):
     """单语句游标（兼容层）：commit=True 时成功后提交，异常一律回滚。"""
     with get_conn() as conn:
         cur = conn.cursor()
+        _started = time.monotonic()
         try:
             yield cur
             if commit:
@@ -241,6 +243,10 @@ def get_cursor(commit: bool = False):
             raise
         finally:
             cur.close()
+            if (time.monotonic() - _started) * 1000.0 > _DB_SLOW_QUERY_MS:
+                from core.observability import metrics
+
+                metrics.record_db_slow_query()
 
 
 @contextmanager

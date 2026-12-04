@@ -332,8 +332,13 @@ def run_embedding_batch(
     batch_size: int = 20,
     embed_fn: Callable[[str], list[float]] | None = None,
 ) -> list[dict[str, Any]]:
+    from core.observability import metrics
+
     jobs = claim_next_embedding_jobs(worker_id, batch_size=batch_size)
-    return [process_embedding_job(job, embed_fn=embed_fn) for job in jobs]
+    results = [process_embedding_job(job, embed_fn=embed_fn) for job in jobs]
+    for res in results:
+        metrics.record_worker_task("embedding_worker", str(res.get("status") or "unknown"))
+    return results
 
 
 __all__ = [

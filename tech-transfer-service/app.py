@@ -162,9 +162,10 @@ app.add_middleware(
 async def security_headers(request, call_next):
     import time
 
-    from core.observability import metrics, resolve_trace_id
+    from core.observability import metrics, resolve_trace_id, set_current_trace_id
 
     trace_id = resolve_trace_id(request.headers)
+    set_current_trace_id(trace_id)
     metrics.enter_request()
     started = time.perf_counter()
     status_code = 500

@@ -261,7 +261,7 @@ def post_agent(url, service_key, payload, budget, on_stage, *, on_usage=None):
         return consume_stream(response, payload["executionId"], deadline, on_stage, on_usage=on_usage)
 
 
-def execute_run(run):
+def _execute_run_impl(run):
     stop = threading.Event()
     lost = threading.Event()
 
@@ -349,3 +349,12 @@ def execute_run(run):
     finally:
         stop.set()
         thread.join(timeout=1)
+
+
+def execute_run(run):
+    """执行一条聊天运行并记录 chat_worker 任务终态指标（进程内指标）。"""
+    from core.observability import metrics
+
+    status = _execute_run_impl(run)
+    metrics.record_worker_task("chat_worker", str(status or "unknown"))
+    return status

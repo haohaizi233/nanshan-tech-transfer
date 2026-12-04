@@ -2,10 +2,23 @@
 
 from __future__ import annotations
 
+import contextvars
 import re
 import threading
 import uuid
 from collections import defaultdict
+
+_current_trace_id: contextvars.ContextVar[str] = contextvars.ContextVar("nanshan_trace_id", default="")
+
+
+def set_current_trace_id(trace_id: str) -> contextvars.Token:
+    return _current_trace_id.set(str(trace_id or ""))
+
+
+def get_current_trace_id() -> str:
+    """当前请求上下文的 Trace ID（用于跨服务透传至 AI Agent）。"""
+    return _current_trace_id.get()
+
 
 _SENSITIVE_LABEL_KEYS = frozenset(
     {

@@ -436,7 +436,7 @@ def _wait_for_agent_retry(attempt: int, deadline: float) -> bool:
     return True
 
 
-def _forward_to_agent(
+def _forward_to_agent_impl(
     message: str,
     exclude_user_id: int | None = None,
     strategy_snapshot: dict | None = None,
@@ -461,6 +461,11 @@ def _forward_to_agent(
     # ai-agent 侧 /api/ai/chat 在配置了密钥时强制校验；
     # 未配置密钥时仅接受本机回环来源（主服务与 agent 同机部署即满足）。
     agent_headers = {"Content-Type": "application/json", "X-Request-Id": get_request_id() or ""}
+    from core.observability import get_current_trace_id
+
+    _trace = get_current_trace_id()
+    if _trace:
+        agent_headers["X-Trace-Id"] = _trace
     service_key = settings.AI_PUBLIC_API_KEY or settings.AI_INTERNAL_SERVICE_KEY
     if service_key:
         agent_headers["X-AI-Service-Key"] = service_key
@@ -537,6 +542,25 @@ def _forward_to_agent(
     if last_exc is not None:
         _raise_from_agent_network(last_exc)
     raise ai_unavailable("AI 助手暂时不可用，请稍后重试", {"layer": "agent", "reason": "unreachable"})
+
+
+def _forward_to_agent(
+    message: str,
+    exclude_user_id: int | None = None,
+    strategy_snapshot: dict | None = None,
+) -> dict:
+    """转发 AI Agent 并记录 agent_forward 阶段耗时、降级与空结果指标。"""
+    from core.observability import metrics
+
+    started = time.monotonic()
+    try:
+        result = _forward_to_agent_impl(message, exclude_user_id, strategy_snapshot)
+    except Exception:
+        metrics.record_ai_stage("agent_forward", time.monotonic() - started, degraded=True)
+        raise
+    cards = result.get("cards") if isinstance(result, dict) else None
+    metrics.record_ai_stage("agent_forward", time.monotonic() - started, empty=isinstance(cards, list) and not cards)
+    return result
 
 
 def _persist_failed_turn(user_id: int, user_message: str, assistant_message: str, **generation_options) -> None:

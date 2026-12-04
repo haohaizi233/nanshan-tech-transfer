@@ -308,9 +308,12 @@ def run_match_worker_once(
     completed = 0
     failed = 0
     requeued = 0
+    from core.observability import metrics
+
     for task in claimed:
         res = process_match_task(task, min_score=min_score, limit=match_limit)
         st = res.get("status")
+        metrics.record_worker_task("match_worker", str(st or "unknown"))
         if st == "completed":
             completed += 1
         elif st == "failed":

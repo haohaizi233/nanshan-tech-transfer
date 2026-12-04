@@ -138,12 +138,20 @@ jobs:
           REDIS_URL: redis://127.0.0.1:6379/12
         run: pytest tests/test_p8_knowledge_graph_pg.py --junit-xml=p5p8r1-p8-junit.xml -q
 
+      - name: PostgreSQL Least Privilege & Observability Gate (P5-P8-R1 Batch E)
+        working-directory: tech-transfer-service
+        env:
+          SMS_TEST_POSTGRES_DSN: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
+          REDIS_ENABLED: "true"
+          REDIS_URL: redis://127.0.0.1:6379/12
+        run: pytest tests/test_p5_least_privilege_pg.py tests/test_production_observability.py --junit-xml=p5p8r1-e-junit.xml -q
+
       - name: Verify release integration tests ran without skips
         working-directory: tech-transfer-service
         run: |
           python - <<'PY'
           import xml.etree.ElementTree as ET
-          for path in ("migrations-junit.xml", "p4r3-junit.xml", "p4r4-junit.xml", "p5p8r1-sec-junit.xml", "p5p8r1-pgvec-junit.xml", "p5p8r1-p7-junit.xml", "p5p8r1-p8-junit.xml"):
+          for path in ("migrations-junit.xml", "p4r3-junit.xml", "p4r4-junit.xml", "p5p8r1-sec-junit.xml", "p5p8r1-pgvec-junit.xml", "p5p8r1-p7-junit.xml", "p5p8r1-p8-junit.xml", "p5p8r1-e-junit.xml"):
               cases = list(ET.parse(path).iter("testcase"))
               if not cases or any(c.find(s) is not None for c in cases for s in ("skipped", "failure", "error")):
                   raise SystemExit(f"{path}: expected an executed and passing case for every collected test")
@@ -422,3 +430,21 @@ jobs:
           path: |
             deploy/sbom.json
             deploy/release-manifest.json
+
+  docker-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose file
+        run: |
+          touch .env
+          DB_PASSWORD=ci-placeholder docker compose -f deploy/docker-compose.yml config -q
+      - name: Build backend image
+        run: docker build -t nanshan-api:ci tech-transfer-service
+      - name: Build AI agent image
+        run: docker build -t nanshan-ai-agent:ci nanshan-ai-agent
+      - name: Images run as non-root
+        run: |
+          test "$(docker run --rm --entrypoint id nanshan-api:ci -u)" != "0"
+          test "$(docker run --rm --entrypoint id nanshan-ai-agent:ci -u)" != "0"

@@ -263,6 +263,16 @@ def _run_evaluation(task: dict, timeout: float | None = None) -> None:
 
 
 def process_one() -> str:
+    """执行一轮评测任务并记录 eval_worker 指标（idle 不计入）。"""
+    from core.observability import metrics
+
+    status = _process_one_impl()
+    if status != "idle":
+        metrics.record_worker_task("eval_worker", status)
+    return status
+
+
+def _process_one_impl() -> str:
     """认领并执行一条任务。返回 idle / succeeded / failed / unconfigured。"""
     if not provider.configured():
         return "unconfigured"
