@@ -203,7 +203,20 @@ def submit_run(user_id, turn_id, message, reference=None):
                 snapshot.get("taxonomyVersion"),
             ),
         )
-        return run_view(cur.fetchone())
+        inserted = cur.fetchone()
+        from modules.ai.recommendation_facts import upsert_recommendation_fact
+
+        upsert_recommendation_fact(
+            cur,
+            recommendation_id=inserted.get("recommendation_id"),
+            turn_id=turn_id,
+            user_id=user_id,
+            scene=inserted.get("scene") or "chat",
+            strategy_version=inserted.get("strategy_version"),
+            taxonomy_version=inserted.get("taxonomy_version"),
+            status="queued",
+        )
+        return run_view(inserted)
 
 
 def get_run(user_id, turn_id):
@@ -244,6 +257,9 @@ def clear_runs(user_id):
                        WHERE execution_id IN (SELECT execution_id FROM ai_chat_turn WHERE user_id = %s)""",
             (user_id,),
         )
+        from modules.ai.recommendation_facts import mark_user_facts_chat_cleared
+
+        mark_user_facts_chat_cleared(cur, user_id)
         cur.execute("DELETE FROM ai_chat_turn WHERE user_id = %s", (user_id,))
         cur.execute("DELETE FROM ai_chat_message WHERE user_id = %s", (user_id,))
         return {"deleted": cur.rowcount, "generation": generation}
@@ -430,6 +446,19 @@ def _fail_locked(cur, run, message, reason, require_owner=False):
     cur.execute(statement + " RETURNING id", parameters)
     if not cur.fetchone():
         raise _OwnershipLost()
+    from modules.ai.recommendation_facts import upsert_recommendation_fact
+
+    upsert_recommendation_fact(
+        cur,
+        recommendation_id=run.get("recommendation_id"),
+        turn_id=run.get("turn_id"),
+        user_id=run.get("user_id"),
+        scene=run.get("scene") or "chat",
+        strategy_version=run.get("strategy_version"),
+        taxonomy_version=run.get("taxonomy_version"),
+        status="failed",
+        completed_at_now=True,
+    )
     _release_slot(cur, run)
 
 
@@ -485,6 +514,20 @@ def _finish_run(run, result=None, error=None, error_reason=None):
         )
         if not cur.fetchone():
             raise _OwnershipLost()
+        from modules.ai.recommendation_facts import upsert_recommendation_fact
+
+        upsert_recommendation_fact(
+            cur,
+            recommendation_id=owned.get("recommendation_id"),
+            turn_id=owned.get("turn_id"),
+            user_id=owned.get("user_id"),
+            scene=owned.get("scene") or "chat",
+            strategy_version=owned.get("strategy_version"),
+            taxonomy_version=owned.get("taxonomy_version"),
+            status="succeeded",
+            cards=cards,
+            completed_at_now=True,
+        )
         _release_slot(cur, run)
         return True
 

@@ -1271,15 +1271,34 @@ def get_ai_funnel(
     data_status = "ok"
     try:
         with get_cursor() as cur:
+            from modules.ai.recommendation_facts import fact_table_exists
+
+            use_fact = fact_table_exists(cur)
+            if use_fact:
+                fact_where = [
+                    "recommended_at BETWEEN %s AND %s",
+                    "recommendation_id IS NOT NULL",
+                    *where_parts[2:],
+                ]
+                cohort_sql = f"""
+                    SELECT recommendation_id, user_id, status, valid_cards AS cards,
+                           GREATEST(recommended_at, COALESCE(completed_at, recommended_at)) AS starts_at
+                      FROM ai_recommendation_fact
+                     WHERE {" AND ".join(fact_where)}
+                """
+            else:
+                cohort_sql = f"""
+                    SELECT recommendation_id, user_id, status, cards,
+                           GREATEST(created_at, COALESCE(completed_at, created_at)) AS starts_at
+                      FROM ai_chat_turn
+                     WHERE {" AND ".join(where_parts)}
+                """
             cur.execute(
                 f"""
                 WITH bounds AS (
                     SELECT make_interval(days => %s) AS duration, %s::timestamptz AS observed_at
                 ), cohort AS (
-                    SELECT recommendation_id, user_id, status, cards,
-                           GREATEST(created_at, COALESCE(completed_at, created_at)) AS starts_at
-                      FROM ai_chat_turn
-                     WHERE {" AND ".join(where_parts)}
+                    {cohort_sql}
                 ), valid_cards AS (
                     SELECT DISTINCT c.recommendation_id, c.user_id, c.starts_at,
                            LEAST(c.starts_at + b.duration, b.observed_at) AS ends_at,
@@ -1387,7 +1406,12 @@ def get_ai_usage(days: int = 7) -> dict[str, Any]:
     note = "当前模型网关尚未落库 provider_reported Token 账本，如实标注未采集，不估算或虚构金额。"
     try:
         with get_cursor() as cur:
-            cur.execute("SELECT COUNT(*) AS c FROM ai_chat_turn WHERE created_at >= %s", (since,))
+            from modules.ai.recommendation_facts import fact_table_exists
+
+            if fact_table_exists(cur):
+                cur.execute("SELECT COUNT(*) AS c FROM ai_recommendation_fact WHERE recommended_at >= %s", (since,))
+            else:
+                cur.execute("SELECT COUNT(*) AS c FROM ai_chat_turn WHERE created_at >= %s", (since,))
             chat_turns = int((cur.fetchone() or {}).get("c") or 0)
             cur.execute("SELECT COUNT(*) AS c FROM ai_task WHERE created_at >= %s", (since,))
             eval_tasks = int((cur.fetchone() or {}).get("c") or 0)

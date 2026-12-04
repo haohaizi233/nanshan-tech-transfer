@@ -119,7 +119,20 @@ def start_turn(user_id: int, turn_id: str, user_message: str, reference=None) ->
                     f"rec-{uuid4().hex}",
                 ),
             )
-            return _turn_view(cur.fetchone()), True
+            inserted = cur.fetchone()
+            from modules.ai.recommendation_facts import upsert_recommendation_fact
+
+            upsert_recommendation_fact(
+                cur,
+                recommendation_id=inserted.get("recommendation_id"),
+                turn_id=turn_id,
+                user_id=user_id,
+                scene=inserted.get("scene") or "chat",
+                strategy_version=inserted.get("strategy_version"),
+                taxonomy_version=inserted.get("taxonomy_version"),
+                status="running",
+            )
+            return _turn_view(inserted), True
         cur.execute(
             """INSERT INTO ai_chat_turn (user_id, turn_id, status, user_message)
                VALUES (%s, %s, 'running', %s)
@@ -222,6 +235,20 @@ def _finish_sync_turn(
     row = cur.fetchone()
     if row:
         _insert_turn_messages(cur, user_id, user_message, reply, cards, generation, turn_id)
+        from modules.ai.recommendation_facts import upsert_recommendation_fact
+
+        upsert_recommendation_fact(
+            cur,
+            recommendation_id=row.get("recommendation_id"),
+            turn_id=turn_id,
+            user_id=user_id,
+            scene=row.get("scene") or "chat",
+            strategy_version=row.get("strategy_version"),
+            taxonomy_version=row.get("taxonomy_version"),
+            status=status,
+            cards=cards if status == "succeeded" else None,
+            completed_at_now=True,
+        )
     return _turn_view(row)
 
 
@@ -417,6 +444,9 @@ def _list_messages(cur, user_id, limit, generation=None):
 def clear_messages(user_id: int) -> int:
     """清空当前用户的聊天记录和轮次状态，返回删除的消息条数。"""
     with get_cursor(commit=True) as cur:
+        from modules.ai.recommendation_facts import mark_user_facts_chat_cleared
+
+        mark_user_facts_chat_cleared(cur, user_id)
         cur.execute("DELETE FROM ai_chat_turn WHERE user_id = %s", (user_id,))
         cur.execute("DELETE FROM ai_chat_message WHERE user_id = %s", (user_id,))
         return cur.rowcount

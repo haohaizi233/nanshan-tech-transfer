@@ -3,22 +3,36 @@
 from typing import Any
 
 from core.errors import bad_request, not_found
+from modules.ai.recommendation_facts import fact_table_exists
 
 
 def resolve_recommendation(cur: Any, user_id: int, ref_id: str | None) -> dict[str, Any]:
     ref = (ref_id or "").strip()
     if not ref:
         raise bad_request("缺少有效的推荐标识")
-    cur.execute(
-        """
-        SELECT id, turn_id, recommendation_id, cards, scene, status
-        FROM ai_chat_turn
-        WHERE user_id = %s AND (turn_id = %s OR recommendation_id = %s)
-        LIMIT 2
-        """,
-        (user_id, ref, ref),
-    )
-    rows = cur.fetchall()
+    rows: list[dict[str, Any]] = []
+    if fact_table_exists(cur):
+        cur.execute(
+            """
+            SELECT NULL::bigint AS id, turn_id, recommendation_id, valid_cards AS cards, scene, status
+            FROM ai_recommendation_fact
+            WHERE user_id = %s AND (recommendation_id = %s OR turn_id = %s)
+            LIMIT 2
+            """,
+            (user_id, ref, ref),
+        )
+        rows = cur.fetchall() or []
+    if not rows:
+        cur.execute(
+            """
+            SELECT id, turn_id, recommendation_id, cards, scene, status
+            FROM ai_chat_turn
+            WHERE user_id = %s AND (turn_id = %s OR recommendation_id = %s)
+            LIMIT 2
+            """,
+            (user_id, ref, ref),
+        )
+        rows = cur.fetchall() or []
     if not rows:
         raise not_found("推荐记录不存在或无权归因")
     if len(rows) != 1:
