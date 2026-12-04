@@ -40,6 +40,7 @@ from routes.file import router as file_router
 from routes.institution import router as institution_router
 from routes.institution_registration import router as institution_registration_router
 from routes.internal_ai import router as internal_ai_router
+from routes.knowledge_graph import router as knowledge_graph_router
 from routes.me import router as me_router
 from routes.membership import router as membership_router
 from routes.moderation import router as moderation_router
@@ -223,6 +224,7 @@ app.include_router(moderation_router)
 app.include_router(system_management_router)
 app.include_router(recommendation_ops_router)
 app.include_router(transfer_ops_router)
+app.include_router(knowledge_graph_router)
 # 服务间内部 API（nanshan-ai-agent 调用，X-AI-Service-Key 鉴权，不走用户 JWT）
 app.include_router(internal_ai_router)
 

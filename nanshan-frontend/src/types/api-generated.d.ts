@@ -685,6 +685,11 @@ export interface ApiEndpoints {
   "/api/tech-transfer/v1/admin/institutions/{institution_id}": "DELETE" | "GET" | "PATCH";
   "/api/tech-transfer/v1/admin/institutions/{institution_id}/offline": "POST";
   "/api/tech-transfer/v1/admin/institutions/{institution_id}/online": "POST";
+  "/api/tech-transfer/v1/admin/knowledge-graph/aliases": "POST";
+  "/api/tech-transfer/v1/admin/knowledge-graph/edges": "POST";
+  "/api/tech-transfer/v1/admin/knowledge-graph/edges/{edge_id}/review": "POST";
+  "/api/tech-transfer/v1/admin/knowledge-graph/industry-intelligence": "GET";
+  "/api/tech-transfer/v1/admin/knowledge-graph/subgraph": "GET";
   "/api/tech-transfer/v1/admin/me/permissions": "GET";
   "/api/tech-transfer/v1/admin/moderation/check": "POST";
   "/api/tech-transfer/v1/admin/moderation/records": "GET";
@@ -727,6 +732,13 @@ export interface ApiEndpoints {
   "/api/tech-transfer/v1/admin/system/services": "GET";
   "/api/tech-transfer/v1/admin/system/services/{service_id}": "GET";
   "/api/tech-transfer/v1/admin/system/versions": "GET";
+  "/api/tech-transfer/v1/admin/transfer-ops/funnel": "GET";
+  "/api/tech-transfer/v1/admin/transfer-ops/leads": "GET" | "POST";
+  "/api/tech-transfer/v1/admin/transfer-ops/leads/overdue": "GET";
+  "/api/tech-transfer/v1/admin/transfer-ops/leads/{lead_id}/transition": "POST";
+  "/api/tech-transfer/v1/admin/transfer-ops/matches/tasks": "POST";
+  "/api/tech-transfer/v1/admin/transfer-ops/projects": "GET" | "POST";
+  "/api/tech-transfer/v1/admin/transfer-ops/projects/{project_id}/milestones": "POST";
   "/api/tech-transfer/v1/admin/users": "GET";
   "/api/tech-transfer/v1/admin/users/{user_id}": "GET";
   "/api/tech-transfer/v1/ai/cards/click": "POST";

@@ -303,6 +303,12 @@ const routes = [
         name: 'security',
         component: () => import('../views/admin/AccountSecurityView.vue'),
         meta: { parent: '系统管理', title: '账号安全' }
+      },
+      {
+        path: 'knowledge-graph',
+        name: 'knowledge-graph',
+        component: () => import('../views/admin/KnowledgeGraphView.vue'),
+        meta: { parent: '系统管理', title: '科技知识图谱' }
       }
     ]
   },
