@@ -1,7 +1,6 @@
 """P5-A / A05：AI Agent 数据库最小权限与角色治理测试。"""
 
-import importlib
-import sys
+import importlib.util
 from pathlib import Path
 
 import pytest
@@ -22,11 +21,11 @@ def _reload_ai_config(monkeypatch, env_vars: dict[str, str | None]):
         if v is not None:
             monkeypatch.setenv(k, v)
 
-    if str(AI_AGENT_DIR) not in sys.path:
-        sys.path.insert(0, str(AI_AGENT_DIR))
-    import app.config as ai_config
-
-    return importlib.reload(ai_config)
+    spec = importlib.util.spec_from_file_location("nanshan_ai_agent_config", AI_AGENT_DIR / "app" / "config.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 class TestA05AiDbLeastPrivilege:
