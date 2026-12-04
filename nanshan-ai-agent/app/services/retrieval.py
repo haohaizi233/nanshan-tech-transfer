@@ -37,6 +37,12 @@ class StrategyConfig:
     expanded_multiplier: int = taxonomy.EXPANDED_TERM_MULTIPLIER
     max_expanded_terms: int = taxonomy.MAX_EXPANDED_TERMS
     candidate_limit: int = 50
+    retrieval_engine: str = "legacy"
+    embedding_model: str = "hash-ngram-v1"
+    enable_vector_channel: bool = True
+    enable_trigram_channel: bool = True
+    enable_graph_channel: bool = False
+    rrf_k: int = 60
 
     @classmethod
     def from_snapshot(cls, snap: object | None) -> StrategyConfig:
@@ -50,6 +56,12 @@ class StrategyConfig:
             expanded_multiplier=max(1, min(5, int(get("expandedTermMultiplier", taxonomy.EXPANDED_TERM_MULTIPLIER) or taxonomy.EXPANDED_TERM_MULTIPLIER))),
             max_expanded_terms=max(0, min(12, int(get("maxExpandedTerms", taxonomy.MAX_EXPANDED_TERMS) if get("maxExpandedTerms") is not None else taxonomy.MAX_EXPANDED_TERMS))),
             candidate_limit=max(5, min(50, int(get("candidateLimit", 50) or 50))),
+            retrieval_engine=str(get("retrievalEngine", "legacy") or "legacy"),
+            embedding_model=str(get("embeddingModel", "hash-ngram-v1") or "hash-ngram-v1"),
+            enable_vector_channel=bool(get("enableVectorChannel", True)),
+            enable_trigram_channel=bool(get("enableTrigramChannel", True)),
+            enable_graph_channel=bool(get("enableGraphChannel", False)),
+            rrf_k=max(10, min(120, int(get("rrfK", 60) or 60))),
         )
 
 

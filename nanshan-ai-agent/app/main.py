@@ -284,14 +284,95 @@ def _search(route, request, target_ids=None):
     if route.intent == "search_achievement":
         if route.region:
             common["region"] = route.region
-        return search_achievements(
+        base_items = search_achievements(
             **common, min_price_wan=route.min_price_wan,
             max_price_wan=route.max_price_wan, min_maturity=route.min_maturity,
         )
-    return search_demands(
-        **common, region=route.region, min_budget_wan=route.min_budget_wan,
-        max_budget_wan=route.max_budget_wan, coop_modes=route.coop_modes,
-    )
+        entity_type = "achievement"
+        constraints = {
+            "exclude_owner_user_id": request.exclude_owner_user_id,
+            "min_price_wan": route.min_price_wan,
+            "max_price_wan": route.max_price_wan,
+            "min_maturity": route.min_maturity,
+        }
+    else:
+        base_items = search_demands(
+            **common, region=route.region, min_budget_wan=route.min_budget_wan,
+            max_budget_wan=route.max_budget_wan, coop_modes=route.coop_modes,
+        )
+        entity_type = "demand"
+        constraints = {
+            "exclude_owner_user_id": request.exclude_owner_user_id,
+            "region": route.region,
+            "min_budget_wan": route.min_budget_wan,
+            "max_budget_wan": route.max_budget_wan,
+            "coop_modes": route.coop_modes,
+        }
+
+    if target_ids is None and getattr(strategy, "retrieval_engine", "legacy") == "hybrid_v1":
+        from app.services.embedding_service import DeterministicHashEmbeddingProvider
+        from app.services.hybrid_retrieval import HybridRetrievalEngine
+
+        provider = DeterministicHashEmbeddingProvider(model_version=strategy.embedding_model)
+        pool_by_id = {int(item["id"]): dict(item) for item in base_items if item.get("id") is not None}
+
+        if strategy.enable_vector_channel:
+            try:
+                from app.database import get_cursor as _agent_cursor
+                from app.services.pgvector_retrieval import query_pgvector_nearest
+
+                q_vec = provider.embed(" ".join(route.keywords) or request.message)
+                with _agent_cursor() as cur:
+                    vec_hits, _used_pgvec = query_pgvector_nearest(
+                        cur,
+                        entity_type=entity_type,
+                        query_vector=q_vec,
+                        model_version=strategy.embedding_model,
+                        limit=strategy.candidate_limit,
+                    )
+                missing_ids = [h["entity_id"] for h in vec_hits if h["entity_id"] not in pool_by_id]
+                if missing_ids:
+                    vec_common = {**common, "target_ids": missing_ids, "limit": len(missing_ids)}
+                    extra = (
+                        search_achievements(
+                            **vec_common,
+                            min_price_wan=route.min_price_wan,
+                            max_price_wan=route.max_price_wan,
+                            min_maturity=route.min_maturity,
+                        )
+                        if entity_type == "achievement"
+                        else search_demands(
+                            **vec_common,
+                            region=route.region,
+                            min_budget_wan=route.min_budget_wan,
+                            max_budget_wan=route.max_budget_wan,
+                            coop_modes=route.coop_modes,
+                        )
+                    )
+                    for item in extra:
+                        if item.get("id") is not None:
+                            pool_by_id[int(item["id"])] = dict(item)
+            except Exception:
+                pass
+
+        engine = HybridRetrievalEngine(embedding_provider=provider)
+        hybrid_out = engine.search(
+            entity_type=entity_type,
+            query=request.message,
+            corpus=list(pool_by_id.values()),
+            keywords=route.keywords,
+            constraints=constraints,
+            top_k=strategy.candidate_limit,
+        )
+        enriched: list[dict] = []
+        for entry in hybrid_out.get("results") or []:
+            row = dict(entry["item"])
+            row["_hybrid_provenance"] = entry.get("provenance")
+            row["_hybrid_evidence"] = entry.get("evidence")
+            enriched.append(row)
+        return enriched
+
+    return base_items
 
 
 def get_visible_records(card_type, ids, exclude_owner_user_id=None):

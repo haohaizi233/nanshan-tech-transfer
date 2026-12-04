@@ -170,6 +170,12 @@ class StrategySnapshotParams(BaseModel):
     maxTopK: int = Field(default=10, ge=1, le=20)
     enableLlmRerank: bool = True
     fallbackMode: Literal["rule_rerank", "deterministic_score", "retrieval_only", "fail_closed"] = "rule_rerank"
+    retrievalEngine: Literal["legacy", "hybrid_v1"] = "legacy"
+    embeddingModel: str = Field(default="hash-ngram-v1", min_length=1, max_length=64)
+    enableVectorChannel: bool = True
+    enableTrigramChannel: bool = True
+    enableGraphChannel: bool = False
+    rrfK: int = Field(default=60, ge=10, le=120)
 
 
 class ChatRequest(BaseModel):

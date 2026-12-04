@@ -28,6 +28,7 @@ def run_eval_gate(
     corpus_path: Path | None = None,
     dataset_path: Path | None = None,
     output_path: Path | None = None,
+    split: str | None = None,
 ) -> dict[str, Any]:
     corpus_file = corpus_path or (AGENT_ROOT / "evaluation" / "datasets" / "corpus_v1.json")
     dataset_file = dataset_path or (AGENT_ROOT / "evaluation" / "datasets" / "v2_p6_benchmark.json")
@@ -40,7 +41,11 @@ def run_eval_gate(
     case_reports: list[dict[str, Any]] = []
     ir_cases: list[dict[str, Any]] = []
 
-    for case in dataset.get("cases") or []:
+    raw_cases = dataset.get("cases") or []
+    if split:
+        raw_cases = [c for c in raw_cases if c.get("split") == split]
+
+    for case in raw_cases:
         entity_type = case["entity_type"]
         items = corpus.get("achievements" if entity_type == "achievement" else "demands") or []
         by_id = {int(x["id"]): x for x in items}
@@ -141,9 +146,15 @@ def run_eval_gate(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Phase P6 hybrid retrieval eval gate")
+    parser.add_argument("--dataset", default=None)
+    parser.add_argument("--split", default=None)
     parser.add_argument("--output", default=None)
     args = parser.parse_args()
-    report = run_eval_gate(output_path=Path(args.output) if args.output else None)
+    report = run_eval_gate(
+        dataset_path=Path(args.dataset) if args.dataset else None,
+        output_path=Path(args.output) if args.output else None,
+        split=args.split,
+    )
     print("P6_EVAL_GATE=" + ("PASS" if report["passed"] else "FAIL"), json.dumps(report["summary"], ensure_ascii=False))
     return 0 if report["passed"] else 1
 

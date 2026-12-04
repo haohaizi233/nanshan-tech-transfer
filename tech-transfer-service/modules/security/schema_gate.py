@@ -12,7 +12,7 @@ from typing import Any
 logger = logging.getLogger("nanshan.security.schema_gate")
 
 REQUIRED_SECURITY_SCHEMA_VERSION = "040"
-REQUIRED_APPLICATION_SCHEMA_VERSION = "054"
+REQUIRED_APPLICATION_SCHEMA_VERSION = "055"
 
 REQUIRED_SECURITY_COLUMNS: dict[str, tuple[str, ...]] = {
     "app_user": ("session_version",),

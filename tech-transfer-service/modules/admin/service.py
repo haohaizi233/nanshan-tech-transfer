@@ -320,6 +320,10 @@ def review_achievement(admin_user: dict, ach_id: int, body: dict, request_id=Non
             request_id=request_id,
             cur=cur,
         )
+        if to_status == "published":
+            from modules.ai.embedding_worker import enqueue_embedding_job
+
+            enqueue_embedding_job(cur, "achievement", ach_id, trigger_source="approve")
 
     return {"status": to_status}
 
@@ -393,6 +397,10 @@ def review_demand(admin_user: dict, demand_id: int, body: dict, request_id=None)
             request_id=request_id,
             cur=cur,
         )
+        if to_status == "published":
+            from modules.ai.embedding_worker import enqueue_embedding_job
+
+            enqueue_embedding_job(cur, "demand", demand_id, trigger_source="approve")
 
     return {"status": to_status}
 

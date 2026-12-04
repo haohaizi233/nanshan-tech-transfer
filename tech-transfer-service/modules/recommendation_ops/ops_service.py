@@ -129,6 +129,58 @@ STRATEGY_PARAM_SPECS: list[dict[str, Any]] = [
         "default": "deterministic_score",
         "desc": "模型不可用时的确定性降级方式",
     },
+    {
+        "key": "retrievalEngine",
+        "group": "混合检索",
+        "label": "检索引擎版本",
+        "type": "enum",
+        "options": ["legacy", "hybrid_v1"],
+        "default": "legacy",
+        "desc": "选择传统词条检索（legacy）或四路混合 RRF 检索（hybrid_v1）",
+    },
+    {
+        "key": "embeddingModel",
+        "group": "混合检索",
+        "label": "向量模型版本",
+        "type": "string",
+        "maxLen": 64,
+        "default": "hash-ngram-v1",
+        "desc": "语义向量召回与 pgvector 索引使用的模型标识",
+    },
+    {
+        "key": "enableVectorChannel",
+        "group": "混合检索",
+        "label": "启用向量语义通道",
+        "type": "bool",
+        "default": True,
+        "desc": "是否启用 pgvector / 语义向量召回通道",
+    },
+    {
+        "key": "enableTrigramChannel",
+        "group": "混合检索",
+        "label": "启用字形模糊通道",
+        "type": "bool",
+        "default": True,
+        "desc": "是否启用 trigram 字形相似召回通道",
+    },
+    {
+        "key": "enableGraphChannel",
+        "group": "混合检索",
+        "label": "启用知识图谱通道",
+        "type": "bool",
+        "default": False,
+        "desc": "是否启用知识图谱多跳增强召回通道（实验开关）",
+    },
+    {
+        "key": "rrfK",
+        "group": "混合检索",
+        "label": "RRF 融合平滑常数 K",
+        "type": "int",
+        "min": 10,
+        "max": 120,
+        "default": 60,
+        "desc": "Reciprocal Rank Fusion 公式平滑参数 k",
+    },
 ]
 
 STRATEGY_PARAM_MAP = {p["key"]: p for p in STRATEGY_PARAM_SPECS}
@@ -169,6 +221,13 @@ def validate_strategy_params(raw: Any) -> tuple[bool, list[str], dict[str, Any]]
             s = str(val or spec["default"]).strip()
             if s not in spec["options"]:
                 errors.append(f"{spec['label']}不支持 {s}")
+                continue
+            cleaned[key] = s
+        elif t == "string":
+            s = str(val if val is not None else spec["default"]).strip()
+            max_len = int(spec.get("maxLen", 64))
+            if not s or len(s) > max_len:
+                errors.append(f"{spec['label']}长度须在 1~{max_len} 之间")
                 continue
             cleaned[key] = s
     if cleaned.get("defaultTopK", 5) > cleaned.get("maxTopK", 10):

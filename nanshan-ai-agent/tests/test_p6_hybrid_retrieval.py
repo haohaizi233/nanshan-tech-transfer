@@ -200,3 +200,41 @@ def test_p6_eval_gate_passes_end_to_end(tmp_path: Path):
     assert report["passed"] is True
     assert report["summary"]["hardConstraintViolationRate"] == 0.0
     assert report["summary"]["zeroResultAccuracy"] == 1.0
+
+
+def test_p6_200_sample_pool_eval_passes_end_to_end(tmp_path: Path):
+    pool_file = Path(__file__).resolve().parents[1] / "evaluation" / "datasets" / "v3_p6_200_pool.json"
+    report = run_eval_gate(
+        dataset_path=pool_file,
+        split="frozen_test",
+        output_path=tmp_path / "p6_200_frozen.json",
+    )
+    assert report["passed"] is True
+    assert report["summary"]["totalQueries"] == 120
+    assert report["summary"]["hardConstraintViolationRate"] == 0.0
+
+
+def test_agent_search_uses_hybrid_engine_when_strategy_is_hybrid_v1(monkeypatch):
+    from app import main as agent_main
+    from app.schemas import ChatRequest, RouteResult, StrategySnapshotParams
+
+    sample_items = [
+        {
+            "id": 101,
+            "title": "高精度工业机器视觉缺陷检测系统",
+            "tech_intro": "机器视觉亚像素缺陷检测",
+            "status": "published",
+            "deleted_at": None,
+            "maturity_level": "04_pilot_done",
+        }
+    ]
+    monkeypatch.setattr(agent_main, "search_achievements", lambda **_kwargs: sample_items)
+    req = ChatRequest(
+        message="工业机器视觉缺陷检测",
+        strategySnapshot=StrategySnapshotParams(retrievalEngine="hybrid_v1", enableVectorChannel=False),
+    )
+    route = RouteResult(intent="search_achievement", keywords=["机器视觉"])
+    res = agent_main._search(route, req)
+    assert len(res) == 1
+    assert "_hybrid_provenance" in res[0]
+    assert "_hybrid_evidence" in res[0]

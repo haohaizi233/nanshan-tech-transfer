@@ -14,7 +14,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: mac
           POSTGRES_PASSWORD: test
@@ -114,12 +114,20 @@ jobs:
           REDIS_URL: redis://127.0.0.1:6379/12
         run: pytest tests/test_p5_p8_r1_transfer_security_pg.py --junit-xml=p5p8r1-sec-junit.xml -q
 
+      - name: PostgreSQL pgvector & Embedding Worker Gate (P5-P8-R1 Batch B)
+        working-directory: tech-transfer-service
+        env:
+          SMS_TEST_POSTGRES_DSN: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
+          REDIS_ENABLED: "true"
+          REDIS_URL: redis://127.0.0.1:6379/12
+        run: pytest tests/test_p6_hybrid_retrieval_pgvector.py tests/test_p6_embedding_worker_recovery.py --junit-xml=p5p8r1-pgvec-junit.xml -q
+
       - name: Verify release integration tests ran without skips
         working-directory: tech-transfer-service
         run: |
           python - <<'PY'
           import xml.etree.ElementTree as ET
-          for path in ("migrations-junit.xml", "p4r3-junit.xml", "p4r4-junit.xml", "p5p8r1-sec-junit.xml"):
+          for path in ("migrations-junit.xml", "p4r3-junit.xml", "p4r4-junit.xml", "p5p8r1-sec-junit.xml", "p5p8r1-pgvec-junit.xml"):
               cases = list(ET.parse(path).iter("testcase"))
               if not cases or any(c.find(s) is not None for c in cases for s in ("skipped", "failure", "error")):
                   raise SystemExit(f"{path}: expected an executed and passing case for every collected test")
