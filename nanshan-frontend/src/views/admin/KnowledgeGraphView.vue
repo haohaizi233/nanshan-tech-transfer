@@ -24,14 +24,14 @@ async function querySubgraph() {
   }
   loading.value = true
   try {
-    const res = await api.get('/admin/knowledge-graph/subgraph', {
+    const res = await api('/admin/knowledge-graph/subgraph', {
       params: {
         entityType: entityType.value,
         entityId: Number(entityId.value),
         hops: hops.value,
       },
     })
-    subgraph.value = res.data?.data || res.data || null
+    subgraph.value = res || null
   } catch (err) {
     errorMsg.value = err?.message || '查询知识图谱失败'
   } finally {
@@ -43,8 +43,8 @@ async function loadIntelligence() {
   errorMsg.value = ''
   loading.value = true
   try {
-    const res = await api.get('/admin/knowledge-graph/industry-intelligence')
-    intelligence.value = res.data?.data || res.data || null
+    const res = await api('/admin/knowledge-graph/industry-intelligence')
+    intelligence.value = res || null
   } catch (err) {
     errorMsg.value = err?.message || '加载产业情报失败'
   } finally {

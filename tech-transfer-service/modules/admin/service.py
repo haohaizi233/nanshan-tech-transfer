@@ -709,7 +709,11 @@ def dashboard_summary() -> dict:
 
 def notification_summary(scope: dict | None = None) -> dict:
     """轻量后台角标：仅聚合待处理数量，不读取待办正文或列表。"""
-    return _notification_summary_impl(scope, get_cursor_fn=get_cursor)
+    return _notification_summary_impl(
+        scope,
+        get_cursor_fn=get_cursor,
+        dashboard_summary_fn=dashboard_summary,
+    )
 
 
 def dashboard_todos(limit: int = 20) -> dict:

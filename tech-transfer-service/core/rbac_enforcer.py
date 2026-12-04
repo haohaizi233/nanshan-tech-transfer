@@ -389,6 +389,30 @@ ADMIN_ROUTE_PERMISSIONS: dict[tuple[str, str], PermissionRule] = {
         "ai.feedback.handle", "ai_eval_sample", DataPolicy.PLATFORM_ONLY
     ),
     ("GET", f"{P}/admin/ai/samples"): _r("ai.evaluation.execute", "ai_eval_sample", DataPolicy.PLATFORM_ONLY),
+    # ── P7 Transfer Ops ───────────────────────────────────────
+    ("GET", f"{P}/admin/transfer-ops/leads"): _r("business.read", "transfer_lead", DataPolicy.ORGANIZATION_SCOPED),
+    ("POST", f"{P}/admin/transfer-ops/leads"): _r("business.write", "transfer_lead", DataPolicy.ORGANIZATION_SCOPED),
+    ("POST", f"{P}/admin/transfer-ops/leads/{{lead_id}}/transition"): _r(
+        "business.write", "transfer_lead", DataPolicy.ORGANIZATION_SCOPED
+    ),
+    ("GET", f"{P}/admin/transfer-ops/leads/overdue"): _r("business.read", "transfer_lead", DataPolicy.ORGANIZATION_SCOPED),
+    ("POST", f"{P}/admin/transfer-ops/matches/tasks"): _r("business.write", "bidirectional_match", DataPolicy.ORGANIZATION_SCOPED),
+    ("GET", f"{P}/admin/transfer-ops/projects"): _r("business.read", "transfer_project", DataPolicy.ORGANIZATION_SCOPED),
+    ("POST", f"{P}/admin/transfer-ops/projects"): _r("business.write", "transfer_project", DataPolicy.ORGANIZATION_SCOPED),
+    ("POST", f"{P}/admin/transfer-ops/projects/{{project_id}}/milestones"): _r(
+        "business.write", "transfer_project", DataPolicy.ORGANIZATION_SCOPED
+    ),
+    ("GET", f"{P}/admin/transfer-ops/funnel"): _r("business.read", "transfer_funnel", DataPolicy.PLATFORM_ONLY),
+    # ── P8 Knowledge Graph ────────────────────────────────────
+    ("POST", f"{P}/admin/knowledge-graph/aliases"): _r("business.write", "knowledge_graph", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/knowledge-graph/edges"): _r("business.write", "knowledge_graph", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/knowledge-graph/edges/{{edge_id}}/review"): _r(
+        "business.review", "knowledge_graph", DataPolicy.PLATFORM_ONLY
+    ),
+    ("GET", f"{P}/admin/knowledge-graph/subgraph"): _r("business.read", "knowledge_graph", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/knowledge-graph/industry-intelligence"): _r(
+        "business.read", "knowledge_graph", DataPolicy.PLATFORM_ONLY
+    ),
 }
 
 

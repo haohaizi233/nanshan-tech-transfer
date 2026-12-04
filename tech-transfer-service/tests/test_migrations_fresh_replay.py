@@ -273,7 +273,7 @@ def test_health_version_reports_real_ledger_and_compat(monkeypatch):
     assert body["code"] == 0
     data = body["data"]
     assert set(data.keys()) == _EXPECTED_VERSION_KEYS
-    assert data["requiredSchemaVersion"] == "047"
+    assert data["requiredSchemaVersion"] == sg.REQUIRED_APPLICATION_SCHEMA_VERSION
     assert data["actualSchemaVersion"] == "047"
     assert data["schemaCompatible"] is True
     import os
@@ -293,7 +293,7 @@ def test_health_version_never_fabricates_actual_version(monkeypatch):
 
     data = TestClient(app).get("/health/version").json()["data"]
     assert data["actualSchemaVersion"] == "unverified"
-    assert data["requiredSchemaVersion"] == "047"
+    assert data["requiredSchemaVersion"] == sg.REQUIRED_APPLICATION_SCHEMA_VERSION
     # 无台账但结构已实测兼容 → 可如实声明兼容
     assert data["schemaCompatible"] is True
 

@@ -541,7 +541,7 @@ class TestCoopCreateIntent:
             create_intent(1, "U001", self._body())
 
     @patch(
-        "modules.system_management.config_service.get_effective_platform_config",
+        "core.platform_config.get_effective_platform_config",
         return_value={"config": {"maxPendingCooperationPerUser": 10}},
     )
     @patch("modules.cooperation.service.get_cursor")
@@ -557,7 +557,7 @@ class TestCoopCreateIntent:
         assert "counterpartContact" in out
 
     @patch(
-        "modules.system_management.config_service.get_effective_platform_config",
+        "core.platform_config.get_effective_platform_config",
         return_value={"config": {"maxPendingCooperationPerUser": 10}},
     )
     @patch("modules.cooperation.service.get_cursor")
@@ -2443,11 +2443,13 @@ class TestFileProxy:
         with (
             patch("modules.file.service.LOGO_CACHE", tmp_path),
             patch("modules.file.service.settings") as mock_settings,
-            patch("urllib.request.urlopen", mock_urlopen),
+            patch("modules.file.service._open_proxy_request", mock_urlopen),
         ):
             mock_settings.SZTE_FILE_URL = "https://example.com/{file_id}"
             mock_settings.MAX_UPLOAD_BYTES = 20 * 1024 * 1024
             mock_settings.MAX_PROXY_BYTES = None
+            mock_settings.FILE_CACHE_TTL_SECONDS = 3600
+            mock_settings.FILE_CACHE_MAX_BYTES = 10 * 1024 * 1024
             path, mime = proxy_file("xyz789")
         assert mime == "image/jpeg"
         assert path.exists()
@@ -2464,7 +2466,7 @@ class TestFileProxy:
         with (
             patch("modules.file.service.LOGO_CACHE", tmp_path),
             patch("modules.file.service.settings") as mock_settings,
-            patch("urllib.request.urlopen", mock_urlopen),
+            patch("modules.file.service._open_proxy_request", mock_urlopen),
         ):
             mock_settings.SZTE_FILE_URL = "https://example.com/{file_id}"
             mock_settings.MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -2484,7 +2486,7 @@ class TestFileProxy:
         with (
             patch("modules.file.service.LOGO_CACHE", tmp_path),
             patch("modules.file.service.settings") as mock_settings,
-            patch("urllib.request.urlopen", mock_urlopen),
+            patch("modules.file.service._open_proxy_request", mock_urlopen),
         ):
             mock_settings.SZTE_FILE_URL = "https://example.com/{file_id}"
             mock_settings.MAX_UPLOAD_BYTES = 1
@@ -2503,7 +2505,7 @@ class TestFileProxy:
         with (
             patch("modules.file.service.LOGO_CACHE", tmp_path),
             patch("modules.file.service.settings") as mock_settings,
-            patch("urllib.request.urlopen", mock_urlopen),
+            patch("modules.file.service._open_proxy_request", mock_urlopen),
         ):
             mock_settings.SZTE_FILE_URL = "https://example.com/{file_id}"
             mock_settings.MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -2519,7 +2521,7 @@ class TestFileProxy:
         with (
             patch("modules.file.service.LOGO_CACHE", tmp_path),
             patch("modules.file.service.settings") as mock_settings,
-            patch("urllib.request.urlopen", mock_urlopen),
+            patch("modules.file.service._open_proxy_request", mock_urlopen),
         ):
             mock_settings.SZTE_FILE_URL = "https://example.com/{file_id}"
             mock_settings.MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -2539,7 +2541,7 @@ class TestFileProxy:
         with (
             patch("modules.file.service.LOGO_CACHE", tmp_path),
             patch("modules.file.service.settings") as mock_settings,
-            patch("urllib.request.urlopen", mock_urlopen),
+            patch("modules.file.service._open_proxy_request", mock_urlopen),
         ):
             mock_settings.SZTE_FILE_URL = "https://example.com/{file_id}"
             mock_settings.MAX_UPLOAD_BYTES = 1

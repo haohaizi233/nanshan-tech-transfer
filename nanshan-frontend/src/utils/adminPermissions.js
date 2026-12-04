@@ -18,6 +18,7 @@ export const MENU_PERMISSIONS = {
   '/admin/content': 'content.read',
   '/admin/logs': 'audit.read',
   '/admin/security': '__admin_self__',
+  '/admin/knowledge-graph': 'business.read',
 }
 
 export const SUBROUTE_PERMISSIONS = {
@@ -44,7 +45,7 @@ const dynamicRoutes = [
 
 const platformPages = new Set([
   '/admin/overview', '/admin/achievement-imports', '/admin/capital', '/admin/institutions',
-  '/admin/membership-review', '/admin/content', '/admin/logs',
+  '/admin/membership-review', '/admin/content', '/admin/logs', '/admin/knowledge-graph',
 ])
 const legacyOrgPages = new Set([
   '/admin/achievements', '/admin/requirements', '/admin/cooperation', '/admin/users', '/admin/security',

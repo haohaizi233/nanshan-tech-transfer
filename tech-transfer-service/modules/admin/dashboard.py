@@ -87,10 +87,19 @@ def _notification_categories(
     return {"total": sum(categories.values()), "categories": categories, "reviewBreakdown": review_breakdown}
 
 
-def notification_summary(scope: dict | None = None, *, get_cursor_fn=get_cursor) -> dict:
+def notification_summary(
+    scope: dict | None = None,
+    *,
+    get_cursor_fn=get_cursor,
+    dashboard_summary_fn=None,
+) -> dict:
     """轻量后台角标：仅聚合待处理数量，不读取待办正文或列表。"""
     if not scope or scope.get("isPlatformAdmin"):
-        data = dashboard_summary(get_cursor_fn=get_cursor_fn)
+        data = (
+            dashboard_summary_fn()
+            if dashboard_summary_fn is not None
+            else dashboard_summary(get_cursor_fn=get_cursor_fn)
+        )
         return _notification_categories(
             achievements=data["pendingAchievements"],
             demands=data["pendingDemands"],

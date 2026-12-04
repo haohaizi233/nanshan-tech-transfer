@@ -79,6 +79,11 @@ const menuList = [
     icon: 'ai'
   },
   {
+    name: '科技知识图谱',
+    path: '/admin/knowledge-graph',
+    icon: 'ai'
+  },
+  {
     name: '内容生态治理',
     path: '/admin/content',
     icon: 'content'

@@ -438,6 +438,24 @@ def _allowed_proxy_hosts(source_url: str) -> set[str]:
     return hosts
 
 
+def _open_proxy_request(
+    req: urllib.request.Request,
+    *,
+    allowed_hosts: set[str],
+    allow_private: bool,
+    allow_http: bool,
+    timeout: int = 30,
+):
+    opener = urllib.request.build_opener(
+        _SafeRedirectHandler(
+            allowed_hosts=allowed_hosts,
+            allow_private=allow_private,
+            allow_http=allow_http,
+        )
+    )
+    return opener.open(req, timeout=timeout)
+
+
 def _validate_proxy_url(
     url: str,
     *,
@@ -635,15 +653,14 @@ def proxy_file(file_id: str) -> tuple[Path, str]:
             },
         )
         max_proxy_bytes = getattr(settings, "MAX_PROXY_BYTES", None) or (settings.MAX_UPLOAD_BYTES * 4)
-        opener = urllib.request.build_opener(
-            _SafeRedirectHandler(
+        try:
+            with _open_proxy_request(
+                req,
                 allowed_hosts=allowed_hosts,
                 allow_private=allow_private,
                 allow_http=allow_http,
-            )
-        )
-        try:
-            with opener.open(req, timeout=30) as resp:
+                timeout=30,
+            ) as resp:
                 ctype = (resp.headers.get("Content-Type") or "application/octet-stream").split(";")[0].strip()
                 chunks: list[bytes] = []
                 total = 0

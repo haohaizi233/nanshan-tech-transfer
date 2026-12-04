@@ -3,7 +3,7 @@
 from typing import Any
 
 from core.errors import bad_request, not_found
-from modules.ai.recommendation_facts import fact_table_exists
+from core.recommendation_facts import fact_table_exists
 
 
 def resolve_recommendation(cur: Any, user_id: int, ref_id: str | None) -> dict[str, Any]:
