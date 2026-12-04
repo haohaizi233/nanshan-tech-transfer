@@ -41,12 +41,10 @@ def _make_user(cur, *, username: str, role_code: str | None, data_scope: str | N
     return uid
 
 
-def _login_headers(username: str) -> dict[str, str]:
-    peer = f"2001:db8:{uuid.uuid4().int & 0xFFFF:x}:{uuid.uuid4().int & 0xFFFF:x}::1"
-    with TestClient(app, client=(peer, 41000)) as login_client:
-        resp = login_client.post(f"{API}/auth/login", json={"username": username, "password": PASSWORD})
-        assert resp.status_code == 200, resp.text
-        return {"Authorization": f"Bearer {resp.json()['data']['accessToken']}"}
+def _login_headers(client: TestClient, username: str) -> dict[str, str]:
+    resp = client.post(f"{API}/auth/login", json={"username": username, "password": PASSWORD})
+    assert resp.status_code == 200, resp.text
+    return {"Authorization": f"Bearer {resp.json()['data']['accessToken']}"}
 
 
 @pytest.fixture
@@ -120,14 +118,15 @@ def transfer_sec_env(migrated_db, monkeypatch):
     pool = ThreadedConnectionPool(1, 4, pool_dsn, cursor_factory=RealDictCursor)
     monkeypatch.setattr(db, "_pool", pool)
     try:
-        with TestClient(app, client=("2001:db8:cafe::1", 41000)) as client:
+        peer = f"2001:db8:{uuid.uuid4().hex[:4]}:{uuid.uuid4().hex[:4]}::1"
+        with TestClient(app, client=(peer, 41000)) as client:
             tokens = {
-                "platform": _login_headers(platform_u),
-                "org_a": _login_headers(org_a_u),
-                "org_b": _login_headers(org_b_u),
-                "self": _login_headers(self_u),
-                "readonly": _login_headers(readonly_u),
-                "normal": _login_headers(normal_u),
+                "platform": _login_headers(client, platform_u),
+                "org_a": _login_headers(client, org_a_u),
+                "org_b": _login_headers(client, org_b_u),
+                "self": _login_headers(client, self_u),
+                "readonly": _login_headers(client, readonly_u),
+                "normal": _login_headers(client, normal_u),
             }
             yield {
                 "client": client,
