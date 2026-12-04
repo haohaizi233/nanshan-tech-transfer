@@ -236,6 +236,11 @@ class Settings(BaseSettings):
     # ── 文件代理（第三方源站 + 本地缓存目录）────────────────
     SZTE_FILE_URL: str = "https://www.szte.com/portalapi/system/file/v1/downloadFile?fileId={file_id}"
     FILE_CACHE_DIR: str = "cache/logos"  # 相对 BASE_DIR，也可配绝对路径
+    FILE_PROXY_ALLOWED_HOSTS: str = ""  # 逗号分隔白名单；留空则仅允许 SZTE_FILE_URL 所在 host
+    FILE_PROXY_ALLOW_PRIVATE_NET: bool = False  # 禁止代理回环/内网地址以防 SSRF
+    FILE_CACHE_TTL_SECONDS: int = 7 * 24 * 3600
+    FILE_CACHE_MAX_BYTES: int = 200 * 1024 * 1024
+    MAX_PROXY_BYTES: int = 20 * 1024 * 1024
 
     # ── 用户上传媒体（与第三方 Logo 代理缓存完全隔离）────────
     # 默认落到用户数据目录，避免把运行时文件写进后端源码或小程序包。

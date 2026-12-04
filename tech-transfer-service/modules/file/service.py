@@ -10,16 +10,19 @@ Note: Phase B will replace with proper upload/presign flow per OpenAPI.
 """
 
 import hashlib
+import ipaddress
 import logging
 import mimetypes
 import re
+import socket
 import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from PIL import Image, ImageChops, ImageOps
 
@@ -391,63 +394,287 @@ def delete_uploaded_file(file_id: int, user_id: int) -> None:
     thumbnail_path_for_file(file_id, card_preview=True).unlink(missing_ok=True)
 
 
+_PROXY_ALLOWED_MIME_EXT = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+    "application/pdf": ".pdf",
+}
+_PROXY_LOCKS_GUARD = threading.Lock()
+_PROXY_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _proxy_lock(fid: str) -> threading.Lock:
+    with _PROXY_LOCKS_GUARD:
+        lock = _PROXY_LOCKS.get(fid)
+        if lock is None:
+            if len(_PROXY_LOCKS) >= 1024:
+                _PROXY_LOCKS.clear()
+            lock = threading.Lock()
+            _PROXY_LOCKS[fid] = lock
+        return lock
+
+
+def _is_forbidden_ip(ip_str: str) -> bool:
+    ip = ipaddress.ip_address(ip_str)
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def _allowed_proxy_hosts(source_url: str) -> set[str]:
+    configured = getattr(settings, "FILE_PROXY_ALLOWED_HOSTS", "") or ""
+    hosts = {h.strip().lower() for h in configured.split(",") if h.strip()}
+    if not hosts:
+        parsed = urlsplit(source_url)
+        if parsed.hostname:
+            hosts.add(parsed.hostname.lower())
+    return hosts
+
+
+def _validate_proxy_url(
+    url: str,
+    *,
+    allowed_hosts: set[str],
+    allow_private: bool,
+    allow_http: bool,
+) -> None:
+    parsed = urlsplit(url)
+    allowed_schemes = {"https", "http"} if allow_http else {"https"}
+    if parsed.scheme.lower() not in allowed_schemes:
+        raise FileProxyError(400, "不支持的代理协议")
+    if parsed.username or parsed.password:
+        raise FileProxyError(400, "代理地址不允许包含凭据")
+    host = (parsed.hostname or "").lower()
+    if not host or host not in allowed_hosts:
+        raise FileProxyError(502, "代理目标不在允许的域名白名单中")
+    if not allow_private:
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+        except OSError:
+            raise FileProxyError(502, "代理目标域名解析失败") from None
+        for info in infos:
+            addr = info[4][0].split("%", 1)[0]
+            if _is_forbidden_ip(addr):
+                raise FileProxyError(502, "禁止代理内网或回环地址")
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, *, allowed_hosts: set[str], allow_private: bool, allow_http: bool, max_redirects: int = 3):
+        super().__init__()
+        self.allowed_hosts = allowed_hosts
+        self.allow_private = allow_private
+        self.allow_http = allow_http
+        self.max_redirects = max_redirects
+        self._redirects = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self._redirects += 1
+        if self._redirects > self.max_redirects:
+            raise FileProxyError(502, "源站重定向次数过多")
+        target = urljoin(req.full_url, newurl)
+        _validate_proxy_url(
+            target,
+            allowed_hosts=self.allowed_hosts,
+            allow_private=self.allow_private,
+            allow_http=self.allow_http,
+        )
+        return super().redirect_request(req, fp, code, msg, headers, target)
+
+
+def _validate_proxy_payload(ctype: str, content: bytes) -> tuple[str, str]:
+    normalized = (ctype or "").split(";")[0].strip().lower()
+    if normalized not in _PROXY_ALLOWED_MIME_EXT:
+        raise FileProxyError(502, "源站返回了不支持的文件类型")
+    ext = _PROXY_ALLOWED_MIME_EXT[normalized]
+    if ext == ".pdf":
+        if not content.startswith(b"%PDF-"):
+            raise FileProxyError(502, "源站文件内容与声明类型不一致")
+        return ext, normalized
+    sig = _IMAGE_SIGNATURES.get(ext)
+    if not sig or not content.startswith(sig) or (ext == ".webp" and content[8:12] != b"WEBP"):
+        raise FileProxyError(502, "源站文件内容与声明类型不一致")
+    try:
+        with Image.open(BytesIO(content)) as image:
+            image.verify()
+    except (OSError, ValueError, SyntaxError, Image.UnidentifiedImageError):
+        raise FileProxyError(502, "源站文件内容与声明类型不一致") from None
+    return ext, normalized
+
+
+def evict_proxy_cache(cache_dir: Path, max_bytes: int, ttl_seconds: int, *, now: float | None = None) -> dict[str, int]:
+    """清理过期与临时缓存文件，并按 LRU/mtime 淘汰超出上限的旧缓存。"""
+    if not cache_dir.exists():
+        return {"removedExpired": 0, "removedEvicted": 0, "remainingBytes": 0}
+    ts = time.time() if now is None else float(now)
+    removed_expired = 0
+    removed_evicted = 0
+    entries: list[tuple[float, int, Path]] = []
+    for entry in cache_dir.iterdir():
+        if not entry.is_file():
+            continue
+        if entry.name.startswith(".") and entry.name.endswith(".tmp"):
+            entry.unlink(missing_ok=True)
+            continue
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        if ttl_seconds > 0 and ts - st.st_mtime > ttl_seconds:
+            entry.unlink(missing_ok=True)
+            removed_expired += 1
+            continue
+        entries.append((st.st_atime or st.st_mtime, st.st_size, entry))
+
+    total_bytes = sum(size for _, size, _ in entries)
+    if max_bytes > 0 and total_bytes > max_bytes:
+        entries.sort(key=lambda item: item[0])  # oldest first (LRU)
+        for _, size, entry in entries:
+            if total_bytes <= max_bytes:
+                break
+            entry.unlink(missing_ok=True)
+            total_bytes -= size
+            removed_evicted += 1
+    return {
+        "removedExpired": removed_expired,
+        "removedEvicted": removed_evicted,
+        "remainingBytes": max(0, total_bytes),
+    }
+
+
+def audit_media_consistency(media_root: Path | None = None, *, apply_delete: bool = False) -> dict[str, object]:
+    """巡检 file_object 表记录与物理文件一致性；默认仅预览，不直接删除孤儿文件。"""
+    root = (media_root or settings.media_root_path).resolve()
+    with get_cursor() as cur:
+        cur.execute("SELECT storage_key FROM file_object WHERE status = 'active'")
+        rows = cur.fetchall() or []
+    db_keys = {str(r["storage_key"]).replace("\\", "/") for r in rows if r.get("storage_key")}
+
+    disk_files: dict[str, Path] = {}
+    if root.exists():
+        for path in root.rglob("*"):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(root).as_posix()
+            if rel.startswith(".thumbnails/"):
+                continue
+            disk_files[rel] = path
+
+    missing_on_disk = sorted(k for k in db_keys if k not in disk_files)
+    orphan_files = sorted(k for k in disk_files if k not in db_keys)
+    deleted_orphans: list[str] = []
+    if apply_delete:
+        for rel in orphan_files:
+            disk_files[rel].unlink(missing_ok=True)
+            deleted_orphans.append(rel)
+    return {
+        "previewOnly": not apply_delete,
+        "activeDbCount": len(db_keys),
+        "diskFileCount": len(disk_files),
+        "missingOnDisk": missing_on_disk,
+        "orphanFiles": orphan_files,
+        "deletedOrphans": deleted_orphans,
+    }
+
+
 def proxy_file(file_id: str) -> tuple[Path, str]:
     """返回 (本地文件路径, mimetype)，失败抛 FileProxyError。"""
     fid = re.sub(r"[^0-9A-Za-z_-]", "", file_id or "")
     if not fid:
         raise FileProxyError(400, "无效文件 id")
 
-    for ext in (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bin"):
-        cached = LOGO_CACHE / f"{fid}{ext}"
-        if cached.exists() and cached.stat().st_size > 0:
-            mime = mimetypes.guess_type(str(cached))[0] or "application/octet-stream"
-            return cached, mime
+    ttl_seconds = int(getattr(settings, "FILE_CACHE_TTL_SECONDS", 7 * 24 * 3600))
+    max_cache_bytes = int(getattr(settings, "FILE_CACHE_MAX_BYTES", 200 * 1024 * 1024))
+    now = time.time()
 
-    source_url = settings.SZTE_FILE_URL
-    _split = urlsplit(source_url)
-    referer = f"{_split.scheme}://{_split.netloc}/"
-    url = source_url.format(file_id=fid)
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            "Referer": referer,
-            "Accept": "image/*,*/*",
-        },
-    )
-    # 远端文件大小封顶：避免恶意/损坏源站把超大响应读进内存导致 OOM。
-    # 复用上传上限的 4 倍作为代理上限（Logo/缩略图远小于此阈值）。
-    max_proxy_bytes = getattr(settings, "MAX_PROXY_BYTES", None) or (settings.MAX_UPLOAD_BYTES * 4)
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            ctype = (resp.headers.get("Content-Type") or "application/octet-stream").split(";")[0].strip()
-            chunks: list[bytes] = []
-            total = 0
-            while True:
-                chunk = resp.read(64 * 1024)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > max_proxy_bytes:
-                    raise FileProxyError(413, "源站文件超过代理大小上限")
-                chunks.append(chunk)
-            content = b"".join(chunks)
-    except FileProxyError:
-        raise
-    except urllib.error.HTTPError as e:
-        # 源站 HTTP 状态码可安全对外；其余细节不外发
-        raise FileProxyError(502, f"源站文件获取失败: HTTP {e.code}")
-    except Exception as e:
-        # 异常文本（URL/网络栈细节）只进日志，响应用固定文案
-        logging.getLogger("nanshan.error").warning("file proxy fetch failed file_id=%s err=%r", fid, e)
-        raise FileProxyError(502, "源站文件获取失败")
+    def _find_cached() -> tuple[Path, str] | None:
+        for ext in (".jpg", ".jpeg", ".png", ".gif", ".webp", ".pdf"):
+            cached = LOGO_CACHE / f"{fid}{ext}"
+            if cached.exists() and cached.stat().st_size > 0:
+                if ttl_seconds > 0 and now - cached.stat().st_mtime > ttl_seconds:
+                    cached.unlink(missing_ok=True)
+                    continue
+                mime = mimetypes.guess_type(str(cached))[0] or "application/octet-stream"
+                return cached, mime
+        return None
 
-    if not content:
-        raise FileProxyError(404, "空文件")
+    hit = _find_cached()
+    if hit:
+        return hit
 
-    ext = mimetypes.guess_extension(ctype) or ".bin"
-    if ext == ".jpe":
-        ext = ".jpg"
-    path = LOGO_CACHE / f"{fid}{ext}"
-    path.write_bytes(content)
-    return path, ctype
+    with _proxy_lock(fid):
+        hit = _find_cached()
+        if hit:
+            return hit
+
+        source_url = settings.SZTE_FILE_URL
+        _split = urlsplit(source_url)
+        allowed_hosts = _allowed_proxy_hosts(source_url)
+        allow_private = bool(getattr(settings, "FILE_PROXY_ALLOW_PRIVATE_NET", False))
+        allow_http = _split.scheme.lower() == "http" or allow_private
+        url = source_url.format(file_id=fid)
+        _validate_proxy_url(
+            url,
+            allowed_hosts=allowed_hosts,
+            allow_private=allow_private,
+            allow_http=allow_http,
+        )
+        referer = f"{_split.scheme}://{_split.netloc}/"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Referer": referer,
+                "Accept": "image/*,application/pdf,*/*;q=0.8",
+            },
+        )
+        max_proxy_bytes = getattr(settings, "MAX_PROXY_BYTES", None) or (settings.MAX_UPLOAD_BYTES * 4)
+        opener = urllib.request.build_opener(
+            _SafeRedirectHandler(
+                allowed_hosts=allowed_hosts,
+                allow_private=allow_private,
+                allow_http=allow_http,
+            )
+        )
+        try:
+            with opener.open(req, timeout=30) as resp:
+                ctype = (resp.headers.get("Content-Type") or "application/octet-stream").split(";")[0].strip()
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    chunk = resp.read(64 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_proxy_bytes:
+                        raise FileProxyError(413, "源站文件超过代理大小上限")
+                    chunks.append(chunk)
+                content = b"".join(chunks)
+        except FileProxyError:
+            raise
+        except urllib.error.HTTPError as e:
+            raise FileProxyError(502, f"源站文件获取失败: HTTP {e.code}")
+        except Exception as e:
+            logging.getLogger("nanshan.error").warning("file proxy fetch failed file_id=%s err=%r", fid, e)
+            raise FileProxyError(502, "源站文件获取失败")
+
+        if not content:
+            raise FileProxyError(404, "空文件")
+
+        ext, safe_mime = _validate_proxy_payload(ctype, content)
+        path = LOGO_CACHE / f"{fid}{ext}"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            temp.write_bytes(content)
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+        evict_proxy_cache(LOGO_CACHE, max_cache_bytes, ttl_seconds, now=now)
+        return path, safe_mime

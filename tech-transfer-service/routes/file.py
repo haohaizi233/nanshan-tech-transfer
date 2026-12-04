@@ -32,6 +32,7 @@ router = APIRouter(tags=["file"])
 _FILE_ERROR_MAP = {
     400: TT_FILE_40001,
     404: TT_FILE_40401,
+    413: TT_FILE_40001,
     502: TT_FILE_50201,
 }
 
@@ -53,6 +54,8 @@ def get_file(file_id: str, request: Request):
     resp = FileResponse(path, media_type=mime)
     resp.headers["Deprecation"] = "true"
     resp.headers["Link"] = '</api/tech-transfer/v1/files/{file_id}>; rel="successor-version"'
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     return resp
 
 
