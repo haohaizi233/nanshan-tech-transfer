@@ -32,8 +32,13 @@ PID_DIR="${SCRIPT_DIR}/.pids"
 # 服务配置
 MAIN_PORT="${PORT:-8787}"
 AI_AGENT_PORT="${AI_AGENT_PORT:-8001}"
-HEALTH_URL="http://127.0.0.1:${MAIN_PORT}/health"
-AI_HEALTH_URL="http://127.0.0.1:${AI_AGENT_PORT}/health"
+PG_HOST="${DB_HOST:-127.0.0.1}"
+PG_PORT="${DB_PORT:-5432}"
+REDIS_URL="${REDIS_URL:-redis://127.0.0.1:6379/0}"
+HEALTH_URL="http://127.0.0.1:${MAIN_PORT}/health/live"
+READY_URL="http://127.0.0.1:${MAIN_PORT}/health/ready"
+AI_HEALTH_URL="http://127.0.0.1:${AI_AGENT_PORT}/health/live"
+AI_READY_URL="http://127.0.0.1:${AI_AGENT_PORT}/health/ready"
 
 # 守护配置
 MAX_RESTART_ATTEMPTS=5
@@ -56,10 +61,34 @@ ensure_dirs() {
 }
 
 # ── 进程管理 ──────────────────────────────────────────────
-start_process() {
-    local name="$1" workdir="$2" cmd="$3" logfile="$4" pidfile="${PID_DIR}/${1}.pid"
+is_owned_pid() {
+    local name="$1" pidfile="${PID_DIR}/${1}.pid" metafile="${PID_DIR}/${1}.meta"
+    [[ -f "${pidfile}" ]] || return 1
+    local pid
+    pid=$(cat "${pidfile}" 2>/dev/null || true)
+    [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null || return 1
+    if [[ -f "${metafile}" ]]; then
+        local saved_start actual_start
+        saved_start=$(grep '^start_time=' "${metafile}" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
+        actual_start=$(ps -p "${pid}" -o lstart= 2>/dev/null | xargs || true)
+        if [[ -n "${saved_start}" && -n "${actual_start}" && "${saved_start}" != "${actual_start}" ]]; then
+            rm -f "${pidfile}" "${metafile}"
+            return 1
+        fi
+    fi
+    return 0
+}
 
-    if [[ -f "${pidfile}" ]] && kill -0 "$(cat "${pidfile}")" 2>/dev/null; then
+start_process() {
+    local name="$1" workdir="$2" cmd="$3" logfile="$4" pidfile="${PID_DIR}/${1}.pid" metafile="${PID_DIR}/${1}.meta"
+    local lockdir="${PID_DIR}/${1}.lock.d"
+    if ! mkdir "${lockdir}" 2>/dev/null; then
+        log_warn "${name} 启停锁被占用，跳过重复启动"
+        return 0
+    fi
+    trap 'rm -rf "'"${lockdir}"'"' RETURN
+
+    if is_owned_pid "${name}"; then
         log_warn "${name} 已在运行 (PID=$(cat "${pidfile}"))"
         return 0
     fi
@@ -69,36 +98,37 @@ start_process() {
     nohup ${cmd} >> "${logfile}" 2>&1 &
     local pid=$!
     echo "${pid}" > "${pidfile}"
+    {
+        echo "start_time=$(ps -p "${pid}" -o lstart= 2>/dev/null | xargs || true)"
+        echo "service=${name}"
+    } > "${metafile}"
     log_info "${name} 已启动 (PID=${pid}, 日志: ${logfile})"
 }
 
 stop_process() {
-    local name="$1" pidfile="${PID_DIR}/${1}.pid"
+    local name="$1" pidfile="${PID_DIR}/${1}.pid" metafile="${PID_DIR}/${1}.meta"
 
-    if [[ ! -f "${pidfile}" ]]; then
+    if ! is_owned_pid "${name}"; then
+        rm -f "${pidfile}" "${metafile}"
         log_warn "${name} 未在运行"
         return 0
     fi
 
     local pid
     pid=$(cat "${pidfile}")
-    if kill -0 "${pid}" 2>/dev/null; then
-        log_info "停止 ${name} (PID=${pid})..."
-        kill "${pid}" 2>/dev/null || true
-        # 等待优雅退出
-        for i in {1..10}; do
-            if ! kill -0 "${pid}" 2>/dev/null; then
-                break
-            fi
-            sleep 1
-        done
-        # 强制退出
-        if kill -0 "${pid}" 2>/dev/null; then
-            log_warn "${name} 未响应 SIGTERM，发送 SIGKILL"
-            kill -9 "${pid}" 2>/dev/null || true
+    log_info "停止 ${name} (PID=${pid})..."
+    kill "${pid}" 2>/dev/null || true
+    for i in {1..10}; do
+        if ! kill -0 "${pid}" 2>/dev/null; then
+            break
         fi
+        sleep 1
+    done
+    if is_owned_pid "${name}"; then
+        log_warn "${name} 未响应 SIGTERM，发送 SIGKILL"
+        kill -9 "${pid}" 2>/dev/null || true
     fi
-    rm -f "${pidfile}"
+    rm -f "${pidfile}" "${metafile}"
     log_info "${name} 已停止"
 }
 
@@ -270,8 +300,10 @@ cmd_status() {
 
 cmd_health() {
     local healthy=0
-    check_health "${HEALTH_URL}" "tech-transfer-api" || healthy=1
-    check_health "${AI_HEALTH_URL}" "ai-agent" || healthy=1
+    check_health "${HEALTH_URL}" "tech-transfer-api (liveness)" || healthy=1
+    check_health "${READY_URL}" "tech-transfer-api (readiness)" || true
+    check_health "${AI_HEALTH_URL}" "ai-agent (liveness)" || healthy=1
+    check_health "${AI_READY_URL}" "ai-agent (readiness)" || true
     return ${healthy}
 }
 

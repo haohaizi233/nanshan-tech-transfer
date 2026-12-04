@@ -9,7 +9,6 @@ from threading import BoundedSemaphore
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
-from starlette.responses import Response
 
 from app.config import settings
 
@@ -22,39 +21,41 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
 logger = logging.getLogger("nanshan.ai-agent")
-from app.database import get_db
-from app.llm_client import LLMError, set_fallback_provider
-from app.router import apply_condition_guards, classify_intent
-from app.schemas import ChatRequest, ChatResponse, InternalChatRequest, RouteResult
+from app import llm_usage_outbox
+from app.advisor import enrich_cards, local_reply, result_message
+from app.auth import authorize_service_call
 from app.conversation import merge_route, record_matches, resolve_context
-
-from app.services.achievement_service import (
-    search_achievements,
-)
-
-from app.services.demand_service import (
-    search_demands,
-)
-
-from app.services.amount_parser import find_amount_bounds
-from app.services.diagnostics import facts_for
-from app.services import evaluation_service
-
+from app.database import get_db
 from app.formatters import (
     format_achievement_card,
     format_demand_card,
     number_text,
 )
-
+from app.internal_stream import authorize_internal, prepare_stream
+from app.llm_client import LLMError, set_fallback_provider
 from app.privacy import sanitize_history_messages, sanitize_text_for_llm
 from app.reranker import rerank_results
-from app.advisor import enrich_cards, local_reply, result_message
+from app.router import apply_condition_guards, classify_intent
 from app.runtime_budget import reset_deadline, set_deadline
-from app.runtime_trace import emit_stage, get_llm_usages, request_trace, stage_observer, trace_count, trace_degradation, trace_stage
-from app import llm_usage_outbox
-from app.internal_stream import authorize_internal, prepare_stream
-from app.auth import authorize_service_call
-
+from app.runtime_trace import (
+    emit_stage,
+    get_llm_usages,
+    request_trace,
+    stage_observer,
+    trace_count,
+    trace_degradation,
+    trace_stage,
+)
+from app.schemas import ChatRequest, ChatResponse, InternalChatRequest, RouteResult
+from app.services import evaluation_service
+from app.services.achievement_service import (
+    search_achievements,
+)
+from app.services.amount_parser import find_amount_bounds
+from app.services.demand_service import (
+    search_demands,
+)
+from app.services.diagnostics import facts_for
 
 app = FastAPI(
     title="南山科转通 AI Agent",
@@ -85,13 +86,48 @@ def health():
     }
 
 
+@app.get("/health/live")
+def live_health():
+    """进程存活探针（Liveness）：不依赖外部数据库，避免短暂 DB 抖动引发重启风暴。"""
+    return {
+        "status": "ok",
+        "probe": "liveness",
+        "service": "nanshan-ai-agent",
+        "version": "0.3.0",
+    }
+
+
+@app.get("/health/ready")
+def ready_health():
+    """业务就绪探针（Readiness）：检查数据库连通性，失败返回 503。"""
+    try:
+        with get_db() as conn, conn.cursor() as cur:
+            cur.execute("SELECT 1;")
+            cur.fetchone()
+        return {
+            "status": "ok",
+            "probe": "readiness",
+            "service": "nanshan-ai-agent",
+            "database": "ok",
+        }
+    except Exception:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "error",
+                "probe": "readiness",
+                "service": "nanshan-ai-agent",
+                "database": "unavailable",
+            },
+        )
+
+
 @app.get("/health/db")
 def db_health():
     try:
-        with get_db() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT 1;")
-                result = cur.fetchone()
+        with get_db() as conn, conn.cursor() as cur:
+            cur.execute("SELECT 1;")
+            result = cur.fetchone()
 
         return {
             "status": "ok",
