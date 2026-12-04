@@ -2,40 +2,40 @@
   "root": "D:\\Users\\Administrator\\Desktop\\南山小程序",
   "repository_url": "https://github.com/haohaizi233/nanshan-tech-transfer",
   "total_dirs": 197,
-  "total_files": 1262,
-  "code_files": 867,
-  "test_cases": 3516,
+  "total_files": 1218,
+  "code_files": 870,
+  "test_cases": 3519,
   "totals": {
     "all": {
-      "files": 867,
-      "total": 232759,
-      "blank": 27306,
-      "comment": 6821,
-      "code": 198632
+      "files": 870,
+      "total": 233024,
+      "blank": 27318,
+      "comment": 6823,
+      "code": 198883
     },
     "prod": {
-      "files": 599,
-      "total": 167380,
-      "blank": 16718,
+      "files": 601,
+      "total": 167457,
+      "blank": 16720,
       "comment": 5315,
-      "code": 145347
+      "code": 145422
     },
     "test": {
-      "files": 268,
-      "total": 65379,
-      "blank": 10588,
-      "comment": 1506,
-      "code": 53285
+      "files": 269,
+      "total": 65567,
+      "blank": 10598,
+      "comment": 1508,
+      "code": 53461
     }
   },
   "by_language": {
     "all": {
       "JSON": {
-        "files": 42,
-        "total": 10611,
+        "files": 44,
+        "total": 10646,
         "blank": 0,
         "comment": 0,
-        "code": 10611
+        "code": 10646
       },
       "Shell": {
         "files": 3,
@@ -45,18 +45,18 @@
         "code": 549
       },
       "JavaScript": {
-        "files": 221,
-        "total": 22779,
-        "blank": 2023,
+        "files": 222,
+        "total": 22849,
+        "blank": 2028,
         "comment": 1634,
-        "code": 19122
+        "code": 19187
       },
       "YAML": {
         "files": 3,
-        "total": 5061,
-        "blank": 224,
+        "total": 5103,
+        "blank": 226,
         "comment": 11,
-        "code": 4826
+        "code": 4866
       },
       "Batch": {
         "files": 2,
@@ -67,10 +67,10 @@
       },
       "Python": {
         "files": 417,
-        "total": 121017,
-        "blank": 17612,
-        "comment": 2592,
-        "code": 100813
+        "total": 121135,
+        "blank": 17617,
+        "comment": 2594,
+        "code": 100924
       },
       "HTML": {
         "files": 9,
@@ -117,11 +117,11 @@
     },
     "prod": {
       "JSON": {
-        "files": 38,
-        "total": 9941,
+        "files": 40,
+        "total": 9976,
         "blank": 0,
         "comment": 0,
-        "code": 9941
+        "code": 9976
       },
       "Shell": {
         "files": 3,
@@ -139,10 +139,10 @@
       },
       "YAML": {
         "files": 3,
-        "total": 5061,
-        "blank": 224,
+        "total": 5103,
+        "blank": 226,
         "comment": 11,
-        "code": 4826
+        "code": 4866
       },
       "Batch": {
         "files": 2,
@@ -204,10 +204,10 @@
     "test": {
       "Python": {
         "files": 180,
-        "total": 56704,
-        "blank": 9867,
-        "comment": 1400,
-        "code": 45437
+        "total": 56822,
+        "blank": 9872,
+        "comment": 1402,
+        "code": 45548
       },
       "JSON": {
         "files": 4,
@@ -217,11 +217,11 @@
         "code": 670
       },
       "JavaScript": {
-        "files": 83,
-        "total": 7900,
-        "blank": 703,
+        "files": 84,
+        "total": 7970,
+        "blank": 708,
         "comment": 90,
-        "code": 7107
+        "code": 7172
       },
       "SQL": {
         "files": 1,
@@ -270,10 +270,10 @@
     },
     "backend/tests": {
       "files": 108,
-      "total": 44906,
-      "blank": 8149,
-      "comment": 1020,
-      "code": 35737
+      "total": 45024,
+      "blank": 8154,
+      "comment": 1022,
+      "code": 35848
     },
     "backend/other": {
       "files": 65,
@@ -332,11 +332,11 @@
       "code": 122
     },
     "admin-web/other": {
-      "files": 13,
-      "total": 1077,
-      "blank": 107,
+      "files": 14,
+      "total": 1147,
+      "blank": 112,
       "comment": 13,
-      "code": 957
+      "code": 1022
     },
     "miniapp/pages": {
       "files": 85,
@@ -368,17 +368,17 @@
     },
     "ci": {
       "files": 1,
-      "total": 329,
-      "blank": 37,
+      "total": 371,
+      "blank": 39,
       "comment": 6,
-      "code": 286
+      "code": 326
     },
     "docs": {
-      "files": 11,
-      "total": 5343,
+      "files": 13,
+      "total": 5378,
       "blank": 187,
       "comment": 5,
-      "code": 5151
+      "code": 5186
     },
     "root": {
       "files": 9,
@@ -391,11 +391,11 @@
   "by_suite": {
     "backend": {
       "files": 160,
-      "total": 54019,
-      "blank": 9463,
-      "comment": 1374,
-      "code": 43182,
-      "test_cases": 2826
+      "total": 54137,
+      "blank": 9468,
+      "comment": 1376,
+      "code": 43293,
+      "test_cases": 2828
     },
     "ai-agent": {
       "files": 23,
@@ -406,12 +406,12 @@
       "test_cases": 177
     },
     "admin-web": {
-      "files": 20,
-      "total": 1228,
-      "blank": 114,
+      "files": 21,
+      "total": 1298,
+      "blank": 119,
       "comment": 4,
-      "code": 1110,
-      "test_cases": 67
+      "code": 1175,
+      "test_cases": 68
     },
     "miniapp": {
       "files": 65,
