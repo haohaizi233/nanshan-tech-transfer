@@ -67,8 +67,8 @@ def transfer_sec_env(migrated_db, monkeypatch):
         normal_u = f"user_{uuid.uuid4().hex[:8]}"
 
         plat_id = _make_user(cur, username=platform_u, role_code="super_admin", data_scope="all")
-        org_a_id = _make_user(cur, username=org_a_u, role_code="org_admin", data_scope="org", org_id=org_a)
-        org_b_id = _make_user(cur, username=org_b_u, role_code="org_admin", data_scope="org", org_id=org_b)
+        org_a_id = _make_user(cur, username=org_a_u, role_code="platform_operator", data_scope="org", org_id=org_a)
+        org_b_id = _make_user(cur, username=org_b_u, role_code="platform_operator", data_scope="org", org_id=org_b)
         self_id = _make_user(cur, username=self_u, role_code="platform_operator", data_scope="self")
         readonly_id = _make_user(cur, username=readonly_u, role_code="auditor", data_scope="all")
         normal_id = _make_user(cur, username=normal_u, role_code=None, data_scope=None)
