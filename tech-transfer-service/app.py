@@ -151,14 +151,28 @@ app.add_middleware(
         "Idempotency-Key",
         "Prefer",
     ],
-    expose_headers=["X-Request-Id", "X-Upstream-Layer", "X-Upstream-Status", "X-Upstream-Reason"],
+    expose_headers=["X-Request-Id", "X-Trace-Id", "X-Upstream-Layer", "X-Upstream-Status", "X-Upstream-Reason"],
 )
 
 
-# ── 安全响应头（防点击劫持 / MIME 嗅探 / 降级 / 敏感页防 Referer 泄露）────
+# ── 安全响应头与可观测性中间件（防点击劫持 / MIME 嗅探 / Trace 传播 / Prometheus 计数）──
 @app.middleware("http")
 async def security_headers(request, call_next):
-    response = await call_next(request)
+    import time
+
+    from core.observability import metrics, resolve_trace_id
+
+    trace_id = resolve_trace_id(request.headers)
+    metrics.enter_request()
+    started = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+    finally:
+        metrics.leave_request(request.method, request.url.path or "/", status_code, time.perf_counter() - started)
+
+    response.headers["X-Trace-Id"] = trace_id
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-Content-Type-Options"] = "nosniff"
     path = request.url.path or ""
@@ -631,6 +645,19 @@ def health_deps(request: Request):
             "version": _read_build_info(),
         },
     }
+
+
+@app.get("/metrics", tags=["health"], summary="Prometheus 监控指标（需管理员或内部密钥）")
+def prometheus_metrics(request: Request):
+    from fastapi.responses import PlainTextResponse
+
+    from core.observability import metrics
+
+    _require_internal_diagnostics(request)
+    return PlainTextResponse(
+        metrics.render_prometheus(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
 
 
 @app.get("/health/ai-chat", tags=["health"], summary="AI Chat 专项诊断（16 项清单 + 5 级就绪，需内部凭据）")
