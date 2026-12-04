@@ -133,7 +133,9 @@ class _FakeFactCursor:
         if "FROM ai_chat_turn WHERE user_id = %s AND (turn_id = %s OR recommendation_id = %s)" in q:
             uid, ref1, ref2 = params
             self._all = [
-                t for t in self.turns if t["user_id"] == uid and (t["turn_id"] == ref1 or t["recommendation_id"] == ref2)
+                t
+                for t in self.turns
+                if t["user_id"] == uid and (t["turn_id"] == ref1 or t["recommendation_id"] == ref2)
             ][:2]
             return
         if q.startswith("SELECT recommendation_id, turn_id, user_id, scene"):
@@ -142,9 +144,7 @@ class _FakeFactCursor:
         if q.startswith("SELECT COUNT(*) AS c FROM ai_chat_turn WHERE recommendation_id IS NOT NULL AND NOT EXISTS"):
             self._one = {
                 "c": sum(
-                    1
-                    for t in self.turns
-                    if t.get("recommendation_id") and t["recommendation_id"] not in self.facts
+                    1 for t in self.turns if t.get("recommendation_id") and t["recommendation_id"] not in self.facts
                 )
             }
             return
@@ -318,10 +318,7 @@ class TestA02RecommendationFacts:
 
     def test_migration_048_contains_minimal_schema_without_sensitive_text(self):
         sql = (
-            Path(__file__).resolve().parent.parent
-            / "migrations"
-            / "pg"
-            / "048_phase_p5_a_recommendation_fact.sql"
+            Path(__file__).resolve().parent.parent / "migrations" / "pg" / "048_phase_p5_a_recommendation_fact.sql"
         ).read_text(encoding="utf-8")
         ddl = "\n".join(line for line in sql.splitlines() if not line.lstrip().startswith("--"))
         assert "CREATE TABLE IF NOT EXISTS ai_recommendation_fact" in ddl

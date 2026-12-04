@@ -6,9 +6,10 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi.testclient import TestClient
+
 from app import app
 from core.errors import BizError
-from fastapi.testclient import TestClient
 from modules.transfer_ops.service import (
     build_organization_profile,
     compute_bidirectional_matches,
@@ -60,13 +61,16 @@ def test_create_and_transition_lead_records_followup_and_audit():
         {"id": 11, "source_type": "ai_recommendation", "stage": "contacted", "version": 2, "summary": "视觉质检跟进"},
     ]
     actor = {"userId": 7, "userNo": "U007", "isPlatformAdmin": True}
-    with patch("modules.transfer_ops.service.get_cursor") as mock_gc, patch(
-        "modules.transfer_ops.service.audit_record"
-    ) as mock_audit:
+    with (
+        patch("modules.transfer_ops.service.get_cursor") as mock_gc,
+        patch("modules.transfer_ops.service.audit_record") as mock_audit,
+    ):
         mock_gc.return_value.__enter__ = MagicMock(return_value=cur)
         mock_gc.return_value.__exit__ = MagicMock(return_value=False)
 
-        created = create_lead(actor, {"sourceType": "ai_recommendation", "summary": "视觉质检跟进", "recommendationId": "rec_1"})
+        created = create_lead(
+            actor, {"sourceType": "ai_recommendation", "summary": "视觉质检跟进", "recommendationId": "rec_1"}
+        )
         assert created["stage"] == "new"
 
         updated = transition_lead(actor, 11, {"toStage": "contacted", "note": "已电话联系企业负责人", "version": 1})
@@ -78,7 +82,13 @@ def test_create_and_transition_lead_records_followup_and_audit():
 def test_bidirectional_match_filters_unpublished_and_same_owner():
     ach = {"id": 1, "title": "工业机器视觉缺陷检测", "tech_intro": "PCB AOI 视觉检测", "owner_user_id": 100}
     candidates = [
-        {"id": 10, "title": "PCB AOI 视觉检测联合研发", "status": "published", "deleted_at": None, "owner_user_id": 200},
+        {
+            "id": 10,
+            "title": "PCB AOI 视觉检测联合研发",
+            "status": "published",
+            "deleted_at": None,
+            "owner_user_id": 200,
+        },
         {"id": 11, "title": "PCB AOI 草稿需求", "status": "draft", "deleted_at": None, "owner_user_id": 201},
         {"id": 12, "title": "PCB AOI 同主需求", "status": "published", "deleted_at": None, "owner_user_id": 100},
     ]
@@ -117,18 +127,41 @@ def test_organization_profile_separates_verified_facts_from_ai_tags():
 
 
 def test_notification_preference_opt_out_quiet_hours_cap_and_dedup():
-    pref = {"allow_match_alerts": True, "allow_followup_reminders": False, "daily_cap": 3, "quiet_hours_start": 22, "quiet_hours_end": 8}
-    assert should_dispatch_notification(pref, category="followup_reminder", sent_today=0, dedup_keys=set(), event_key="e1", current_hour=10) == (False, "opted_out_followup_reminders")
-    assert should_dispatch_notification(pref, category="match_alert", sent_today=0, dedup_keys={"e1"}, event_key="e1", current_hour=10) == (False, "duplicate_event")
-    assert should_dispatch_notification(pref, category="match_alert", sent_today=3, dedup_keys=set(), event_key="e2", current_hour=10) == (False, "daily_cap_reached")
-    assert should_dispatch_notification(pref, category="match_alert", sent_today=1, dedup_keys=set(), event_key="e3", current_hour=23) == (False, "quiet_hours")
-    assert should_dispatch_notification(pref, category="match_alert", sent_today=1, dedup_keys=set(), event_key="e4", current_hour=14) == (True, "allowed")
+    pref = {
+        "allow_match_alerts": True,
+        "allow_followup_reminders": False,
+        "daily_cap": 3,
+        "quiet_hours_start": 22,
+        "quiet_hours_end": 8,
+    }
+    assert should_dispatch_notification(
+        pref, category="followup_reminder", sent_today=0, dedup_keys=set(), event_key="e1", current_hour=10
+    ) == (False, "opted_out_followup_reminders")
+    assert should_dispatch_notification(
+        pref, category="match_alert", sent_today=0, dedup_keys={"e1"}, event_key="e1", current_hour=10
+    ) == (False, "duplicate_event")
+    assert should_dispatch_notification(
+        pref, category="match_alert", sent_today=3, dedup_keys=set(), event_key="e2", current_hour=10
+    ) == (False, "daily_cap_reached")
+    assert should_dispatch_notification(
+        pref, category="match_alert", sent_today=1, dedup_keys=set(), event_key="e3", current_hour=23
+    ) == (False, "quiet_hours")
+    assert should_dispatch_notification(
+        pref, category="match_alert", sent_today=1, dedup_keys=set(), event_key="e4", current_hour=14
+    ) == (True, "allowed")
 
 
 def test_transfer_funnel_separates_organic_and_ai_attributed():
     funnel = compute_transfer_funnel(
         {"exposure": 1000, "click": 200, "lead": 40, "cooperation": 15, "project": 8, "closed_won": 4},
-        ai_attributed_counts={"exposure": 600, "click": 150, "lead": 25, "cooperation": 10, "project": 5, "closed_won": 3},
+        ai_attributed_counts={
+            "exposure": 600,
+            "click": 150,
+            "lead": 25,
+            "cooperation": 10,
+            "project": 5,
+            "closed_won": 3,
+        },
     )
     assert funnel["organic"]["lead"] == 15
     assert funnel["aiAttributed"]["lead"] == 25

@@ -1257,7 +1257,9 @@ def get_ai_funnel(
     observed_at = datetime.now(UTC)
     since = observed_at - timedelta(days=window_days)
     where_parts = ["created_at BETWEEN %s AND %s", "recommendation_id IS NOT NULL"]
+    filter_parts: list[str] = []
     params: list[Any] = [attr_days, observed_at, since, observed_at]
+    filter_params: list[Any] = []
     for column, value in (
         ("scene", scene),
         ("strategy_version", strategy_version),
@@ -1265,7 +1267,9 @@ def get_ai_funnel(
     ):
         if value:
             where_parts.append(f"{column} = %s")
+            filter_parts.append(f"{column} = %s")
             params.append(value.strip())
+            filter_params.append(value.strip())
 
     counts: dict[str, Any] = {}
     data_status = "ok"
@@ -1276,16 +1280,28 @@ def get_ai_funnel(
             use_fact = fact_table_exists(cur)
             if use_fact:
                 fact_where = [
-                    "recommended_at BETWEEN %s AND %s",
-                    "recommendation_id IS NOT NULL",
-                    *where_parts[2:],
+                    "f.recommended_at BETWEEN %s AND %s",
+                    "f.recommendation_id IS NOT NULL",
+                    *(f"f.{p}" for p in filter_parts),
+                ]
+                turn_where = [
+                    "t.created_at BETWEEN %s AND %s",
+                    "t.recommendation_id IS NOT NULL",
+                    *(f"t.{p}" for p in filter_parts),
+                    "NOT EXISTS (SELECT 1 FROM ai_recommendation_fact f2 WHERE f2.recommendation_id = t.recommendation_id)",
                 ]
                 cohort_sql = f"""
-                    SELECT recommendation_id, user_id, status, valid_cards AS cards,
-                           GREATEST(recommended_at, COALESCE(completed_at, recommended_at)) AS starts_at
-                      FROM ai_recommendation_fact
+                    SELECT f.recommendation_id, f.user_id, f.status, f.valid_cards AS cards,
+                           GREATEST(f.recommended_at, COALESCE(f.completed_at, f.recommended_at)) AS starts_at
+                      FROM ai_recommendation_fact f
                      WHERE {" AND ".join(fact_where)}
+                    UNION ALL
+                    SELECT t.recommendation_id, t.user_id, t.status, t.cards,
+                           GREATEST(t.created_at, COALESCE(t.completed_at, t.created_at)) AS starts_at
+                      FROM ai_chat_turn t
+                     WHERE {" AND ".join(turn_where)}
                 """
+                exec_params = params + [since, observed_at] + filter_params
             else:
                 cohort_sql = f"""
                     SELECT recommendation_id, user_id, status, cards,
@@ -1293,6 +1309,7 @@ def get_ai_funnel(
                       FROM ai_chat_turn
                      WHERE {" AND ".join(where_parts)}
                 """
+                exec_params = params
             cur.execute(
                 f"""
                 WITH bounds AS (
@@ -1353,7 +1370,7 @@ def get_ai_funnel(
                     (SELECT COUNT(*) FROM clicks) AS raw_clicks,
                     (SELECT COUNT(DISTINCT cooperation_id) FROM cooperations) AS raw_cooperations
                 """,
-                params,
+                exec_params,
             )
             counts = cur.fetchone() or {}
     except Exception:
@@ -1410,9 +1427,26 @@ def get_ai_usage(days: int = 7) -> dict[str, Any]:
 
             if fact_table_exists(cur):
                 cur.execute("SELECT COUNT(*) AS c FROM ai_recommendation_fact WHERE recommended_at >= %s", (since,))
+                fact_turns = int((cur.fetchone() or {}).get("c") or 0)
+                cur.execute(
+                    """
+                    SELECT COUNT(*) AS c FROM ai_chat_turn t
+                     WHERE t.created_at >= %s
+                       AND (
+                           t.recommendation_id IS NULL
+                           OR NOT EXISTS (
+                               SELECT 1 FROM ai_recommendation_fact f2
+                                WHERE f2.recommendation_id = t.recommendation_id
+                           )
+                       )
+                    """,
+                    (since,),
+                )
+                extra_turns = int((cur.fetchone() or {}).get("c") or 0)
+                chat_turns = fact_turns + extra_turns
             else:
                 cur.execute("SELECT COUNT(*) AS c FROM ai_chat_turn WHERE created_at >= %s", (since,))
-            chat_turns = int((cur.fetchone() or {}).get("c") or 0)
+                chat_turns = int((cur.fetchone() or {}).get("c") or 0)
             cur.execute("SELECT COUNT(*) AS c FROM ai_task WHERE created_at >= %s", (since,))
             eval_tasks = int((cur.fetchone() or {}).get("c") or 0)
             cur.execute("SELECT to_regclass('ai_llm_usage_event') AS rel")

@@ -44,9 +44,7 @@ class TestA03ProcessGuard:
         )
         # Same PID reused by an unrelated process
         signals: list[tuple[int, int]] = []
-        owned, reason = verify_managed_process(
-            meta, probe_fn=lambda pid: (True, "99999", "python other_service.py")
-        )
+        owned, reason = verify_managed_process(meta, probe_fn=lambda pid: (True, "99999", "python other_service.py"))
         assert not owned
         assert reason == "pid_reused_start_time"
 

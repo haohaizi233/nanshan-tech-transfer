@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from fastapi import APIRouter, Body, Depends, Query
+
 from config import settings
 from core.middleware import backend_identity
 from core.response import get_request_id, success
 from db import get_cursor
-from fastapi import APIRouter, Body, Depends, Query
 from modules.knowledge_graph.service import (
     build_industry_intelligence,
     query_subgraph_db,

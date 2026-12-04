@@ -64,9 +64,9 @@ class TestP5BObservabilityAndOps:
         sbom = build_sbom([REPO_ROOT / "tech-transfer-service" / "requirements.lock.txt"])
         assert sbom["bomFormat"] == "CycloneDX"
         assert len(sbom["components"]) >= 20
-        sql = (REPO_ROOT / "tech-transfer-service" / "migrations" / "pg" / "050_phase_p5_b_pg_perf_indexes.sql").read_text(
-            encoding="utf-8"
-        )
+        sql = (
+            REPO_ROOT / "tech-transfer-service" / "migrations" / "pg" / "050_phase_p5_b_pg_perf_indexes.sql"
+        ).read_text(encoding="utf-8")
         assert "CREATE INDEX IF NOT EXISTS idx_achievement_pub_active_updated" in sql
 
     def test_load_benchmark_with_testclient(self):

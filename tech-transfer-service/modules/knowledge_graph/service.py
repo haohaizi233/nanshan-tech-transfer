@@ -9,7 +9,6 @@ from typing import Any
 
 from core.errors import bad_request, not_found
 from db import get_cursor
-
 from modules.audit.service import record as audit_record
 
 VALID_ENTITY_TYPES = {"achievement", "demand", "institution", "inventor", "technology"}
@@ -121,7 +120,17 @@ def upsert_relation_edge(actor: dict[str, Any], body: dict[str, Any], request_id
                           updated_at = NOW()
             RETURNING *
             """,
-            (src_type, src_id, relation_type, dst_type, dst_id, relation_source, confidence, review_status, evidence_note),
+            (
+                src_type,
+                src_id,
+                relation_type,
+                dst_type,
+                dst_id,
+                relation_source,
+                confidence,
+                review_status,
+                evidence_note,
+            ),
         )
         row = cur.fetchone()
         audit_record(

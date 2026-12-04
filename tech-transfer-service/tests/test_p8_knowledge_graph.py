@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from app import app
 from fastapi.testclient import TestClient
+
+from app import app
 from modules.knowledge_graph.service import (
     build_industry_intelligence,
     graph_augmented_recall,
@@ -55,8 +56,9 @@ def test_ai_suggested_edge_defaults_to_pending_and_requires_review():
         {"id": 99, "review_status": "approved"},
     ]
     actor = {"userId": 1, "userNo": "U001"}
-    with patch("modules.knowledge_graph.service.get_cursor") as mock_gc, patch(
-        "modules.knowledge_graph.service.audit_record"
+    with (
+        patch("modules.knowledge_graph.service.get_cursor") as mock_gc,
+        patch("modules.knowledge_graph.service.audit_record"),
     ):
         mock_gc.return_value.__enter__ = MagicMock(return_value=cur)
         mock_gc.return_value.__exit__ = MagicMock(return_value=False)

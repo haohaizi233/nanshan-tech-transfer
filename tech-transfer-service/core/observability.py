@@ -105,7 +105,9 @@ class MetricsRegistry:
         with self._lock:
             self._worker_tasks[(safe_worker, safe_status)] += 1
 
-    def record_ai_stage(self, stage: str, duration_seconds: float, *, degraded: bool = False, empty: bool = False) -> None:
+    def record_ai_stage(
+        self, stage: str, duration_seconds: float, *, degraded: bool = False, empty: bool = False
+    ) -> None:
         safe_stage = sanitize_metric_label("stage", stage)
         with self._lock:
             self._ai_stage_sum[safe_stage] += max(0.0, float(duration_seconds))
@@ -139,7 +141,9 @@ class MetricsRegistry:
                 ]
             )
             for bucket in _DURATION_BUCKETS:
-                lines.append(f'nanshan_http_request_duration_seconds_bucket{{le="{bucket}"}} {self._http_duration_buckets[bucket]}')
+                lines.append(
+                    f'nanshan_http_request_duration_seconds_bucket{{le="{bucket}"}} {self._http_duration_buckets[bucket]}'
+                )
             lines.append(f'nanshan_http_request_duration_seconds_bucket{{le="+Inf"}} {self._http_duration_count}')
             lines.append(f"nanshan_http_request_duration_seconds_sum {self._http_duration_sum:.6f}")
             lines.append(f"nanshan_http_request_duration_seconds_count {self._http_duration_count}")

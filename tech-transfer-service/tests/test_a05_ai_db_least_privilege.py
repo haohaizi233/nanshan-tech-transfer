@@ -10,7 +10,18 @@ AI_AGENT_DIR = REPO_ROOT / "nanshan-ai-agent"
 
 
 def _reload_ai_config(monkeypatch, env_vars: dict[str, str | None]):
-    for key in ("APP_ENV", "LLM_API_URL", "LLM_API_KEY", "LLM_MODEL", "DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD", "AI_DB_USER", "AI_DB_PASSWORD"):
+    for key in (
+        "APP_ENV",
+        "LLM_API_URL",
+        "LLM_API_KEY",
+        "LLM_MODEL",
+        "DB_HOST",
+        "DB_NAME",
+        "DB_USER",
+        "DB_PASSWORD",
+        "AI_DB_USER",
+        "AI_DB_PASSWORD",
+    ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("LLM_API_URL", "http://127.0.0.1:9999/v1")
     monkeypatch.setenv("LLM_API_KEY", "dummy-key")

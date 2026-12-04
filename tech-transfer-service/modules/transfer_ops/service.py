@@ -8,7 +8,6 @@ from typing import Any
 
 from core.errors import bad_request, conflict, not_found
 from db import get_cursor
-
 from modules.audit.service import record as audit_record
 
 LEAD_TRANSITIONS: dict[str, set[str]] = {
@@ -73,7 +72,9 @@ def _format_lead(row: dict[str, Any]) -> dict[str, Any]:
         "managerUserId": row.get("manager_user_id"),
         "priority": row.get("priority") or "normal",
         "stage": row.get("stage") or "new",
-        "nextFollowupAt": row["next_followup_at"].isoformat() if hasattr(row.get("next_followup_at"), "isoformat") else row.get("next_followup_at"),
+        "nextFollowupAt": row["next_followup_at"].isoformat()
+        if hasattr(row.get("next_followup_at"), "isoformat")
+        else row.get("next_followup_at"),
         "summary": row.get("summary") or "",
         "version": int(row.get("version") or 1),
         "createdAt": row["created_at"].isoformat() if hasattr(row.get("created_at"), "isoformat") else None,
@@ -269,10 +270,7 @@ def compute_bidirectional_matches(
         raise bad_request("source_type 必须为 achievement 或 demand")
 
     source_owner = source_item.get("owner_user_id")
-    src_text = " ".join(
-        str(source_item.get(k) or "")
-        for k in ("title", "tech_intro", "description", "region")
-    )
+    src_text = " ".join(str(source_item.get(k) or "") for k in ("title", "tech_intro", "description", "region"))
     src_tokens = _tokenize_zh_en(src_text)
     if not src_tokens:
         return []
@@ -283,10 +281,7 @@ def compute_bidirectional_matches(
             continue
         if source_owner is not None and cand.get("owner_user_id") == source_owner:
             continue
-        cand_text = " ".join(
-            str(cand.get(k) or "")
-            for k in ("title", "tech_intro", "description", "region")
-        )
+        cand_text = " ".join(str(cand.get(k) or "") for k in ("title", "tech_intro", "description", "region"))
         cand_tokens = _tokenize_zh_en(cand_text)
         overlap = src_tokens & cand_tokens
         if not overlap:

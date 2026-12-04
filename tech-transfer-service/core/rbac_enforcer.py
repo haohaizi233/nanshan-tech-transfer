@@ -395,10 +395,18 @@ ADMIN_ROUTE_PERMISSIONS: dict[tuple[str, str], PermissionRule] = {
     ("POST", f"{P}/admin/transfer-ops/leads/{{lead_id}}/transition"): _r(
         "business.write", "transfer_lead", DataPolicy.ORGANIZATION_SCOPED
     ),
-    ("GET", f"{P}/admin/transfer-ops/leads/overdue"): _r("business.read", "transfer_lead", DataPolicy.ORGANIZATION_SCOPED),
-    ("POST", f"{P}/admin/transfer-ops/matches/tasks"): _r("business.write", "bidirectional_match", DataPolicy.ORGANIZATION_SCOPED),
-    ("GET", f"{P}/admin/transfer-ops/projects"): _r("business.read", "transfer_project", DataPolicy.ORGANIZATION_SCOPED),
-    ("POST", f"{P}/admin/transfer-ops/projects"): _r("business.write", "transfer_project", DataPolicy.ORGANIZATION_SCOPED),
+    ("GET", f"{P}/admin/transfer-ops/leads/overdue"): _r(
+        "business.read", "transfer_lead", DataPolicy.ORGANIZATION_SCOPED
+    ),
+    ("POST", f"{P}/admin/transfer-ops/matches/tasks"): _r(
+        "business.write", "bidirectional_match", DataPolicy.ORGANIZATION_SCOPED
+    ),
+    ("GET", f"{P}/admin/transfer-ops/projects"): _r(
+        "business.read", "transfer_project", DataPolicy.ORGANIZATION_SCOPED
+    ),
+    ("POST", f"{P}/admin/transfer-ops/projects"): _r(
+        "business.write", "transfer_project", DataPolicy.ORGANIZATION_SCOPED
+    ),
     ("POST", f"{P}/admin/transfer-ops/projects/{{project_id}}/milestones"): _r(
         "business.write", "transfer_project", DataPolicy.ORGANIZATION_SCOPED
     ),

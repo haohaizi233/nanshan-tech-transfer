@@ -418,14 +418,7 @@ def _proxy_lock(fid: str) -> threading.Lock:
 
 def _is_forbidden_ip(ip_str: str) -> bool:
     ip = ipaddress.ip_address(ip_str)
-    return (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified
 
 
 def _allowed_proxy_hosts(source_url: str) -> set[str]:
@@ -474,7 +467,9 @@ def _validate_proxy_url(
         raise FileProxyError(502, "代理目标不在允许的域名白名单中")
     if not allow_private:
         try:
-            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+            infos = socket.getaddrinfo(
+                host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM
+            )
         except OSError:
             raise FileProxyError(502, "代理目标域名解析失败") from None
         for info in infos:

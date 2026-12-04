@@ -87,7 +87,11 @@ def generate_ts_declarations(spec: dict[str, Any]) -> str:
 
     lines.append("export interface ApiEndpoints {")
     for path in sorted(paths):
-        methods = [m.upper() for m in sorted((paths[path] or {}).keys()) if m.lower() in {"get", "post", "put", "patch", "delete"}]
+        methods = [
+            m.upper()
+            for m in sorted((paths[path] or {}).keys())
+            if m.lower() in {"get", "post", "put", "patch", "delete"}
+        ]
         method_union = " | ".join(json.dumps(m) for m in methods) or "never"
         lines.append(f"  {json.dumps(path)}: {method_union};")
     lines.append("}")
