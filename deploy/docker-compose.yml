@@ -1,0 +1,102 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-tech_transfer}
+      POSTGRES_USER: ${DB_USER:-nanshan_app}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD required}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-nanshan_app} -d ${DB_NAME:-tech_transfer}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: ../tech-transfer-service
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      DB_HOST: postgres
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - media_data:/var/lib/nanshan/media
+      - log_data:/var/log/nanshan
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8787/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  ai-agent:
+    build:
+      context: ../nanshan-ai-agent
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      DB_HOST: postgres
+    ports:
+      - "127.0.0.1:8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  chat-worker:
+    build:
+      context: ../tech-transfer-service
+    command: ["python", "tools/run_ai_chat_worker.py"]
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      DB_HOST: postgres
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ai-agent:
+        condition: service_healthy
+
+  eval-worker:
+    build:
+      context: ../tech-transfer-service
+    command: ["python", "tools/run_ai_worker.py"]
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      DB_HOST: postgres
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pg_data:
+  redis_data:
+  media_data:
+  log_data:

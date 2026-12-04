@@ -1,0 +1,19 @@
+[Unit]
+Description=Nanshan Tech Transfer AI Agent Service
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=nanshan
+Group=nanshan
+WorkingDirectory=/opt/nanshan/nanshan-ai-agent
+EnvironmentFile=/opt/nanshan/.env
+ExecStart=/opt/nanshan/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port ${AI_AGENT_PORT:-8001}
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

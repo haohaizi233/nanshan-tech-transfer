@@ -1,0 +1,19 @@
+[Unit]
+Description=Nanshan Tech Transfer FastAPI Service
+After=network.target postgresql.service redis.service
+
+[Service]
+Type=simple
+User=nanshan
+Group=nanshan
+WorkingDirectory=/opt/nanshan/tech-transfer-service
+EnvironmentFile=/opt/nanshan/.env
+ExecStart=/opt/nanshan/.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port ${PORT:-8787}
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

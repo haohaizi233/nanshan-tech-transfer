@@ -1,0 +1,19 @@
+[Unit]
+Description=Nanshan Tech Transfer AI Evaluation Worker
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=nanshan
+Group=nanshan
+WorkingDirectory=/opt/nanshan/tech-transfer-service
+EnvironmentFile=/opt/nanshan/.env
+ExecStart=/opt/nanshan/.venv/bin/python tools/run_ai_worker.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

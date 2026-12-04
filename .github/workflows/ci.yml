@@ -369,3 +369,24 @@ jobs:
           npm run lint
           node --test src/utils/*.test.mjs tests/*.test.mjs
           npm run build
+
+  p5b-quality-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Run migration, secret, and release manifest gates
+        run: |
+          python tech-transfer-service/tools/ci_quality_gates.py
+          python tech-transfer-service/tools/generate_sbom.py
+      - name: Upload release manifest & SBOM
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          path: |
+            deploy/sbom.json
+            deploy/release-manifest.json
