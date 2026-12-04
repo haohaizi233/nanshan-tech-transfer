@@ -11,6 +11,8 @@ Source: extracted from app.py inline code (Phase A)
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import FileResponse
 
+from config import settings
+from core import middleware as _middleware
 from core.errors import TT_FILE_40001, TT_FILE_40401, TT_FILE_50201, BizError
 from core.file_token import generate_file_token, verify_file_token
 from core.middleware import identity, identity_from_access_token, optional_identity
@@ -67,7 +69,6 @@ async def upload_file(file: UploadFile = File(...), user: dict = Depends(identit
         "image/png",
         "image/gif",
         "image/webp",
-        "image/svg+xml",
         "application/pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -97,6 +98,20 @@ async def upload_file(file: UploadFile = File(...), user: dict = Depends(identit
     return success(result, "上传成功")
 
 
+def _can_review_import_media(actor_id: int | None) -> bool:
+    """实时查 user_role 表判定平台管理员，不信任 JWT roles 快照。"""
+    if actor_id is None:
+        return False
+    from db import get_cursor
+
+    with get_cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM user_role WHERE user_id = %s AND role_code = 'admin'",
+            (actor_id,),
+        )
+        return cur.fetchone() is not None
+
+
 @router.get("/api/tech-transfer/v1/files/{file_id}", summary="读取已授权上传文件")
 def get_uploaded(request: Request, file_id: int, variant: str = "", user: dict = Depends(optional_identity)):
     actor = user
@@ -104,25 +119,22 @@ def get_uploaded(request: Request, file_id: int, variant: str = "", user: dict =
         # L3: 优先校验短时效 file_token（HMAC 签名，5 分钟过期，不进日志）
         file_token = request.query_params.get("file_token") or ""
         token_user_id = verify_file_token(file_token, file_id) if file_token else None
-        if token_user_id is not None:
+        if token_user_id is not None and _middleware._user_is_active(token_user_id):
             actor = {"userId": token_user_id, "userNo": "", "roles": ["user"]}
-        else:
-            # 向后兼容：旧版 access_token query（标记废弃）
-            queried = identity_from_access_token(request.query_params.get("access_token") or "")
+        elif getattr(settings, "ALLOW_LEGACY_QUERY_ACCESS_TOKEN", True):
+            # 向后兼容：旧版 access_token query（逐步废弃；不记录 token 值）
+            raw_query_tok = request.query_params.get("access_token") or ""
+            if raw_query_tok:
+                import logging
+
+                logging.getLogger("nanshan.deprecation").warning(
+                    "legacy query access_token used on path=%s", request.url.path
+                )
+            queried = identity_from_access_token(raw_query_tok)
             if queried:
                 actor = queried
-    # 不信任 JWT roles 快照：实时查 user_role 表判定平台管理员（与 admin_identity 同源）。
     actor_id = actor.get("userId")
-    can_review_import_media = False
-    if actor_id is not None:
-        from db import get_cursor
-
-        with get_cursor() as cur:
-            cur.execute(
-                "SELECT 1 FROM user_role WHERE user_id = %s AND role_code = 'admin'",
-                (actor_id,),
-            )
-            can_review_import_media = cur.fetchone() is not None
+    can_review_import_media = _can_review_import_media(actor_id)
     path, mime, name = get_uploaded_file(
         file_id,
         actor["userId"],
@@ -137,11 +149,10 @@ def get_uploaded(request: Request, file_id: int, variant: str = "", user: dict =
             path, mime = get_uploaded_thumbnail(path, mime, file_id, card_preview=True)
         else:
             path, mime = get_uploaded_thumbnail(path, mime, file_id)
-    # access_token 经 query 串传递是小程序 <image> 无法设置请求头的折中方案。
-    # 已知风险：token 可能出现在 Referer/服务端日志。短期缓解：禁止缓存；
-    # 中期应改为短期签名 URL（HMAC + 过期），届时移除 query access_token。
     response = FileResponse(path, media_type=mime, filename=name, content_disposition_type="inline")
     response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
 
@@ -154,6 +165,8 @@ def delete_uploaded(file_id: int, user: dict = Depends(identity)):
 @router.post("/api/tech-transfer/v1/files/{file_id}/token", summary="生成短时效文件访问 token（L3）")
 def create_file_token(file_id: int, user: dict = Depends(identity)):
     """生成 5 分钟有效的 HMAC 签名 token，用于 <image> 等无法设置请求头的场景。
-    避免 JWT access_token 走 URL query 导致泄露到日志/Referer。"""
+    签发前必须验证当前用户对该文件的读取权限，避免为未授权文件签发凭据。"""
+    can_review = _can_review_import_media(user["userId"])
+    get_uploaded_file(file_id, user["userId"], can_review_import_media=can_review)
     token = generate_file_token(user["userId"], file_id, ttl_seconds=300)
     return success({"fileToken": token, "expiresIn": 300}, "ok")

@@ -67,15 +67,102 @@ test('achievement-list resets coverErrored on refresh, avoids Vue2 $set, and doe
   assert.doesNotMatch(src, /\$set\(this\.coverErrored/)
 })
 
-test('display URL prefers the local temp path and appends access_token for remote files', () => {
+test('display URL prefers the local temp path and appends access_token only for trusted internal files', () => {
   const env = { hostMode: 'ainanshan', apiBase: 'https://api.example.com' }
   assert.equal(
     mediaDisplayUrl({ localPath: 'wxfile://tmp/a.png', url: '/api/tech-transfer/v1/files/1' }, env, 'tok'),
     'wxfile://tmp/a.png',
   )
   assert.equal(
-    withMediaAccessToken('https://api.example.com/api/tech-transfer/v1/files/1', 'tok'),
+    withMediaAccessToken('https://api.example.com/api/tech-transfer/v1/files/1', 'tok', env),
     'https://api.example.com/api/tech-transfer/v1/files/1?access_token=tok',
+  )
+})
+
+test('A01 security: zero credentials leaked to external, lookalike, credentialed, downgraded, or public URLs', () => {
+  const env = { hostMode: 'ainanshan', apiBase: 'https://api.example.com' }
+  const dummyAccessTok = 'dummy.access.jwt'
+  const dummyFileTok = '42:12:9999999999:' + 'a'.repeat(64)
+
+  // 1. Same-origin private file attaches token
+  assert.equal(
+    mediaDisplayUrl({ url: '/api/tech-transfer/v1/files/12' }, env, dummyAccessTok),
+    'https://api.example.com/api/tech-transfer/v1/files/12?access_token=dummy.access.jwt',
+  )
+
+  // 2. Short-lived fileToken is preferred over access_token
+  assert.equal(
+    mediaDisplayUrl({ url: '/api/tech-transfer/v1/files/12', fileToken: dummyFileTok }, env, dummyAccessTok),
+    `https://api.example.com/api/tech-transfer/v1/files/12?file_token=${encodeURIComponent(dummyFileTok)}`,
+  )
+
+  // 3. Same-origin public routes & explicit isPublic never receive tokens
+  assert.equal(
+    mediaDisplayUrl({ url: '/api/tech-transfer/v1/capital-icons/poc.png' }, env, dummyAccessTok),
+    'https://api.example.com/api/tech-transfer/v1/capital-icons/poc.png',
+  )
+  assert.equal(
+    mediaDisplayUrl({ url: '/api/tech-transfer/v1/files/12', isPublic: true }, env, dummyAccessTok),
+    'https://api.example.com/api/tech-transfer/v1/files/12',
+  )
+
+  // 4. External URLs never receive tokens
+  assert.equal(
+    mediaDisplayUrl({ url: 'https://cdn.evil.example/img.png' }, env, dummyAccessTok),
+    'https://cdn.evil.example/img.png',
+  )
+
+  // 5. Malicious lookalike prefix domain never receives tokens
+  assert.equal(
+    mediaDisplayUrl({ url: 'https://api.example.com.evil.com/api/tech-transfer/v1/files/12' }, env, dummyAccessTok),
+    'https://api.example.com.evil.com/api/tech-transfer/v1/files/12',
+  )
+
+  // 6. URLs with embedded username/password never receive tokens
+  assert.equal(
+    withMediaAccessToken('https://user:pass@api.example.com/api/tech-transfer/v1/files/12', dummyAccessTok, env),
+    'https://user:pass@api.example.com/api/tech-transfer/v1/files/12',
+  )
+
+  // 7. Protocol-relative URLs are not rewritten with trusted origin and never receive tokens
+  assert.equal(
+    mediaDisplayUrl({ url: '//evil.example/api/tech-transfer/v1/files/12' }, env, dummyAccessTok),
+    '//evil.example/api/tech-transfer/v1/files/12',
+  )
+
+  // 8. HTTP downgrade when trusted origin is HTTPS never receives tokens
+  assert.equal(
+    mediaDisplayUrl({ url: 'http://api.example.com/api/tech-transfer/v1/files/12' }, env, dummyAccessTok),
+    'http://api.example.com/api/tech-transfer/v1/files/12',
+  )
+
+  // 9. Path traversal / encoded slash never receives tokens
+  assert.equal(
+    withMediaAccessToken('https://api.example.com/api/tech-transfer/v1/files/12%2f..%2fevil', dummyAccessTok, env),
+    'https://api.example.com/api/tech-transfer/v1/files/12%2f..%2fevil',
+  )
+
+  // 10. Preserves #fragment and avoids duplicate token params
+  assert.equal(
+    mediaDisplayUrl({ url: '/api/tech-transfer/v1/files/12?variant=thumbnail#preview' }, env, dummyAccessTok),
+    'https://api.example.com/api/tech-transfer/v1/files/12?variant=thumbnail&access_token=dummy.access.jwt#preview',
+  )
+  assert.equal(
+    withMediaAccessToken('https://api.example.com/api/tech-transfer/v1/files/12?access_token=old', dummyAccessTok, env),
+    'https://api.example.com/api/tech-transfer/v1/files/12?access_token=old',
+  )
+
+  // 11. Refresh token is never attached
+  const refreshPayload = Buffer.from(JSON.stringify({ sub: '1', type: 'refresh' })).toString('base64url')
+  assert.equal(
+    mediaDisplayUrl({ url: '/api/tech-transfer/v1/files/12' }, env, `hdr.${refreshPayload}.sig`),
+    'https://api.example.com/api/tech-transfer/v1/files/12',
+  )
+
+  // 12. Account switch with empty token clears credentials
+  assert.equal(
+    mediaDisplayUrl({ url: '/api/tech-transfer/v1/files/12' }, env, ''),
+    'https://api.example.com/api/tech-transfer/v1/files/12',
   )
 })
 

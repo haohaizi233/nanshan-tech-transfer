@@ -19,8 +19,9 @@ from config import settings
 
 
 def generate_file_token(user_id: int, file_id: int, ttl_seconds: int = 300) -> str:
-    """生成 5 分钟有效的文件访问 token。"""
-    expires = int(time.time()) + ttl_seconds
+    """生成短时效文件访问 token（上限 900 秒，默认 300 秒）。"""
+    ttl = max(0, min(int(ttl_seconds), 900))
+    expires = int(time.time()) + ttl
     payload = f"{user_id}:{file_id}:{expires}"
     sig = hmac.new(
         settings.JWT_SECRET.encode("utf-8"),

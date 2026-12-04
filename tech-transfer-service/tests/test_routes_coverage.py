@@ -393,8 +393,10 @@ class TestFileRoutes:
         assert resp.status_code == 200
 
     @patch("core.middleware._user_is_active", return_value=True)
+    @patch("routes.file._can_review_import_media", return_value=False)
+    @patch("routes.file.get_uploaded_file")
     @patch("routes.file.generate_file_token")
-    def test_file_token(self, mock_gen, mock_active, client):
+    def test_file_token(self, mock_gen, mock_get, mock_review, mock_active, client):
         mock_gen.return_value = "abc123"
         resp = client.post("/api/tech-transfer/v1/files/1/token", headers=_auth())
         assert resp.status_code == 200

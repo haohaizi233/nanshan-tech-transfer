@@ -242,6 +242,7 @@ class Settings(BaseSettings):
     # 生产环境必须通过 MEDIA_ROOT 挂载持久化卷，并配置 MEDIA_BASE_URL。
     MEDIA_ROOT: str = ""
     MEDIA_BASE_URL: str = "/api/tech-transfer/v1/files"
+    ALLOW_LEGACY_QUERY_ACCESS_TOKEN: bool = True  # 逐步废弃旧版 query ?access_token= 兼容模式
     MAX_UPLOAD_BYTES: int = 20 * 1024 * 1024
     MAX_IMPORT_BYTES: int = 80 * 1024 * 1024
 
