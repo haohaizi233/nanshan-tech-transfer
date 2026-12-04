@@ -735,10 +735,16 @@ export interface ApiEndpoints {
   "/api/tech-transfer/v1/admin/transfer-ops/funnel": "GET";
   "/api/tech-transfer/v1/admin/transfer-ops/leads": "GET" | "POST";
   "/api/tech-transfer/v1/admin/transfer-ops/leads/overdue": "GET";
+  "/api/tech-transfer/v1/admin/transfer-ops/leads/{lead_id}": "GET";
+  "/api/tech-transfer/v1/admin/transfer-ops/leads/{lead_id}/followups": "GET";
   "/api/tech-transfer/v1/admin/transfer-ops/leads/{lead_id}/transition": "POST";
   "/api/tech-transfer/v1/admin/transfer-ops/matches/tasks": "POST";
+  "/api/tech-transfer/v1/admin/transfer-ops/milestones/{milestone_id}": "DELETE" | "PATCH";
   "/api/tech-transfer/v1/admin/transfer-ops/projects": "GET" | "POST";
-  "/api/tech-transfer/v1/admin/transfer-ops/projects/{project_id}/milestones": "POST";
+  "/api/tech-transfer/v1/admin/transfer-ops/projects/{project_id}": "GET";
+  "/api/tech-transfer/v1/admin/transfer-ops/projects/{project_id}/manager": "POST";
+  "/api/tech-transfer/v1/admin/transfer-ops/projects/{project_id}/milestones": "GET" | "POST";
+  "/api/tech-transfer/v1/admin/transfer-ops/projects/{project_id}/status": "POST";
   "/api/tech-transfer/v1/admin/users": "GET";
   "/api/tech-transfer/v1/admin/users/{user_id}": "GET";
   "/api/tech-transfer/v1/ai/cards/click": "POST";

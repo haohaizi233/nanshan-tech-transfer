@@ -106,12 +106,20 @@ jobs:
           pytest tests/test_phase_p4_r4_admin_matrix.py tests/test_phase_p4_r4_attribution.py tests/test_phase_p4_r4_step_up.py tests/test_phase_p4_r4_usage_processes.py tests/test_ai_chat_runs_pg.py --junit-xml=p4r4-junit.xml -o junit_logging=system-out -q
           python -m tools.export_admin_policy > admin-policy.json
 
+      - name: Security Resource Scope Gate (P5-P8-R1 Batch A)
+        working-directory: tech-transfer-service
+        env:
+          SMS_TEST_POSTGRES_DSN: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
+          REDIS_ENABLED: "true"
+          REDIS_URL: redis://127.0.0.1:6379/12
+        run: pytest tests/test_p5_p8_r1_transfer_security_pg.py --junit-xml=p5p8r1-sec-junit.xml -q
+
       - name: Verify release integration tests ran without skips
         working-directory: tech-transfer-service
         run: |
           python - <<'PY'
           import xml.etree.ElementTree as ET
-          for path in ("migrations-junit.xml", "p4r3-junit.xml", "p4r4-junit.xml"):
+          for path in ("migrations-junit.xml", "p4r3-junit.xml", "p4r4-junit.xml", "p5p8r1-sec-junit.xml"):
               cases = list(ET.parse(path).iter("testcase"))
               if not cases or any(c.find(s) is not None for c in cases for s in ("skipped", "failure", "error")):
                   raise SystemExit(f"{path}: expected an executed and passing case for every collected test")

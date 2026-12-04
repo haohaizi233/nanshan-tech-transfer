@@ -1,14 +1,30 @@
-"""技术经理工作台、双向匹配、项目里程碑、机构画像、智能提醒门控与全链路漏斗（Phase P7 / E01-E07）。"""
+"""技术经理工作台、双向匹配、项目里程碑、机构画像、智能提醒门控与全链路漏斗（Phase P7 / P5-P8-R1 Batch A 加固）。"""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from datetime import UTC, datetime
 from typing import Any
 
-from core.errors import bad_request, conflict, not_found
+from psycopg2.errors import UniqueViolation
+
+from core.errors import bad_request, conflict
+from core.resource_scope import build_scope_filter
 from db import get_cursor
 from modules.audit.service import record as audit_record
+from modules.transfer_ops.authz import (
+    assert_lead_access,
+    assert_manager_assignable,
+    assert_milestone_access,
+    assert_org_writable,
+    assert_project_access,
+    resolve_transfer_scope,
+    verify_linked_content,
+    verify_linked_cooperation,
+    verify_linked_lead,
+)
 
 LEAD_TRANSITIONS: dict[str, set[str]] = {
     "new": {"contacted", "closed_lost"},
@@ -37,8 +53,7 @@ _FUNNEL_STAGES = ("exposure", "click", "lead", "cooperation", "project", "closed
 def validate_lead_transition(from_stage: str, to_stage: str) -> None:
     if from_stage not in LEAD_TRANSITIONS:
         raise bad_request(f"未知线索阶段: {from_stage}")
-    allowed = LEAD_TRANSITIONS[from_stage]
-    if to_stage not in allowed:
+    if to_stage not in LEAD_TRANSITIONS[from_stage]:
         raise conflict(f"线索状态不允许从 {from_stage} 流转到 {to_stage}")
 
 
@@ -49,15 +64,8 @@ def validate_project_transition(from_status: str, to_status: str) -> None:
         raise conflict(f"项目状态不允许从 {from_status} 流转到 {to_status}")
 
 
-def _scope_org_ids(scope: dict[str, Any] | None) -> list[int]:
-    if not scope or scope.get("isPlatformAdmin"):
-        return []
-    raw = scope.get("orgIds")
-    if raw:
-        return [int(x) for x in raw]
-    if scope.get("orgId") is not None:
-        return [int(scope["orgId"])]
-    return []
+def _iso(val: Any) -> Any:
+    return val.isoformat() if hasattr(val, "isoformat") else val
 
 
 def _format_lead(row: dict[str, Any]) -> dict[str, Any]:
@@ -72,13 +80,44 @@ def _format_lead(row: dict[str, Any]) -> dict[str, Any]:
         "managerUserId": row.get("manager_user_id"),
         "priority": row.get("priority") or "normal",
         "stage": row.get("stage") or "new",
-        "nextFollowupAt": row["next_followup_at"].isoformat()
-        if hasattr(row.get("next_followup_at"), "isoformat")
-        else row.get("next_followup_at"),
+        "nextFollowupAt": _iso(row.get("next_followup_at")),
         "summary": row.get("summary") or "",
         "version": int(row.get("version") or 1),
-        "createdAt": row["created_at"].isoformat() if hasattr(row.get("created_at"), "isoformat") else None,
-        "updatedAt": row["updated_at"].isoformat() if hasattr(row.get("updated_at"), "isoformat") else None,
+        "createdAt": _iso(row.get("created_at")),
+        "updatedAt": _iso(row.get("updated_at")),
+    }
+
+
+def _format_project(row: dict[str, Any]) -> dict[str, Any]:
+    amt = row.get("contract_amount_wan")
+    return {
+        "id": row["id"],
+        "leadId": row.get("lead_id"),
+        "cooperationIntentId": row.get("cooperation_intent_id"),
+        "title": row["title"],
+        "achievementId": row.get("achievement_id"),
+        "demandId": row.get("demand_id"),
+        "orgId": row.get("org_id"),
+        "managerUserId": row.get("manager_user_id"),
+        "status": row["status"],
+        "contractAmountWan": float(amt) if amt is not None else None,
+        "riskLevel": row.get("risk_level") or "low",
+        "riskNotes": row.get("risk_notes") or "",
+        "createdAt": _iso(row.get("created_at")),
+        "updatedAt": _iso(row.get("updated_at")),
+    }
+
+
+def _format_milestone(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "projectId": row["project_id"],
+        "title": row["title"],
+        "dueAt": _iso(row.get("due_at")),
+        "status": row["status"],
+        "deliverableSummary": row.get("deliverable_summary") or "",
+        "completedAt": _iso(row.get("completed_at")),
+        "createdAt": _iso(row.get("created_at")),
     }
 
 
@@ -93,15 +132,17 @@ def create_lead(actor: dict[str, Any], body: dict[str, Any], request_id: str | N
     if not summary:
         raise bad_request("线索摘要不能为空")
 
-    org_id = body.get("orgId")
-    if not actor.get("isPlatformAdmin"):
-        allowed_orgs = _scope_org_ids(actor)
-        if org_id is not None and allowed_orgs and int(org_id) not in allowed_orgs:
-            raise conflict("无权跨机构创建线索")
-        if org_id is None and allowed_orgs:
-            org_id = allowed_orgs[0]
-
+    scope = resolve_transfer_scope(actor)
     with get_cursor(commit=True) as cur:
+        org_id = assert_org_writable(cur, scope, body.get("orgId"))
+        manager_id = assert_manager_assignable(cur, scope, int(body.get("managerUserId") or scope.user_id), org_id)
+        ach_id = body.get("achievementId")
+        dmd_id = body.get("demandId")
+        if ach_id is not None:
+            verify_linked_content(cur, scope, "achievement", int(ach_id))
+        if dmd_id is not None:
+            verify_linked_content(cur, scope, "demand", int(dmd_id))
+
         cur.execute(
             """
             INSERT INTO transfer_lead (
@@ -115,10 +156,10 @@ def create_lead(actor: dict[str, Any], body: dict[str, Any], request_id: str | N
                 source_type,
                 body.get("sourceId"),
                 body.get("recommendationId"),
-                body.get("achievementId"),
-                body.get("demandId"),
+                ach_id,
+                dmd_id,
                 org_id,
-                body.get("managerUserId") or actor.get("userId"),
+                manager_id,
                 priority,
                 body.get("nextFollowupAt"),
                 summary,
@@ -129,26 +170,24 @@ def create_lead(actor: dict[str, Any], body: dict[str, Any], request_id: str | N
             "transfer_lead.create",
             "transfer_lead",
             resource_id=row["id"],
-            actor_user_id=actor["userId"],
+            actor_user_id=scope.user_id,
             actor_user_no=actor.get("userNo", ""),
-            details={"sourceType": source_type, "priority": priority},
+            details={"sourceType": source_type, "priority": priority, "orgId": org_id},
             request_id=request_id,
             cur=cur,
         )
     return _format_lead(row)
 
 
-def list_leads(args: dict[str, Any], scope: dict[str, Any]) -> dict[str, Any]:
+def list_leads(args: dict[str, Any], scope_actor: dict[str, Any]) -> dict[str, Any]:
+    scope = resolve_transfer_scope(scope_actor)
     page = max(1, int(args.get("page") or 1))
     page_size = max(1, min(50, int(args.get("pageSize") or 20)))
-    where: list[str] = []
-    params: list[Any] = []
 
-    org_ids = _scope_org_ids(scope)
-    if org_ids:
-        ph = ",".join(["%s"] * len(org_ids))
-        where.append(f"org_id IN ({ph})")
-        params.extend(org_ids)
+    scope_sql, scope_params = build_scope_filter(scope, "org_id", owner_column="manager_user_id")
+    where = [scope_sql]
+    params: list[Any] = list(scope_params)
+
     if args.get("stage"):
         where.append("stage = %s")
         params.append(str(args["stage"]).strip())
@@ -156,7 +195,7 @@ def list_leads(args: dict[str, Any], scope: dict[str, Any]) -> dict[str, Any]:
         where.append("priority = %s")
         params.append(str(args["priority"]).strip())
 
-    where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+    where_sql = "WHERE " + " AND ".join(where)
     with get_cursor() as cur:
         cur.execute(f"SELECT COUNT(*) AS total FROM transfer_lead {where_sql}", params)
         total = int((cur.fetchone() or {}).get("total") or 0)
@@ -166,6 +205,37 @@ def list_leads(args: dict[str, Any], scope: dict[str, Any]) -> dict[str, Any]:
         )
         rows = [_format_lead(r) for r in (cur.fetchall() or [])]
     return {"total": total, "page": page, "pageSize": page_size, "list": rows}
+
+
+def get_lead(actor: dict[str, Any], lead_id: int) -> dict[str, Any]:
+    scope = resolve_transfer_scope(actor)
+    with get_cursor() as cur:
+        row = assert_lead_access(cur, scope, lead_id)
+    return _format_lead(row)
+
+
+def list_lead_followups(actor: dict[str, Any], lead_id: int) -> list[dict[str, Any]]:
+    scope = resolve_transfer_scope(actor)
+    with get_cursor() as cur:
+        assert_lead_access(cur, scope, lead_id)
+        cur.execute(
+            "SELECT * FROM transfer_lead_followup WHERE lead_id = %s ORDER BY created_at DESC, id DESC",
+            (int(lead_id),),
+        )
+        rows = cur.fetchall() or []
+    return [
+        {
+            "id": r["id"],
+            "leadId": r["lead_id"],
+            "actorUserId": r["actor_user_id"],
+            "note": r["note"],
+            "fromStage": r.get("from_stage"),
+            "toStage": r.get("to_stage"),
+            "nextFollowupAt": _iso(r.get("next_followup_at")),
+            "createdAt": _iso(r.get("created_at")),
+        }
+        for r in rows
+    ]
 
 
 def transition_lead(
@@ -182,14 +252,9 @@ def transition_lead(
     if version is None:
         raise bad_request("必须携带 version（乐观锁）")
 
+    scope = resolve_transfer_scope(actor)
     with get_cursor(commit=True) as cur:
-        cur.execute("SELECT * FROM transfer_lead WHERE id = %s", (lead_id,))
-        row = cur.fetchone()
-        if not row:
-            raise not_found("线索不存在")
-        org_ids = _scope_org_ids(actor)
-        if org_ids and row.get("org_id") not in org_ids:
-            raise conflict("无权操作其他机构线索")
+        row = assert_lead_access(cur, scope, lead_id, lock_for_update=True)
         validate_lead_transition(row["stage"], to_stage)
 
         cur.execute(
@@ -202,7 +267,7 @@ def transition_lead(
              WHERE id = %s AND version = %s
             RETURNING *
             """,
-            (to_stage, body.get("nextFollowupAt"), lead_id, int(version)),
+            (to_stage, body.get("nextFollowupAt"), int(lead_id), int(version)),
         )
         updated = cur.fetchone()
         if not updated:
@@ -215,13 +280,13 @@ def transition_lead(
             )
             VALUES (%s, %s, %s, %s, %s, %s)
             """,
-            (lead_id, actor["userId"], note, row["stage"], to_stage, body.get("nextFollowupAt")),
+            (int(lead_id), scope.user_id, note, row["stage"], to_stage, body.get("nextFollowupAt")),
         )
         audit_record(
             "transfer_lead.transition",
             "transfer_lead",
-            resource_id=lead_id,
-            actor_user_id=actor["userId"],
+            resource_id=int(lead_id),
+            actor_user_id=scope.user_id,
             actor_user_no=actor.get("userNo", ""),
             details={"from": row["stage"], "to": to_stage},
             request_id=request_id,
@@ -230,15 +295,17 @@ def transition_lead(
     return _format_lead(updated)
 
 
-def list_overdue_leads(scope: dict[str, Any], *, now: datetime | None = None) -> list[dict[str, Any]]:
+def list_overdue_leads(scope_actor: dict[str, Any], *, now: datetime | None = None) -> list[dict[str, Any]]:
+    scope = resolve_transfer_scope(scope_actor)
     cutoff = now or datetime.now(UTC)
-    where = ["stage NOT IN ('closed_won', 'closed_lost')", "next_followup_at IS NOT NULL", "next_followup_at < %s"]
-    params: list[Any] = [cutoff]
-    org_ids = _scope_org_ids(scope)
-    if org_ids:
-        ph = ",".join(["%s"] * len(org_ids))
-        where.append(f"org_id IN ({ph})")
-        params.extend(org_ids)
+    scope_sql, scope_params = build_scope_filter(scope, "org_id", owner_column="manager_user_id")
+    where = [
+        scope_sql,
+        "stage NOT IN ('closed_won', 'closed_lost')",
+        "next_followup_at IS NOT NULL",
+        "next_followup_at < %s",
+    ]
+    params: list[Any] = [*scope_params, cutoff]
     with get_cursor() as cur:
         cur.execute(
             f"SELECT * FROM transfer_lead WHERE {' AND '.join(where)} ORDER BY next_followup_at ASC LIMIT 100",
@@ -303,45 +370,108 @@ def compute_bidirectional_matches(
     return matches[: max(1, int(limit))]
 
 
+def _match_task_digest(source_type: str, source_id: int, org_id: int | None) -> str:
+    payload = json.dumps(
+        {"sourceType": source_type, "sourceId": int(source_id), "orgId": org_id},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def create_or_get_match_task(
     actor: dict[str, Any],
     source_type: str,
     source_id: int,
     idempotency_key: str,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     if source_type not in {"achievement", "demand"}:
         raise bad_request("source_type 必须为 achievement 或 demand")
+    if int(source_id or 0) <= 0:
+        raise bad_request("sourceId 必须为正整数")
     key = str(idempotency_key or "").strip()[:96]
     if not key:
         raise bad_request("idempotencyKey 不能为空")
 
+    scope = resolve_transfer_scope(actor)
     with get_cursor(commit=True) as cur:
-        cur.execute("SELECT * FROM bidirectional_match_task WHERE idempotency_key = %s", (key,))
+        src_row = verify_linked_content(cur, scope, source_type, int(source_id))
+        resolved_org = src_row.get("org_id")
+        if resolved_org is None and scope.organization_ids:
+            resolved_org = scope.organization_ids[0]
+        idem_scope = f"u:{scope.user_id}:o:{int(resolved_org) if resolved_org is not None else 0}"
+        digest = _match_task_digest(
+            source_type, int(source_id), int(resolved_org) if resolved_org is not None else None
+        )
+
+        cur.execute(
+            "SELECT * FROM bidirectional_match_task WHERE idempotency_scope = %s AND idempotency_key = %s",
+            (idem_scope, key),
+        )
         existing = cur.fetchone()
         if existing:
+            if existing.get("request_digest") and existing["request_digest"] != digest:
+                raise conflict("幂等键冲突：请求参数与已创建匹配任务不一致")
             return {
                 "id": existing["id"],
                 "idempotencyKey": existing["idempotency_key"],
                 "sourceType": existing["source_type"],
                 "sourceId": existing["source_id"],
+                "orgId": existing.get("org_id"),
                 "status": existing["status"],
                 "matchedCount": int(existing.get("matched_count") or 0),
                 "reused": True,
             }
-        cur.execute(
-            """
-            INSERT INTO bidirectional_match_task (idempotency_key, source_type, source_id, status)
-            VALUES (%s, %s, %s, 'queued')
-            RETURNING *
-            """,
-            (key, source_type, int(source_id)),
+
+        try:
+            cur.execute(
+                """
+                INSERT INTO bidirectional_match_task (
+                    idempotency_scope, idempotency_key, actor_user_id, org_id,
+                    request_digest, source_type, source_id, status
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, 'queued')
+                RETURNING *
+                """,
+                (idem_scope, key, scope.user_id, resolved_org, digest, source_type, int(source_id)),
+            )
+            created = cur.fetchone()
+        except UniqueViolation:
+            cur.execute(
+                "SELECT * FROM bidirectional_match_task WHERE idempotency_scope = %s AND idempotency_key = %s",
+                (idem_scope, key),
+            )
+            existing = cur.fetchone()
+            if not existing or (existing.get("request_digest") and existing["request_digest"] != digest):
+                raise conflict("幂等键冲突：并发请求参数不一致") from None
+            return {
+                "id": existing["id"],
+                "idempotencyKey": existing["idempotency_key"],
+                "sourceType": existing["source_type"],
+                "sourceId": existing["source_id"],
+                "orgId": existing.get("org_id"),
+                "status": existing["status"],
+                "matchedCount": int(existing.get("matched_count") or 0),
+                "reused": True,
+            }
+
+        audit_record(
+            "transfer_match_task.create",
+            "bidirectional_match_task",
+            resource_id=created["id"],
+            actor_user_id=scope.user_id,
+            actor_user_no=actor.get("userNo", ""),
+            details={"sourceType": source_type, "sourceId": int(source_id), "orgId": resolved_org},
+            request_id=request_id,
+            cur=cur,
         )
-        created = cur.fetchone()
     return {
         "id": created["id"],
         "idempotencyKey": created["idempotency_key"],
         "sourceType": created["source_type"],
         "sourceId": created["source_id"],
+        "orgId": created.get("org_id"),
         "status": created["status"],
         "matchedCount": 0,
         "reused": False,
@@ -352,7 +482,55 @@ def create_project(actor: dict[str, Any], body: dict[str, Any], request_id: str 
     title = str(body.get("title") or "").strip()[:200]
     if not title:
         raise bad_request("项目名称不能为空")
+
+    scope = resolve_transfer_scope(actor)
+    lead_id = body.get("leadId")
+    coop_id = body.get("cooperationIntentId")
+    ach_id = body.get("achievementId")
+    dmd_id = body.get("demandId")
+
     with get_cursor(commit=True) as cur:
+        target_org_id = assert_org_writable(cur, scope, body.get("orgId"))
+        manager_id = assert_manager_assignable(
+            cur,
+            scope,
+            int(body.get("managerUserId") or scope.user_id),
+            target_org_id,
+        )
+
+        lead_row = verify_linked_lead(cur, scope, int(lead_id), target_org_id) if lead_id is not None else None
+        coop_row = verify_linked_cooperation(cur, scope, int(coop_id)) if coop_id is not None else None
+
+        if ach_id is not None:
+            verify_linked_content(cur, scope, "achievement", int(ach_id))
+        if dmd_id is not None:
+            verify_linked_content(cur, scope, "demand", int(dmd_id))
+
+        # 业务一致性校验：线索/合作意向与成果/需求之间不能指向冲突资源
+        if lead_row:
+            if lead_row.get("achievement_id") and ach_id is not None and int(lead_row["achievement_id"]) != int(ach_id):
+                raise bad_request("项目关联成果与线索记录不一致")
+            if lead_row.get("demand_id") and dmd_id is not None and int(lead_row["demand_id"]) != int(dmd_id):
+                raise bad_request("项目关联需求与线索记录不一致")
+            if ach_id is None and lead_row.get("achievement_id"):
+                ach_id = lead_row["achievement_id"]
+            if dmd_id is None and lead_row.get("demand_id"):
+                dmd_id = lead_row["demand_id"]
+
+        if coop_row:
+            c_type = coop_row.get("target_type")
+            c_tid = coop_row.get("target_id")
+            if c_type == "achievement":
+                if ach_id is not None and int(ach_id) != int(c_tid):
+                    raise bad_request("项目关联成果与合作意向目标不一致")
+                if ach_id is None:
+                    ach_id = c_tid
+            elif c_type == "demand":
+                if dmd_id is not None and int(dmd_id) != int(c_tid):
+                    raise bad_request("项目关联需求与合作意向目标不一致")
+                if dmd_id is None:
+                    dmd_id = c_tid
+
         cur.execute(
             """
             INSERT INTO transfer_project (
@@ -363,13 +541,13 @@ def create_project(actor: dict[str, Any], body: dict[str, Any], request_id: str 
             RETURNING *
             """,
             (
-                body.get("leadId"),
-                body.get("cooperationIntentId"),
+                lead_id,
+                coop_id,
                 title,
-                body.get("achievementId"),
-                body.get("demandId"),
-                body.get("orgId"),
-                body.get("managerUserId") or actor.get("userId"),
+                ach_id,
+                dmd_id,
+                target_org_id,
+                manager_id,
                 body.get("contractAmountWan"),
                 str(body.get("riskLevel") or "low"),
                 str(body.get("riskNotes") or "")[:1000],
@@ -380,32 +558,28 @@ def create_project(actor: dict[str, Any], body: dict[str, Any], request_id: str 
             "transfer_project.create",
             "transfer_project",
             resource_id=row["id"],
-            actor_user_id=actor["userId"],
+            actor_user_id=scope.user_id,
             actor_user_no=actor.get("userNo", ""),
-            details={"title": title},
+            details={"title": title, "orgId": target_org_id, "managerUserId": manager_id},
             request_id=request_id,
             cur=cur,
         )
-    return {
-        "id": row["id"],
-        "title": row["title"],
-        "status": row["status"],
-        "leadId": row.get("lead_id"),
-        "riskLevel": row.get("risk_level") or "low",
-    }
+    return _format_project(row)
 
 
-def list_projects(args: dict[str, Any], scope: dict[str, Any]) -> dict[str, Any]:
+def list_projects(args: dict[str, Any], scope_actor: dict[str, Any]) -> dict[str, Any]:
+    scope = resolve_transfer_scope(scope_actor)
     page = max(1, int(args.get("page") or 1))
     page_size = max(1, min(50, int(args.get("pageSize") or 20)))
-    where: list[str] = []
-    params: list[Any] = []
-    org_ids = _scope_org_ids(scope)
-    if org_ids:
-        ph = ",".join(["%s"] * len(org_ids))
-        where.append(f"org_id IN ({ph})")
-        params.extend(org_ids)
-    where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+
+    scope_sql, scope_params = build_scope_filter(scope, "org_id", owner_column="manager_user_id")
+    where = [scope_sql]
+    params: list[Any] = list(scope_params)
+    if args.get("status"):
+        where.append("status = %s")
+        params.append(str(args["status"]).strip())
+
+    where_sql = "WHERE " + " AND ".join(where)
     with get_cursor() as cur:
         cur.execute(f"SELECT COUNT(*) AS total FROM transfer_project {where_sql}", params)
         total = int((cur.fetchone() or {}).get("total") or 0)
@@ -413,52 +587,136 @@ def list_projects(args: dict[str, Any], scope: dict[str, Any]) -> dict[str, Any]
             f"SELECT * FROM transfer_project {where_sql} ORDER BY updated_at DESC, id DESC LIMIT %s OFFSET %s",
             params + [page_size, (page - 1) * page_size],
         )
-        rows = [
-            {
-                "id": r["id"],
-                "title": r["title"],
-                "status": r["status"],
-                "leadId": r.get("lead_id"),
-                "riskLevel": r.get("risk_level") or "low",
-            }
-            for r in (cur.fetchall() or [])
-        ]
+        rows = [_format_project(r) for r in (cur.fetchall() or [])]
     return {"total": total, "page": page, "pageSize": page_size, "list": rows}
 
 
-def add_project_milestone(actor: dict[str, Any], project_id: int, body: dict[str, Any]) -> dict[str, Any]:
+def get_project(actor: dict[str, Any], project_id: int) -> dict[str, Any]:
+    scope = resolve_transfer_scope(actor)
+    with get_cursor() as cur:
+        row = assert_project_access(cur, scope, project_id)
+    return _format_project(row)
+
+
+def update_project_status(
+    actor: dict[str, Any],
+    project_id: int,
+    body: dict[str, Any],
+    request_id: str | None = None,
+) -> dict[str, Any]:
+    to_status = str(body.get("status") or "").strip()
+    if not to_status:
+        raise bad_request("必须提供目标状态 status")
+    scope = resolve_transfer_scope(actor)
+    with get_cursor(commit=True) as cur:
+        row = assert_project_access(cur, scope, project_id, lock_for_update=True)
+        validate_project_transition(row["status"], to_status)
+        cur.execute(
+            "UPDATE transfer_project SET status = %s, updated_at = NOW() WHERE id = %s RETURNING *",
+            (to_status, int(project_id)),
+        )
+        updated = cur.fetchone()
+        audit_record(
+            "transfer_project.status",
+            "transfer_project",
+            resource_id=int(project_id),
+            actor_user_id=scope.user_id,
+            actor_user_no=actor.get("userNo", ""),
+            details={"from": row["status"], "to": to_status},
+            request_id=request_id,
+            cur=cur,
+        )
+    return _format_project(updated)
+
+
+def assign_project_manager(
+    actor: dict[str, Any],
+    project_id: int,
+    body: dict[str, Any],
+    request_id: str | None = None,
+) -> dict[str, Any]:
+    if body.get("managerUserId") is None:
+        raise bad_request("必须提供 managerUserId")
+    scope = resolve_transfer_scope(actor)
+    with get_cursor(commit=True) as cur:
+        row = assert_project_access(cur, scope, project_id, lock_for_update=True)
+        manager_id = assert_manager_assignable(cur, scope, int(body["managerUserId"]), row.get("org_id"))
+        cur.execute(
+            "UPDATE transfer_project SET manager_user_id = %s, updated_at = NOW() WHERE id = %s RETURNING *",
+            (manager_id, int(project_id)),
+        )
+        updated = cur.fetchone()
+        audit_record(
+            "transfer_project.assign_manager",
+            "transfer_project",
+            resource_id=int(project_id),
+            actor_user_id=scope.user_id,
+            actor_user_no=actor.get("userNo", ""),
+            details={"managerUserId": manager_id},
+            request_id=request_id,
+            cur=cur,
+        )
+    return _format_project(updated)
+
+
+def list_project_milestones(actor: dict[str, Any], project_id: int) -> list[dict[str, Any]]:
+    scope = resolve_transfer_scope(actor)
+    with get_cursor() as cur:
+        assert_project_access(cur, scope, project_id)
+        cur.execute(
+            "SELECT * FROM transfer_project_milestone WHERE project_id = %s ORDER BY id ASC",
+            (int(project_id),),
+        )
+        rows = cur.fetchall() or []
+    return [_format_milestone(r) for r in rows]
+
+
+def add_project_milestone(
+    actor: dict[str, Any],
+    project_id: int,
+    body: dict[str, Any],
+    request_id: str | None = None,
+) -> dict[str, Any]:
     title = str(body.get("title") or "").strip()[:200]
     if not title:
         raise bad_request("里程碑标题不能为空")
+    scope = resolve_transfer_scope(actor)
     with get_cursor(commit=True) as cur:
-        cur.execute("SELECT id FROM transfer_project WHERE id = %s", (project_id,))
-        if not cur.fetchone():
-            raise not_found("转化项目不存在")
+        assert_project_access(cur, scope, project_id, lock_for_update=True)
         cur.execute(
             """
             INSERT INTO transfer_project_milestone (project_id, title, due_at, status, deliverable_summary)
             VALUES (%s, %s, %s, 'pending', %s)
             RETURNING *
             """,
-            (project_id, title, body.get("dueAt"), str(body.get("deliverableSummary") or "")[:1000]),
+            (int(project_id), title, body.get("dueAt"), str(body.get("deliverableSummary") or "")[:1000]),
         )
         row = cur.fetchone()
-    return {
-        "id": row["id"],
-        "projectId": row["project_id"],
-        "title": row["title"],
-        "status": row["status"],
-    }
+        audit_record(
+            "transfer_project_milestone.create",
+            "transfer_project_milestone",
+            resource_id=row["id"],
+            actor_user_id=scope.user_id,
+            actor_user_no=actor.get("userNo", ""),
+            details={"projectId": int(project_id), "title": title},
+            request_id=request_id,
+            cur=cur,
+        )
+    return _format_milestone(row)
 
 
 def update_milestone_status(
+    actor: dict[str, Any],
     milestone_id: int,
     status: str,
     deliverable_summary: str | None = None,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     if status not in _VALID_MILESTONE_STATUSES:
         raise bad_request(f"非法里程碑状态: {status}")
+    scope = resolve_transfer_scope(actor)
     with get_cursor(commit=True) as cur:
+        existing = assert_milestone_access(cur, scope, milestone_id, lock_for_update=True)
         cur.execute(
             """
             UPDATE transfer_project_milestone
@@ -468,12 +726,42 @@ def update_milestone_status(
              WHERE id = %s
             RETURNING *
             """,
-            (status, deliverable_summary, status, milestone_id),
+            (status, deliverable_summary, status, int(milestone_id)),
         )
         row = cur.fetchone()
-        if not row:
-            raise not_found("里程碑不存在")
-    return {"id": row["id"], "projectId": row["project_id"], "status": row["status"]}
+        audit_record(
+            "transfer_project_milestone.update",
+            "transfer_project_milestone",
+            resource_id=int(milestone_id),
+            actor_user_id=scope.user_id,
+            actor_user_no=actor.get("userNo", ""),
+            details={"projectId": existing["project_id"], "status": status},
+            request_id=request_id,
+            cur=cur,
+        )
+    return _format_milestone(row)
+
+
+def delete_milestone(
+    actor: dict[str, Any],
+    milestone_id: int,
+    request_id: str | None = None,
+) -> dict[str, Any]:
+    scope = resolve_transfer_scope(actor)
+    with get_cursor(commit=True) as cur:
+        existing = assert_milestone_access(cur, scope, milestone_id, lock_for_update=True)
+        cur.execute("DELETE FROM transfer_project_milestone WHERE id = %s", (int(milestone_id),))
+        audit_record(
+            "transfer_project_milestone.delete",
+            "transfer_project_milestone",
+            resource_id=int(milestone_id),
+            actor_user_id=scope.user_id,
+            actor_user_no=actor.get("userNo", ""),
+            details={"projectId": existing["project_id"]},
+            request_id=request_id,
+            cur=cur,
+        )
+    return {"deleted": True, "id": int(milestone_id)}
 
 
 def build_organization_profile(

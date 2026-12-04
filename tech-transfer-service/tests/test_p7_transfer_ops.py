@@ -56,6 +56,7 @@ def test_lead_and_project_state_machines_enforce_legal_transitions():
 def test_create_and_transition_lead_records_followup_and_audit():
     cur = MagicMock()
     cur.fetchone.side_effect = [
+        {"id": 7, "status": "active"},
         {"id": 11, "source_type": "ai_recommendation", "stage": "new", "version": 1, "summary": "视觉质检跟进"},
         {"id": 11, "stage": "new", "org_id": 2, "version": 1},
         {"id": 11, "source_type": "ai_recommendation", "stage": "contacted", "version": 2, "summary": "视觉质检跟进"},
@@ -98,19 +99,27 @@ def test_bidirectional_match_filters_unpublished_and_same_owner():
 
 
 def test_match_task_idempotency_reuses_existing():
+    from modules.transfer_ops.service import _match_task_digest
+
+    digest = _match_task_digest("achievement", 1, 2)
     cur = MagicMock()
-    cur.fetchone.return_value = {
-        "id": 5,
-        "idempotency_key": "ach:1:v1",
-        "source_type": "achievement",
-        "source_id": 1,
-        "status": "completed",
-        "matched_count": 3,
-    }
+    cur.fetchone.side_effect = [
+        {"id": 1, "title": "视觉系统", "status": "published", "org_id": 2, "owner_user_id": 1, "deleted_at": None},
+        {
+            "id": 5,
+            "idempotency_key": "ach:1:v1",
+            "source_type": "achievement",
+            "source_id": 1,
+            "org_id": 2,
+            "request_digest": digest,
+            "status": "completed",
+            "matched_count": 3,
+        },
+    ]
     with patch("modules.transfer_ops.service.get_cursor") as mock_gc:
         mock_gc.return_value.__enter__ = MagicMock(return_value=cur)
         mock_gc.return_value.__exit__ = MagicMock(return_value=False)
-        res = create_or_get_match_task({"userId": 1}, "achievement", 1, "ach:1:v1")
+        res = create_or_get_match_task({"userId": 1, "isPlatformAdmin": True}, "achievement", 1, "ach:1:v1")
     assert res["reused"] is True
     assert res["matchedCount"] == 3
 

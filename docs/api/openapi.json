@@ -9901,6 +9901,86 @@
         ]
       }
     },
+    "/api/tech-transfer/v1/admin/transfer-ops/leads/{lead_id}": {
+      "get": {
+        "operationId": "route_get_lead_api_tech_transfer_v1_admin_transfer_ops_leads__lead_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lead_id",
+            "required": true,
+            "schema": {
+              "title": "Lead Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Get Lead",
+        "tags": [
+          "transfer-ops"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/transfer-ops/leads/{lead_id}/followups": {
+      "get": {
+        "operationId": "route_list_lead_followups_api_tech_transfer_v1_admin_transfer_ops_leads__lead_id__followups_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lead_id",
+            "required": true,
+            "schema": {
+              "title": "Lead Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route List Lead Followups",
+        "tags": [
+          "transfer-ops"
+        ]
+      }
+    },
     "/api/tech-transfer/v1/admin/transfer-ops/leads/{lead_id}/transition": {
       "post": {
         "operationId": "route_transition_lead_api_tech_transfer_v1_admin_transfer_ops_leads__lead_id__transition_post",
@@ -9994,6 +10074,96 @@
         ]
       }
     },
+    "/api/tech-transfer/v1/admin/transfer-ops/milestones/{milestone_id}": {
+      "delete": {
+        "operationId": "route_delete_milestone_api_tech_transfer_v1_admin_transfer_ops_milestones__milestone_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "milestone_id",
+            "required": true,
+            "schema": {
+              "title": "Milestone Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Delete Milestone",
+        "tags": [
+          "transfer-ops"
+        ]
+      },
+      "patch": {
+        "operationId": "route_update_milestone_api_tech_transfer_v1_admin_transfer_ops_milestones__milestone_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "milestone_id",
+            "required": true,
+            "schema": {
+              "title": "Milestone Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Update Milestone",
+        "tags": [
+          "transfer-ops"
+        ]
+      }
+    },
     "/api/tech-transfer/v1/admin/transfer-ops/projects": {
       "get": {
         "operationId": "route_list_projects_api_tech_transfer_v1_admin_transfer_ops_projects_get",
@@ -10052,7 +10222,137 @@
         ]
       }
     },
+    "/api/tech-transfer/v1/admin/transfer-ops/projects/{project_id}": {
+      "get": {
+        "operationId": "route_get_project_api_tech_transfer_v1_admin_transfer_ops_projects__project_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Get Project",
+        "tags": [
+          "transfer-ops"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/transfer-ops/projects/{project_id}/manager": {
+      "post": {
+        "operationId": "route_assign_project_manager_api_tech_transfer_v1_admin_transfer_ops_projects__project_id__manager_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Assign Project Manager",
+        "tags": [
+          "transfer-ops"
+        ]
+      }
+    },
     "/api/tech-transfer/v1/admin/transfer-ops/projects/{project_id}/milestones": {
+      "get": {
+        "operationId": "route_list_milestones_api_tech_transfer_v1_admin_transfer_ops_projects__project_id__milestones_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route List Milestones",
+        "tags": [
+          "transfer-ops"
+        ]
+      },
       "post": {
         "operationId": "route_add_milestone_api_tech_transfer_v1_admin_transfer_ops_projects__project_id__milestones_post",
         "parameters": [
@@ -10099,6 +10399,58 @@
           }
         },
         "summary": "Route Add Milestone",
+        "tags": [
+          "transfer-ops"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/transfer-ops/projects/{project_id}/status": {
+      "post": {
+        "operationId": "route_update_project_status_api_tech_transfer_v1_admin_transfer_ops_projects__project_id__status_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Update Project Status",
         "tags": [
           "transfer-ops"
         ]
