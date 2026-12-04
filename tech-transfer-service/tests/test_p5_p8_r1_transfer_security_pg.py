@@ -76,23 +76,23 @@ def transfer_sec_env(migrated_db, monkeypatch):
         # Seed achievements, demand, cooperation_intent, and transfer_lead
         cur.execute(
             """
-            INSERT INTO achievement (title, tech_intro, status, org_id, owner_user_id)
-            VALUES ('Org A 视觉成果', '高精度质检', 'published', %s, %s),
-                   ('Org B 电池成果', '固态电池', 'published', %s, %s),
-                   ('已下架成果', '过期内容', 'offline', %s, %s)
+            INSERT INTO achievement (title, tech_intro, status, org_id, owner_user_id, created_by_user_id)
+            VALUES ('Org A 视觉成果', '高精度质检', 'published', %s, %s, %s),
+                   ('Org B 电池成果', '固态电池', 'published', %s, %s, %s),
+                   ('已下架成果', '过期内容', 'offline', %s, %s, %s)
             RETURNING id
             """,
-            (org_a, org_a_id, org_b, org_b_id, org_a, org_a_id),
+            (org_a, org_a_id, org_a_id, org_b, org_b_id, org_b_id, org_a, org_a_id, org_a_id),
         )
         ach_a, ach_b, ach_offline = [row[0] for row in cur.fetchall()]
 
         cur.execute(
             """
-            INSERT INTO demand (title, description, status, org_id, owner_user_id)
-            VALUES ('Org A 产线需求', '产线升级', 'published', %s, %s)
+            INSERT INTO demand (title, description, status, org_id, owner_user_id, created_by_user_id)
+            VALUES ('Org A 产线需求', '产线升级', 'published', %s, %s, %s)
             RETURNING id
             """,
-            (org_a, org_a_id),
+            (org_a, org_a_id, org_a_id),
         )
         dmd_a = cur.fetchone()[0]
 
