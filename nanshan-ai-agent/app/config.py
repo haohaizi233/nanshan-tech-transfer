@@ -9,7 +9,13 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+_PRODUCTION_ENVS = {"production", "staging"}
+_FORBIDDEN_SUPERUSERS = {"postgres", "root", "admin", "rdsadmin", "superuser"}
+
+
 class Settings:
+    APP_ENV = os.getenv("APP_ENV", "local").strip().lower() or "local"
+
     # LLM
     LLM_API_URL = os.getenv("LLM_API_URL")
     LLM_API_KEY = os.getenv("LLM_API_KEY")
@@ -27,13 +33,16 @@ class Settings:
     # N5: 主 + 备 Provider 共享的墙钟总超时预算（秒）。<=0 表示自动（2×单次 timeout，上限 120s）。
     LLM_FALLBACK_BUDGET_SECONDS = float(os.getenv("LLM_FALLBACK_BUDGET_SECONDS", "0"))
 
-    # PostgreSQL —— 建议为 AI 服务单独建只读角色（最小权限原则），
-    # 设置 AI_DB_USER/AI_DB_PASSWORD 后将使用该只读账号，未设置则回退主账号。
+    # PostgreSQL —— 最小权限原则：生产/预发布强制使用独立只读角色 AI_DB_USER / AI_DB_PASSWORD，
+    # 禁止回退到主业务账号 DB_USER 或使用超级用户；本地开发可回退 DB_USER。
     DB_HOST = os.getenv("DB_HOST")
     DB_PORT = int(os.getenv("DB_PORT", "5432"))
     DB_NAME = os.getenv("DB_NAME")
-    DB_USER = os.getenv("AI_DB_USER") or os.getenv("DB_USER")
-    DB_PASSWORD = os.getenv("AI_DB_PASSWORD") or os.getenv("DB_PASSWORD")
+    BUSINESS_DB_USER = (os.getenv("DB_USER") or "").strip()
+    AI_DB_USER = (os.getenv("AI_DB_USER") or "").strip()
+    AI_DB_PASSWORD = os.getenv("AI_DB_PASSWORD") or ""
+    DB_USER = AI_DB_USER if APP_ENV in _PRODUCTION_ENVS else (AI_DB_USER or BUSINESS_DB_USER)
+    DB_PASSWORD = AI_DB_PASSWORD if APP_ENV in _PRODUCTION_ENVS else (AI_DB_PASSWORD or os.getenv("DB_PASSWORD") or "")
     # 连接池上限：AI 服务并发低，限制连接数避免与主服务争抢 PG max_connections
     DB_MAX_CONN = int(os.getenv("AI_DB_MAX_CONN", "3"))
     DB_POOL_WAIT_SECONDS = float(os.getenv("AI_DB_POOL_WAIT_SECONDS", "1.5"))
@@ -79,10 +88,20 @@ class Settings:
             violations.append("DB_HOST 未配置")
         if not self.DB_NAME:
             violations.append("DB_NAME 未配置")
-        if not self.DB_USER:
-            violations.append("DB_USER / AI_DB_USER 未配置")
-        if not self.DB_PASSWORD:
-            violations.append("DB_PASSWORD / AI_DB_PASSWORD 未配置")
+        if self.APP_ENV in _PRODUCTION_ENVS:
+            if not self.AI_DB_USER:
+                violations.append("生产/预发布环境必须配置独立只读数据库账号 AI_DB_USER（禁止回退业务账号）")
+            if not self.AI_DB_PASSWORD:
+                violations.append("生产/预发布环境必须配置 AI_DB_PASSWORD")
+            if self.AI_DB_USER and self.BUSINESS_DB_USER and self.AI_DB_USER == self.BUSINESS_DB_USER:
+                violations.append("AI_DB_USER 不得与业务数据库账号 DB_USER 相同")
+            if self.AI_DB_USER and self.AI_DB_USER.lower() in _FORBIDDEN_SUPERUSERS:
+                violations.append(f"AI_DB_USER 不得使用高权限/超级用户账号: {self.AI_DB_USER}")
+        else:
+            if not self.DB_USER:
+                violations.append("DB_USER / AI_DB_USER 未配置")
+            if not self.DB_PASSWORD:
+                violations.append("DB_PASSWORD / AI_DB_PASSWORD 未配置")
         if self.AI_CHAT_MAX_CONCURRENCY < 1:
             violations.append(f"AI_CHAT_MAX_CONCURRENCY 必须 >= 1，当前: {self.AI_CHAT_MAX_CONCURRENCY}")
         if self.DB_MAX_CONN < 1:
