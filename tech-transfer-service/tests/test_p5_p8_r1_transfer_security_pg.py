@@ -55,7 +55,7 @@ def _login_headers(client: TestClient, username: str) -> dict[str, str]:
 def transfer_sec_env(migrated_db, monkeypatch):
     with migrated_db, migrated_db.cursor() as cur:
         cur.execute(
-            "INSERT INTO institution (kind, name, status) VALUES ('university', 'Org Alpha', 'active'), ('enterprise', 'Org Beta', 'active') RETURNING id"
+            "INSERT INTO institution (kind, name, status) VALUES ('platform', 'Org Alpha', 'active'), ('platform', 'Org Beta', 'active') RETURNING id"
         )
         org_a, org_b = [row[0] for row in cur.fetchall()]
 
