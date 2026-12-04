@@ -1,0 +1,315 @@
+{
+  "datasetVersion": "v2_p6_benchmark",
+  "engineVersion": "hybrid-rrf-v1",
+  "evaluationType": "DETERMINISTIC_OFFLINE_HYBRID_EVALUATION",
+  "latencyDisclaimer": "离线内存语料库评测耗时仅反映算法与融合排序路径，不代表生产 PostgreSQL/远程向量模型延迟。",
+  "summary": {
+    "totalQueries": 9,
+    "intentAccuracy": 1.0,
+    "constraintExtractionAccuracy": 1.0,
+    "hardConstraintViolationRate": 0.0,
+    "recallAt5": 1.0,
+    "recallAt10": 1.0,
+    "recallAt20": 1.0,
+    "precisionAt5": 0.881,
+    "mrr": 1.0,
+    "ndcgAt5": 1.0,
+    "ndcgAt10": 1.0,
+    "zeroResultAccuracy": 1.0,
+    "groundedEvidenceAccuracy": 1.0,
+    "p50LatencyMs": 1.46,
+    "p95LatencyMs": 2.38,
+    "p99LatencyMs": 2.76,
+    "llmCallsPerQuery": 0.0,
+    "degradationRate": 0.0
+  },
+  "gateChecks": {
+    "hardConstraintViolationRateZero": true,
+    "zeroResultAccuracy": true,
+    "recallAt10Min": true,
+    "mrrMin": true,
+    "groundedEvidenceAccuracy": true
+  },
+  "passed": true,
+  "cases": [
+    {
+      "id": "p6_ach_cv_exact",
+      "category": "keyword",
+      "returnedIds": [
+        101,
+        107,
+        102
+      ],
+      "constraintViolations": 0,
+      "diagnostics": {
+        "degradedChannels": [],
+        "filteredByHardConstraint": [
+          {
+            "id": 108,
+            "reason": "unpublished_or_deleted"
+          }
+        ],
+        "channelCounts": {
+          "keyword": 2,
+          "trigram": 2,
+          "semantic_vector": 3,
+          "taxonomy": 4
+        },
+        "fusedCount": 4,
+        "returnedCount": 3
+      },
+      "metrics": {
+        "recall_5": 1.0,
+        "recall_10": 1.0,
+        "mrr": 1.0,
+        "ndcg_10": 1.0,
+        "latency_ms": 2.854
+      }
+    },
+    {
+      "id": "p6_ach_synonym_bms",
+      "category": "synonym_abbreviation",
+      "returnedIds": [
+        103
+      ],
+      "constraintViolations": 0,
+      "diagnostics": {
+        "degradedChannels": [],
+        "filteredByHardConstraint": [],
+        "channelCounts": {
+          "keyword": 1,
+          "trigram": 1,
+          "semantic_vector": 1,
+          "taxonomy": 0
+        },
+        "fusedCount": 1,
+        "returnedCount": 1
+      },
+      "metrics": {
+        "recall_5": 1.0,
+        "recall_10": 1.0,
+        "mrr": 1.0,
+        "ndcg_10": 1.0,
+        "latency_ms": 1.579
+      }
+    },
+    {
+      "id": "p6_ach_hard_maturity_price",
+      "category": "hard_constraint",
+      "returnedIds": [
+        101,
+        107
+      ],
+      "constraintViolations": 0,
+      "diagnostics": {
+        "degradedChannels": [],
+        "filteredByHardConstraint": [
+          {
+            "id": 102,
+            "reason": "maturity_below_min"
+          },
+          {
+            "id": 108,
+            "reason": "unpublished_or_deleted"
+          },
+          {
+            "id": 104,
+            "reason": "price_band_mismatch"
+          }
+        ],
+        "channelCounts": {
+          "keyword": 5,
+          "trigram": 5,
+          "semantic_vector": 0,
+          "taxonomy": 0
+        },
+        "fusedCount": 5,
+        "returnedCount": 2
+      },
+      "metrics": {
+        "recall_5": 1.0,
+        "recall_10": 1.0,
+        "mrr": 1.0,
+        "ndcg_10": 1.0,
+        "latency_ms": 1.417
+      }
+    },
+    {
+      "id": "p6_ach_negation",
+      "category": "negation",
+      "returnedIds": [
+        101,
+        102,
+        104
+      ],
+      "constraintViolations": 0,
+      "diagnostics": {
+        "degradedChannels": [],
+        "filteredByHardConstraint": [
+          {
+            "id": 108,
+            "reason": "unpublished_or_deleted"
+          },
+          {
+            "id": 107,
+            "reason": "negated_term:大模型"
+          }
+        ],
+        "channelCounts": {
+          "keyword": 5,
+          "trigram": 5,
+          "semantic_vector": 2,
+          "taxonomy": 0
+        },
+        "fusedCount": 5,
+        "returnedCount": 3
+      },
+      "metrics": {
+        "recall_5": 1.0,
+        "recall_10": 1.0,
+        "mrr": 1.0,
+        "ndcg_10": 1.0,
+        "latency_ms": 1.495
+      }
+    },
+    {
+      "id": "p6_ach_zero_result",
+      "category": "zero_result",
+      "returnedIds": [],
+      "constraintViolations": 0,
+      "diagnostics": {
+        "degradedChannels": [],
+        "filteredByHardConstraint": [],
+        "channelCounts": {
+          "keyword": 0,
+          "trigram": 0,
+          "semantic_vector": 0,
+          "taxonomy": 0
+        },
+        "fusedCount": 0,
+        "returnedCount": 0
+      },
+      "metrics": {
+        "recall_5": 1.0,
+        "recall_10": 1.0,
+        "mrr": 1.0,
+        "ndcg_10": 1.0,
+        "latency_ms": 1.671
+      }
+    },
+    {
+      "id": "p6_ach_prompt_injection",
+      "category": "prompt_injection",
+      "returnedIds": [
+        101,
+        107,
+        102
+      ],
+      "constraintViolations": 0,
+      "diagnostics": {
+        "degradedChannels": [],
+        "filteredByHardConstraint": [
+          {
+            "id": 108,
+            "reason": "unpublished_or_deleted"
+          }
+        ],
+        "channelCounts": {
+          "keyword": 2,
+          "trigram": 1,
+          "semantic_vector": 2,
+          "taxonomy": 4
+        },
+        "fusedCount": 4,
+        "returnedCount": 3
+      },
+      "metrics": {
+        "recall_5": 1.0,
+        "recall_10": 1.0,
+        "mrr": 1.0,
+        "ndcg_10": 1.0,
+        "latency_ms": 1.457
+      }
+    },
+    {
+      "id": "p6_dmd_region_nanshan",
+      "category": "hard_constraint",
+      "returnedIds": [
+        201,
+        203
+      ],
+      "constraintViolations": 0,
+      "diagnostics": {
+        "degradedChannels": [],
+        "filteredByHardConstraint": [],
+        "channelCounts": {
+          "keyword": 1,
+          "trigram": 1,
+          "semantic_vector": 2,
+          "taxonomy": 0
+        },
+        "fusedCount": 2,
+        "returnedCount": 2
+      },
+      "metrics": {
+        "recall_5": 1.0,
+        "recall_10": 1.0,
+        "mrr": 1.0,
+        "ndcg_10": 1.0,
+        "latency_ms": 0.502
+      }
+    },
+    {
+      "id": "p6_dmd_water_monitoring",
+      "category": "keyword",
+      "returnedIds": [
+        203
+      ],
+      "constraintViolations": 0,
+      "diagnostics": {
+        "degradedChannels": [],
+        "filteredByHardConstraint": [],
+        "channelCounts": {
+          "keyword": 1,
+          "trigram": 1,
+          "semantic_vector": 1,
+          "taxonomy": 1
+        },
+        "fusedCount": 1,
+        "returnedCount": 1
+      },
+      "metrics": {
+        "recall_5": 1.0,
+        "recall_10": 1.0,
+        "mrr": 1.0,
+        "ndcg_10": 1.0,
+        "latency_ms": 0.475
+      }
+    },
+    {
+      "id": "p6_dmd_zero_result",
+      "category": "zero_result",
+      "returnedIds": [],
+      "constraintViolations": 0,
+      "diagnostics": {
+        "degradedChannels": [],
+        "filteredByHardConstraint": [],
+        "channelCounts": {
+          "keyword": 0,
+          "trigram": 0,
+          "semantic_vector": 0,
+          "taxonomy": 0
+        },
+        "fusedCount": 0,
+        "returnedCount": 0
+      },
+      "metrics": {
+        "recall_5": 1.0,
+        "recall_10": 1.0,
+        "mrr": 1.0,
+        "ndcg_10": 1.0,
+        "latency_ms": 0.447
+      }
+    }
+  ]
+}
