@@ -128,7 +128,8 @@ def transfer_workflow_env(migrated_db, monkeypatch):
                 "coop_id": coop_id,
             }
     finally:
-        pool.closeall()
+        if not getattr(pool, "closed", False):
+            pool.closeall()
 
 
 def test_full_transfer_closed_loop_end_to_end(transfer_workflow_env):
