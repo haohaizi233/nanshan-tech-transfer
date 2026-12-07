@@ -1,0 +1,274 @@
+{
+  "generatedAt": "2026-12-07T17:04:43.991Z",
+  "experiment": "E_kg_table_perf_1_zoom",
+  "beforeNodeCount": 221286,
+  "afterNodeCount": 234588,
+  "beforeCategories": {
+    "other": {
+      "count": 189268,
+      "selfBytes": 10772840
+    },
+    "detached_dom": {
+      "count": 471,
+      "selfBytes": 58544
+    },
+    "event_listener": {
+      "count": 827,
+      "selfBytes": 686620
+    },
+    "dom_or_blink": {
+      "count": 18258,
+      "selfBytes": 2063108
+    },
+    "vue_runtime": {
+      "count": 3,
+      "selfBytes": 80
+    },
+    "canvas": {
+      "count": 34,
+      "selfBytes": 8720
+    },
+    "g6_object": {
+      "count": 1,
+      "selfBytes": 20
+    },
+    "closure": {
+      "count": 12424,
+      "selfBytes": 369288
+    }
+  },
+  "afterCategories": {
+    "other": {
+      "count": 201855,
+      "selfBytes": 12692409
+    },
+    "detached_dom": {
+      "count": 523,
+      "selfBytes": 69136
+    },
+    "event_listener": {
+      "count": 917,
+      "selfBytes": 689404
+    },
+    "dom_or_blink": {
+      "count": 18681,
+      "selfBytes": 2141644
+    },
+    "vue_runtime": {
+      "count": 3,
+      "selfBytes": 80
+    },
+    "canvas": {
+      "count": 74,
+      "selfBytes": 36528
+    },
+    "g6_object": {
+      "count": 1,
+      "selfBytes": 20
+    },
+    "closure": {
+      "count": 12534,
+      "selfBytes": 372408
+    }
+  },
+  "top20Growing": [
+    {
+      "category": "other",
+      "name": "system / WeakArrayList",
+      "beforeCount": 313,
+      "afterCount": 769,
+      "countDelta": 456,
+      "selfBytesDelta": 44452
+    },
+    {
+      "category": "other",
+      "name": "Object",
+      "beforeCount": 3642,
+      "afterCount": 3984,
+      "countDelta": 342,
+      "selfBytesDelta": 8360
+    },
+    {
+      "category": "other",
+      "name": "system / ProtectedFixedArray",
+      "beforeCount": 117,
+      "afterCount": 380,
+      "countDelta": 263,
+      "selfBytesDelta": 3796
+    },
+    {
+      "category": "other",
+      "name": "system / SharedFunctionInfoWrapper",
+      "beforeCount": 116,
+      "afterCount": 379,
+      "countDelta": 263,
+      "selfBytesDelta": 2104
+    },
+    {
+      "category": "other",
+      "name": "Array",
+      "beforeCount": 1847,
+      "afterCount": 2061,
+      "countDelta": 214,
+      "selfBytesDelta": 3424
+    },
+    {
+      "category": "closure",
+      "name": "(unnamed)",
+      "beforeCount": 1068,
+      "afterCount": 1178,
+      "countDelta": 110,
+      "selfBytesDelta": 3120
+    },
+    {
+      "category": "dom_or_blink",
+      "name": "blink::UniqueElementData",
+      "beforeCount": 434,
+      "afterCount": 504,
+      "countDelta": 70,
+      "selfBytesDelta": 7840
+    },
+    {
+      "category": "other",
+      "name": "Attr",
+      "beforeCount": 16,
+      "afterCount": 78,
+      "countDelta": 62,
+      "selfBytesDelta": 3800
+    },
+    {
+      "category": "dom_or_blink",
+      "name": "Text",
+      "beforeCount": 228,
+      "afterCount": 273,
+      "countDelta": 45,
+      "selfBytesDelta": 1672
+    },
+    {
+      "category": "dom_or_blink",
+      "name": "blink::NetworkResourcesData::ResourceData",
+      "beforeCount": 34,
+      "afterCount": 74,
+      "countDelta": 40,
+      "selfBytesDelta": 11840
+    },
+    {
+      "category": "other",
+      "name": "PerformanceResourceTiming",
+      "beforeCount": 33,
+      "afterCount": 73,
+      "countDelta": 40,
+      "selfBytesDelta": 5760
+    },
+    {
+      "category": "dom_or_blink",
+      "name": "blink::CSSValueList",
+      "beforeCount": 152,
+      "afterCount": 192,
+      "countDelta": 40,
+      "selfBytesDelta": 1920
+    },
+    {
+      "category": "dom_or_blink",
+      "name": "blink::TextRecord",
+      "beforeCount": 3,
+      "afterCount": 33,
+      "countDelta": 30,
+      "selfBytesDelta": 4320
+    },
+    {
+      "category": "dom_or_blink",
+      "name": "blink::NodeRareData",
+      "beforeCount": 184,
+      "afterCount": 214,
+      "countDelta": 30,
+      "selfBytesDelta": 1520
+    },
+    {
+      "category": "event_listener",
+      "name": "V8EventListener",
+      "beforeCount": 199,
+      "afterCount": 229,
+      "countDelta": 30,
+      "selfBytesDelta": 1200
+    },
+    {
+      "category": "event_listener",
+      "name": "EventListener",
+      "beforeCount": 200,
+      "afterCount": 230,
+      "countDelta": 30,
+      "selfBytesDelta": 960
+    },
+    {
+      "category": "dom_or_blink",
+      "name": "blink::NodeRareData::DataFieldWrapper<gfx::Vector2dF>",
+      "beforeCount": 150,
+      "afterCount": 180,
+      "countDelta": 30,
+      "selfBytesDelta": 720
+    },
+    {
+      "category": "event_listener",
+      "name": "blink::RegisteredEventListener",
+      "beforeCount": 200,
+      "afterCount": 230,
+      "countDelta": 30,
+      "selfBytesDelta": 480
+    },
+    {
+      "category": "other",
+      "name": "NamedNodeMap",
+      "beforeCount": 8,
+      "afterCount": 36,
+      "countDelta": 28,
+      "selfBytesDelta": 1008
+    },
+    {
+      "category": "other",
+      "name": "NodeList",
+      "beforeCount": 8,
+      "afterCount": 36,
+      "countDelta": 28,
+      "selfBytesDelta": 1008
+    }
+  ],
+  "retainerPaths": [
+    {
+      "target": "native:blink::UniqueElementData",
+      "paths": [
+        "(no strong path found within maxDepth)"
+      ]
+    },
+    {
+      "target": "string:Text",
+      "paths": [
+        "(element:[8]) synthetic:(GC roots) -> (internal:36) synthetic:(Eternal handles) -> (hidden:(GC roots)) native:system / FunctionTemplateInfo -> string:Text"
+      ]
+    },
+    {
+      "target": "native:blink::NetworkResourcesData::ResourceData",
+      "paths": [
+        "(no strong path found within maxDepth)"
+      ]
+    },
+    {
+      "target": "native:blink::CSSValueList",
+      "paths": [
+        "(element:[10]) synthetic:(GC roots) -> (internal:11 / DevTools console) synthetic:(Global handles) -> (element:[7]) native:<canvas width=\"798\" height=\"570\" tabindex=\"1\" style=\"width: 798px; height: 570px; grid-area: 1 / 1 / 2 / 2; outline: none; pointer-events: none;\"> -> (element:[2]) native:blink::UniqueElementData -> (element:[1]) native:blink::ImmutableCSSPropertyValueSet -> native:blink::CSSValueList"
+      ]
+    },
+    {
+      "target": "native:blink::TextRecord",
+      "paths": [
+        "(element:[10]) synthetic:(GC roots) -> (internal:27 / DevTools console) synthetic:(Global handles) -> (internal:4 / part of key (<h1 data-v-bb1896e6=\"\"> @404373) -> value (blink::SoftNavigationPaintAttributionTracker::NodeState @39728) pair in WeakMap (table @51556)) native:<h1 data-v-bb1896e6=\"\"> -> (element:[1]) native:blink::SoftNavigationPaintAttributionTracker::NodeState -> (element:[1]) native:blink::SoftNavigationContext -> (element:[3]) native:blink::LargestContentfulPaintCalculator -> native:blink::TextRecord"
+      ]
+    },
+    {
+      "target": "native:blink::NodeRareData",
+      "paths": [
+        "(element:[10]) synthetic:(GC roots) -> (internal:25 / DevTools console) synthetic:(Global handles) -> (element:[8]) native:<h1 data-v-bb1896e6=\"\"> -> (element:[8]) native:<div data-v-bb1896e6=\"\"> -> (element:[10]) native:<span data-v-bb1896e6=\"\" class=\"heading-icon\" aria-hidden=\"true\"> -> native:blink::NodeRareData"
+      ]
+    }
+  ]
+}
