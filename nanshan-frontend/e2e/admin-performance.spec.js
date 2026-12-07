@@ -29,14 +29,14 @@ test('admin navigation hot permission cache, KeepAlive filter preservation, rapi
     ['需求管理', /\/admin\/requirements$/],
     ['机构管理', /\/admin\/institutions$/],
     ['用户管理', /\/admin\/users$/],
-    ['AI推荐管理', /\/admin\/ai\//],
+    ['AI推荐管理', /\/admin\/ai\/overview$/, 'AI 推荐管理'],
     ['系统管理', /\/admin\/system\//],
     ['成果管理', /\/admin\/achievements$/],
   ]
-  for (const [label, urlRegex] of menus) {
+  for (const [label, urlRegex, heading = label] of menus) {
     await page.locator('.sidebar .menu-item', { hasText: label }).click()
     await expect(page).toHaveURL(urlRegex)
-    await expect(page.getByRole('heading', { name: label })).toBeVisible()
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
   }
   expect(permissionCalls - callsAfterLogin).toBe(0)
 

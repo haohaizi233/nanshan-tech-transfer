@@ -52,6 +52,7 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
   let lastCenterId = null
   let lastLodCompact = null
   let disposed = false
+  let requestedInteraction = {}
   let lastInteractionState = {
     selectedNodeId: null,
     selectedEdgeId: null,
@@ -62,13 +63,14 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
   const currentLayout = ref('force')
   const isReady = ref(false)
 
-  function applyZoomLod({ force = false } = {}) {
-    if (!graph || !isReady.value || graph.destroyed || disposed) return
+  async function applyZoomLod({ force = false } = {}) {
+    const g = graph
+    if (!g || !isReady.value || g.destroyed || disposed) return
     try {
-      const data = graph.getData?.() || {}
+      const data = g.getData?.() || {}
       const nodes = data.nodes || []
       const edges = data.edges || []
-      const zoom = typeof graph.getZoom === 'function' ? Number(graph.getZoom() || 1) : 1
+      const zoom = typeof g.getZoom === 'function' ? Number(g.getZoom() || 1) : 1
       const compact = (zoom < 0.65 && nodes.length > 30) || nodes.length > 220
       if (!force && compact === lastLodCompact) return
       lastLodCompact = compact
@@ -85,8 +87,8 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
         },
       }))
       if (nextNodes.length || nextEdges.length) {
-        graph.updateData?.({ nodes: nextNodes, edges: nextEdges })
-        graph.draw?.()
+        g.updateData?.({ nodes: nextNodes, edges: nextEdges })
+        await g.draw?.()
       }
     } catch {
       // LOD 仅属视觉优化，销毁竞态下静默跳过
@@ -217,13 +219,13 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
       resizeObserver.observe(el)
     }
 
-    isReady.value = true
     return graph
   }
 
   const scheduler = createSerialRenderScheduler(async (task, isStale) => {
     const g = ensureGraph()
     if (!g || disposed || g.destroyed || isStale()) return
+    isReady.value = false
     try {
       if (task.kind === 'data') {
         const nodes = task.data?.nodes || []
@@ -246,7 +248,8 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
         await g.render()
         if (disposed || g.destroyed || graph !== g || isStale()) return
         recordGraphRender()
-        applyZoomLod({ force: largeGraph })
+        isReady.value = true
+        await applyZoomLod({ force: largeGraph })
       } else if (task.kind === 'layout') {
         const data = g.getData?.() || {}
         const largeGraph = (data.nodes?.length || 0) > 150 || (data.edges?.length || 0) > 400
@@ -255,7 +258,11 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
         await g.layout()
         if (disposed || g.destroyed || graph !== g || isStale()) return
         await g.fitView()
+        if (disposed || g.destroyed || graph !== g || isStale()) return
+        isReady.value = true
+        await applyZoomLod()
       }
+      if (!isStale()) await applyInteractionState(requestedInteraction)
     } catch (err) {
       if (!disposed && !g.destroyed && callbacks.onRenderError) {
         callbacks.onRenderError(err)
@@ -273,10 +280,13 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
     })
   }
 
-  function applyInteractionState({ selectedNodeId = null, selectedEdgeId = null, highlightNodeIds = [], highlightEdgeIds = [] } = {}) {
-    if (!graph || !isReady.value || graph.destroyed || disposed) return
+  async function applyInteractionState(state = {}) {
+    requestedInteraction = state
+    const g = graph
+    if (!g || !isReady.value || g.destroyed || disposed) return
+    const { selectedNodeId = null, selectedEdgeId = null, highlightNodeIds = [], highlightEdgeIds = [] } = state
     try {
-      const data = graph.getData?.() || {}
+      const data = g.getData?.() || {}
       const allNodeIds = (data.nodes || []).map((n) => n.id)
       const allEdgeIds = (data.edges || []).map((e) => e.id)
       const { updates, changedCount, nextState } = computeInteractionStateDelta(
@@ -286,10 +296,7 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
       )
       lastInteractionState = nextState
       if (changedCount === 0) return
-      if (typeof graph.setElementState === 'function') {
-        graph.setElementState(updates, false)
-      }
-      graph.draw?.()
+      await g.setElementState?.(updates, false)
     } catch {
       // 交互态增量更新失败时不影响画布主流程
     }
