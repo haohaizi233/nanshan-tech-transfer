@@ -440,15 +440,15 @@ export async function api(path, {
   signal,
   guestOn401 = false,
   skipErrorToast = false,
+  dedupe = true,
 } = {}) {
   const url = buildUrl(path, params)
 
   const isGet = method.toUpperCase() === 'GET'
 
   // GET 去重：同 URL 在途请求共享一次。
-  // 仅对未传 signal 的 GET 去重，避免与 useAbortable 的取消语义冲突
-  // （带 signal 的调用自行管理生命周期，不参与共享）。
-  if (isGet && !signal) {
+  // 仅对未传 signal 且启用 dedupe 的 GET 去重，避免与 useAbortable / adminQueryCache 的取消或失效语义冲突。
+  if (isGet && !signal && dedupe) {
     const reqGen = getSessionGeneration()
     const cacheKey = JSON.stringify([reqGen, getSessionIdentity(), url.pathname, url.search])
     const existing = inflightGets.get(cacheKey)

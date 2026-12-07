@@ -158,8 +158,14 @@ function attachConsumerSignal(flight, consumerSignal) {
     if (released) return
     released = true
     flight.consumers = Math.max(0, flight.consumers - 1)
-    if (flight.consumers === 0 && flight.abortController) {
-      flight.abortController.abort()
+    if (flight.consumers === 0) {
+      flight.aborted = true
+      if (inflightQueries.get(flight.key) === flight) {
+        inflightQueries.delete(flight.key)
+      }
+      if (flight.abortController) {
+        flight.abortController.abort()
+      }
     }
   }
 
@@ -222,7 +228,11 @@ export async function fetchCachedQuery(
     }
     const existingFlight = inflightQueries.get(key)
     if (existingFlight) {
-      if (isFlightStillValid(existingFlight.meta)) {
+      if (
+        !existingFlight.aborted &&
+        !existingFlight.abortController?.signal?.aborted &&
+        isFlightStillValid(existingFlight.meta)
+      ) {
         return attachConsumerSignal(existingFlight, signal)
       }
       inflightQueries.delete(key)
@@ -230,12 +240,20 @@ export async function fetchCachedQuery(
 
     const meta = captureValidityMeta(normalizedTags)
     if (inflightQueries.size >= MAX_INFLIGHT) {
-      return api(path, { params, signal, skipErrorToast }).then((data) => {
-        if (!isFlightStillValid(meta)) {
-          throw new StaleQueryError('exceeded max inflight and invalidated')
+      return api(path, { params, signal, skipErrorToast, dedupe: false }).then(
+        (data) => {
+          if (!isFlightStillValid(meta)) {
+            throw new StaleQueryError('exceeded max inflight and invalidated')
+          }
+          return data
+        },
+        (err) => {
+          if (!isFlightStillValid(meta)) {
+            throw new StaleQueryError('exceeded max inflight error invalidated')
+          }
+          throw err
         }
-        return data
-      })
+      )
     }
 
     const flightId = ++nextFlightId
@@ -247,11 +265,12 @@ export async function fetchCachedQuery(
       path,
       meta,
       consumers: 0,
+      aborted: false,
       abortController: ac,
       promise: null,
     }
 
-    const promise = api(path, { params, signal: ac?.signal, skipErrorToast })
+    const promise = api(path, { params, signal: ac?.signal, skipErrorToast, dedupe: false })
       .then((data) => {
         if (!isFlightStillValid(meta)) {
           throw new StaleQueryError('query invalidated before completion')
@@ -288,12 +307,19 @@ export async function fetchCachedQuery(
   }
 
   if (!force && existing) {
+    const cacheMeta = captureValidityMeta(normalizedTags)
     if (now >= existing.hardExpiresAt) {
       evictEntry(key)
     } else if (now < existing.expiresAt) {
+      if (!isFlightStillValid(cacheMeta)) {
+        throw new StaleQueryError('cache hit invalidated by session/authz change')
+      }
       touchEntry(key, existing)
       return existing.data
     } else if (staleWhileRevalidate) {
+      if (!isFlightStillValid(cacheMeta)) {
+        throw new StaleQueryError('swr cache hit invalidated by session/authz change')
+      }
       void revalidate().catch(() => {})
       return existing.data
     }

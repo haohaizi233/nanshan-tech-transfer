@@ -314,3 +314,116 @@ test('P9-R2: clearQueryCache, session/authz reset, shared consumer abort, MAX_IN
   assert.equal(isStaleQueryError(results[24]), true, 'MAX_INFLIGHT fallback must also reject stale response')
   clearQueryCache()
 })
+
+test('P9-R3 P0-A: MAX_INFLIGHT fallback does not coalesce stale A with B across client.js, and aborted flights are not reused', async () => {
+  clearQueryCache()
+  saveSession('tok-p0a', { id: 31, userNo: 'U31' }, 'ref-31')
+
+  // Helper: fill 24 in-flight queries
+  const setup24Pending = () => {
+    const fillerResolvers = []
+    globalThis.fetch = async () =>
+      await new Promise((resolve) => {
+        fillerResolvers.push(() => resolve(new Response(JSON.stringify({ code: 0, data: { filler: true } }), { status: 200 })))
+      })
+    const fillerPromises = []
+    for (let i = 0; i < 24; i += 1) {
+      fillerPromises.push(fetchCachedQuery(`/admin/r3-fill-${i}`, { tags: ['r3-fill'] }).catch((e) => e))
+    }
+    return { fillerPromises, fillerResolvers }
+  }
+
+  // Case 1: 24 pending + 25th fallback A -> invalidate -> B triggers NEW fetch; out-of-order (B resolves first, A resolves second)
+  const { fillerPromises, fillerResolvers } = setup24Pending()
+  await new Promise((r) => setTimeout(r, 10))
+
+  let targetFetchCount = 0
+  const targetResolvers = []
+  globalThis.fetch = async () => {
+    targetFetchCount += 1
+    const seq = targetFetchCount
+    return await new Promise((resolve, reject) => {
+      targetResolvers.push({ seq, resolve, reject })
+    })
+  }
+
+  const reqA = fetchCachedQuery('/admin/r3-target', { tags: ['r3-target'], ttlMs: 30_000 }).catch((e) => e)
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(targetFetchCount, 1, 'fallback request A should execute fetch #1')
+
+  invalidateQueryTags(['r3-target'])
+  const reqB = fetchCachedQuery('/admin/r3-target', { tags: ['r3-target'], ttlMs: 30_000 })
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(targetFetchCount, 2, 'request B after invalidation must NOT reuse fallback A via client.js inflightGets')
+
+  // B resolves first with fresh v2, A resolves second with stale v1
+  targetResolvers[1].resolve(new Response(JSON.stringify({ code: 0, data: { version: 2 } }), { status: 200 }))
+  targetResolvers[0].resolve(new Response(JSON.stringify({ code: 0, data: { version: 1 } }), { status: 200 }))
+  const [resA, resB] = await Promise.all([reqA, reqB])
+  assert.equal(isStaleQueryError(resA), true, 'late fallback A must reject with StaleQueryError')
+  assert.equal(resB.version, 2, 'request B must receive fresh v2')
+
+  // Case 2: fallback A fails after invalidation, B succeeds -> observer only sees B
+  invalidateQueryTags(['r3-target'])
+  const reqA2 = fetchCachedQuery('/admin/r3-target', { tags: ['r3-target'], ttlMs: 30_000 }).catch((e) => e)
+  await new Promise((r) => setTimeout(r, 10))
+  invalidateQueryTags(['r3-target'])
+  const reqB2 = fetchCachedQuery('/admin/r3-target', { tags: ['r3-target'], ttlMs: 30_000 })
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(targetFetchCount, 4)
+  targetResolvers[2].resolve(new Response(JSON.stringify({ code: 500, message: 'err' }), { status: 500 }))
+  targetResolvers[3].resolve(new Response(JSON.stringify({ code: 0, data: { version: 3 } }), { status: 200 }))
+  const [resA2, resB2] = await Promise.all([reqA2, reqB2])
+  assert.equal(isStaleQueryError(resA2), true, 'stale fallback error must be converted to StaleQueryError')
+  assert.equal(resB2.version, 3)
+
+  // Case 3: session switch & permission change during fallback request
+  const reqA3 = fetchCachedQuery('/admin/r3-target', { tags: ['r3-target'], force: true }).catch((e) => e)
+  await new Promise((r) => setTimeout(r, 10))
+  saveSession('tok-p0a-2', { id: 32, userNo: 'U32' }, 'ref-32')
+  targetResolvers[4].resolve(new Response(JSON.stringify({ code: 0, data: { leaked: true } }), { status: 200 }))
+  assert.equal(isStaleQueryError(await reqA3), true, 'fallback response across session switch must be rejected')
+
+  const reqA4 = fetchCachedQuery('/admin/r3-target', { tags: ['r3-target'], force: true }).catch((e) => e)
+  await new Promise((r) => setTimeout(r, 10))
+  window.dispatchEvent(new CustomEvent('nanshan-admin-authz-changed', { detail: { epoch: 99 } }))
+  targetResolvers[5].resolve(new Response(JSON.stringify({ code: 0, data: { leakedPerm: true } }), { status: 200 }))
+  assert.equal(isStaleQueryError(await reqA4), true, 'fallback response across authz epoch change must be rejected')
+
+  fillerResolvers.forEach((r) => r())
+  await Promise.all(fillerPromises)
+  clearQueryCache()
+
+  // Case 4: All consumers of shared flight abort -> new subscriber must trigger fresh network call
+  let sharedHits = 0
+  const sharedResolvers = []
+  globalThis.fetch = async (_url, opts) => {
+    sharedHits += 1
+    const seq = sharedHits
+    return await new Promise((resolve, reject) => {
+      if (opts?.signal) {
+        opts.signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true })
+      }
+      sharedResolvers.push({ seq, resolve })
+    })
+  }
+  const ac1 = new AbortController()
+  const ac2 = new AbortController()
+  const sub1 = fetchCachedQuery('/admin/r3-shared', { signal: ac1.signal, tags: ['r3-shared'] }).catch((e) => e)
+  const sub2 = fetchCachedQuery('/admin/r3-shared', { signal: ac2.signal, tags: ['r3-shared'] }).catch((e) => e)
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(sharedHits, 1)
+  ac1.abort()
+  ac2.abort()
+  const [e1, e2] = await Promise.all([sub1, sub2])
+  assert.equal(e1.name, 'AbortError')
+  assert.equal(e2.name, 'AbortError')
+
+  const sub3 = fetchCachedQuery('/admin/r3-shared', { tags: ['r3-shared'] })
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(sharedHits, 2, 'new subscriber after all consumers aborted must start a fresh network request')
+  sharedResolvers[1].resolve(new Response(JSON.stringify({ code: 0, data: { fresh: true } }), { status: 200 }))
+  const res3 = await sub3
+  assert.equal(res3.fresh, true)
+  clearQueryCache()
+})
