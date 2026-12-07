@@ -4,7 +4,11 @@ import { useRouter } from 'vue-router'
 
 import { api } from '../../api/client'
 import { createQueryObserver } from '../../api/adminQueryCache'
+import TrendChart from '../../components/charts/TrendChart.vue'
 import { actionLabel } from '../../utils/auditLabels.js'
+import { adaptTrendData } from '../../utils/charts/chartDataAdapter.js'
+import { formatDateRange } from '../../utils/charts/chartFormatters.js'
+import { CHART_COLORS } from '../../utils/charts/chartTheme.js'
 
 const router = useRouter()
 
@@ -196,6 +200,8 @@ const requirementDonut = computed(() =>
 )
 
 const trendDays = ref(7)
+const activeTrendDays = ref(7)
+let trendReqSeq = 0
 const trendObserver = createQueryObserver('/admin/dashboard/trend', {
   ttlMs: 30_000,
   hardTtlMs: 180_000,
@@ -207,97 +213,63 @@ const trendLoading = trendObserver.loading
 const trendError = computed(() => trendObserver.error.value?.message || '')
 
 const loadTrend = async () => {
+  const targetDays = trendDays.value
+  const seq = ++trendReqSeq
   try {
-    await trendObserver.refetch({ paramsOverride: { days: trendDays.value } })
+    const res = await trendObserver.refetch({ paramsOverride: { days: targetDays } })
+    if (seq === trendReqSeq && res) {
+      activeTrendDays.value = Number(res.days || targetDays)
+    }
   } catch {
     // trendError 已由 observer 响应式维护
   }
 }
 
 watch(trendDays, () => {
-  loadTrend()
+  void loadTrend()
 })
 
-const trendLabels = computed(() => trend.value?.labels ?? [])
-
-const trendMax = computed(() => {
-  const values = [
-    ...(trend.value?.users ?? []),
-    ...(trend.value?.achievements ?? []),
-    ...(trend.value?.demands ?? [])
-  ]
-
-  return Math.ceil(Math.max(10, ...values) / 10) * 10
+const trendDateRangeText = computed(() => {
+  const dr = trend.value?.dateRange
+  if (dr?.start && dr?.end) {
+    return formatDateRange(dr.start, dr.end)
+  }
+  const dates = trend.value?.dates
+  if (Array.isArray(dates) && dates.length > 0) {
+    return formatDateRange(dates[0], dates[dates.length - 1])
+  }
+  return ''
 })
 
-const yLabels = computed(() =>
-  [1, 0.75, 0.5, 0.25, 0].map((rate) => Math.round(trendMax.value * rate))
-)
-
-const labelGap = computed(() => Math.max(1, Math.ceil(trendLabels.value.length / 12)))
-
-const labelStepX = computed(() =>
-  trendLabels.value.length > 1 ? 450 / (trendLabels.value.length - 1) : 0
-)
-
-const createPointList = (values) => {
-  if (!values.length) {
-    return []
-  }
-
-  const step = values.length > 1 ? 450 / (values.length - 1) : 0
-
-  return values.map((value, index) => ({
-    x: 52 + step * index,
-    y: 188 - (value / trendMax.value) * 168,
-    value
-  }))
-}
-
-// 使用单调三次样条插值（Fritsch–Carlson）生成光滑曲线，避免数据陡降时出现下冲过零
-const createSmoothPath = (values) => {
-  const points = createPointList(values)
-  const n = points.length
-  if (n < 2) {
-    return ''
-  }
-
-  const slopes = []
-  for (let i = 0; i < n - 1; i += 1) {
-    const dx = points[i + 1].x - points[i].x
-    slopes.push(dx === 0 ? 0 : (points[i + 1].y - points[i].y) / dx)
-  }
-
-  const tangents = new Array(n).fill(0)
-  tangents[0] = slopes[0]
-  tangents[n - 1] = slopes[n - 2]
-  for (let i = 1; i < n - 1; i += 1) {
-    if (slopes[i - 1] * slopes[i] <= 0) {
-      tangents[i] = 0
-    } else {
-      tangents[i] = (2 * slopes[i - 1] * slopes[i]) / (slopes[i - 1] + slopes[i])
-    }
-  }
-
-  let path = `M ${points[0].x.toFixed(2)},${points[0].y.toFixed(2)}`
-  for (let i = 0; i < n - 1; i += 1) {
-    const dx = (points[i + 1].x - points[i].x) / 3
-    const cp1x = points[i].x + dx
-    const cp1y = points[i].y + tangents[i] * dx
-    const cp2x = points[i + 1].x - dx
-    const cp2y = points[i + 1].y - tangents[i + 1] * dx
-    path += ` C ${cp1x.toFixed(2)},${cp1y.toFixed(2)} ${cp2x.toFixed(2)},${cp2y.toFixed(2)} ${points[i + 1].x.toFixed(2)},${points[i + 1].y.toFixed(2)}`
-  }
-
-  return path
-}
-
-const userPath = computed(() => createSmoothPath(trend.value?.users ?? []))
-const achievementPath = computed(() => createSmoothPath(trend.value?.achievements ?? []))
-const requirementPath = computed(() => createSmoothPath(trend.value?.demands ?? []))
-const userCircles = computed(() => createPointList(trend.value?.users ?? []))
-const achievementCircles = computed(() => createPointList(trend.value?.achievements ?? []))
-const requirementCircles = computed(() => createPointList(trend.value?.demands ?? []))
+const adaptedDashboardTrend = computed(() => adaptTrendData({
+  labels: trend.value?.labels ?? [],
+  dates: trend.value?.dates ?? [],
+  dataStatus: trend.value ? 'ok' : 'empty',
+  series: [
+    {
+      key: 'users',
+      name: '新增用户',
+      color: CHART_COLORS.primary,
+      data: trend.value?.users ?? [],
+      isPrimary: true,
+      unit: '人',
+    },
+    {
+      key: 'achievements',
+      name: '新增成果',
+      color: CHART_COLORS.success,
+      data: trend.value?.achievements ?? [],
+      unit: '项',
+    },
+    {
+      key: 'demands',
+      name: '新增需求',
+      color: CHART_COLORS.warning,
+      data: trend.value?.demands ?? [],
+      unit: '项',
+    },
+  ],
+}))
 
 const todoItems = ref([])
 const todoLoading = ref(false)
@@ -492,14 +464,20 @@ onMounted(() => {
       <div class="panel trend-panel">
         <div class="panel-header">
           <div class="panel-title">
-            近{{ trendDays }}日数据趋势
+            近{{ activeTrendDays }}日数据趋势
 
-            <span class="info">
+            <span
+              class="info"
+              title="按业务自然日统计新增用户、新增成果与新增需求"
+            >
               i
             </span>
           </div>
 
-          <select v-model="trendDays">
+          <select
+            v-model="trendDays"
+            aria-label="首页趋势时间窗口"
+          >
             <option :value="7">
               近7日
             </option>
@@ -514,202 +492,20 @@ onMounted(() => {
           </select>
         </div>
 
-        <div
-          v-if="trendLoading"
-          class="panel-state"
-        >
-          加载中…
-        </div>
-
-        <div
-          v-else-if="trendError"
-          class="panel-state error"
-        >
-          <span>{{ trendError }}</span>
-
-          <button
-            type="button"
-            @click="loadTrend"
-          >
-            重试
-          </button>
-        </div>
-
-        <template v-else>
-          <div class="chart-legend">
-            <span>
-              <i class="legend-dot blue"></i>
-              新增用户
-            </span>
-
-            <span>
-              <i class="legend-dot green"></i>
-              新增成果
-            </span>
-
-            <span>
-              <i class="legend-dot orange"></i>
-              新增需求
-            </span>
-          </div>
-
-          <svg
-            class="trend-chart"
-            viewBox="0 0 540 230"
-            preserveAspectRatio="none"
-          >
-            <g
-              stroke="#edf1f5"
-              stroke-width="1"
-            >
-              <line
-                x1="52"
-                y1="20"
-                x2="502"
-                y2="20"
-              />
-
-              <line
-                x1="52"
-                y1="62"
-                x2="502"
-                y2="62"
-              />
-
-              <line
-                x1="52"
-                y1="104"
-                x2="502"
-                y2="104"
-              />
-
-              <line
-                x1="52"
-                y1="146"
-                x2="502"
-                y2="146"
-              />
-
-              <line
-                x1="52"
-                y1="188"
-                x2="502"
-                y2="188"
-              />
-            </g>
-
-            <g
-              class="chart-axis"
-              font-size="11"
-            >
-              <text x="15" y="24">
-                {{ yLabels[0] }}
-              </text>
-
-              <text x="15" y="66">
-                {{ yLabels[1] }}
-              </text>
-
-              <text x="15" y="108">
-                {{ yLabels[2] }}
-              </text>
-
-              <text x="15" y="150">
-                {{ yLabels[3] }}
-              </text>
-
-              <text x="15" y="192">
-                {{ yLabels[4] }}
-              </text>
-            </g>
-
-            <path
-              :d="userPath"
-              fill="none"
-              stroke="#2f80f7"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-
-            <path
-              :d="achievementPath"
-              fill="none"
-              stroke="#2bc39f"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-
-            <path
-              :d="requirementPath"
-              fill="none"
-              stroke="#f7a42f"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-
-            <g
-              fill="#ffffff"
-              stroke="#2f80f7"
-              stroke-width="2"
-            >
-              <circle
-                v-for="point in userCircles"
-                :key="`user-${point.x}`"
-                :cx="point.x"
-                :cy="point.y"
-                r="3"
-              />
-            </g>
-
-            <g
-              fill="#ffffff"
-              stroke="#2bc39f"
-              stroke-width="2"
-            >
-              <circle
-                v-for="point in achievementCircles"
-                :key="`achievement-${point.x}`"
-                :cx="point.x"
-                :cy="point.y"
-                r="3"
-              />
-            </g>
-
-            <g
-              fill="#ffffff"
-              stroke="#f7a42f"
-              stroke-width="2"
-            >
-              <circle
-                v-for="point in requirementCircles"
-                :key="`requirement-${point.x}`"
-                :cx="point.x"
-                :cy="point.y"
-                r="3"
-              />
-            </g>
-
-            <g class="chart-axis">
-              <template
-                v-for="(label, index) in trendLabels"
-                :key="`label-${index}`"
-              >
-                <text
-                  v-if="index % labelGap === 0"
-                  :x="52 + labelStepX * index"
-                  y="217"
-                  text-anchor="middle"
-                  font-size="10"
-                >
-                  {{ label }}
-                </text>
-              </template>
-            </g>
-          </svg>
-        </template>
+        <TrendChart
+          class="overview-trend-body"
+          :adapted="adaptedDashboardTrend"
+          :loading="trendLoading"
+          :error="trendError"
+          :window-days="activeTrendDays"
+          :height="220"
+          :date-range-text="trendDateRangeText"
+          empty-title="当前统计周期暂无新增记录"
+          empty-description="平台产生新增用户、成果或需求后，将自动展示趋势变化。"
+          zero-summary-text="新增总量：0"
+          @retry="loadTrend"
+          @refresh="loadTrend"
+        />
       </div>
 
       <div class="panel distribution-panel">
@@ -1275,10 +1071,18 @@ onMounted(() => {
   margin-top: 13px;
 }
 
-.trend-panel,
+.trend-panel {
+  min-height: 314px;
+  padding: 18px;
+}
+
 .distribution-panel {
   height: 314px;
   padding: 18px;
+}
+
+.overview-trend-body {
+  margin-top: 10px;
 }
 
 .panel-header {
@@ -1314,56 +1118,7 @@ onMounted(() => {
   color: #687487;
 }
 
-.chart-legend {
-  display: flex;
-  gap: 24px;
-
-  margin-top: 16px;
-
-  color: #657285;
-
-  font-size: 11px;
-}
-
-.chart-legend span {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.legend-dot {
-  display: inline-block;
-
-  width: 7px;
-  height: 7px;
-
-  border-radius: 50%;
-}
-
-.legend-dot.blue {
-  background: #2f80f7;
-}
-
-.legend-dot.green {
-  background: #2bc39f;
-}
-
-.legend-dot.orange {
-  background: #f7a42f;
-}
-
-.trend-chart {
-  display: block;
-
-  width: 100%;
-  height: 218px;
-
-  margin-top: 6px;
-}
-
-.chart-axis {
-  fill: #7f8a98;
-}
+/* 首页趋势图已迁移至公共 TrendChart 组件 */
 
 .more-button {
   padding: 5px 3px;

@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     HOST: str = "0.0.0.0"
     PORT: int = 8787
+    BUSINESS_TIMEZONE: str = "Asia/Shanghai"
 
     # ── 宿主与身份（staging/production 禁止 local/mock）─────
     HOST_MODE: str = "local"
@@ -394,7 +395,7 @@ class Settings(BaseSettings):
             raise ValueError("SMS limits must be positive")
         return value
 
-    @field_validator("SMS_BUSINESS_TIMEZONE")
+    @field_validator("SMS_BUSINESS_TIMEZONE", "BUSINESS_TIMEZONE")
     @classmethod
     def _validate_sms_timezone(cls, value):
         from zoneinfo import ZoneInfo

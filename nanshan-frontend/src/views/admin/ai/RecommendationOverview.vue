@@ -1,226 +1,293 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useAbortable } from '../../../api/useAbortable'
+import ChartPanel from '../../../components/charts/ChartPanel.vue'
+import FunnelChart from '../../../components/charts/FunnelChart.vue'
+import TrendChart from '../../../components/charts/TrendChart.vue'
+import { adaptFunnelData, adaptTrendData } from '../../../utils/charts/chartDataAdapter.js'
+import {
+  formatDateRange,
+  formatDateTime,
+  formatMs,
+  formatNumber,
+  formatRate,
+} from '../../../utils/charts/chartFormatters.js'
+import { CHART_COLORS } from '../../../utils/charts/chartTheme.js'
 
-const { runBatch } = useAbortable()
+const { createChannel } = useAbortable({ abortOnDeactivate: true })
+const overviewChannel = createChannel('ai-overview')
+const funnelChannel = createChannel('ai-funnel')
 
 const days = ref(7)
+const activeWindowDays = ref(7)
 const overview = ref(null)
 const funnel = ref(null)
 const loading = ref(false)
+const funnelLoading = ref(false)
 const errorMsg = ref('')
-
-const fmtRate = (v) => (v === null || v === undefined ? '暂无数据' : `${(Number(v) * 100).toFixed(1)}%`)
-const fmtMs = (v) => (v === null || v === undefined ? '暂无数据' : `${Math.round(Number(v))} ms`)
-const fmtNum = (v) => (v === null || v === undefined ? '暂无数据' : Number(v).toLocaleString())
-const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 19) : '未检测')
+const funnelErrorMsg = ref('')
+let activeLoadSeq = 0
 
 const loadOverview = async () => {
+  const targetDays = days.value
+  const loadSeq = ++activeLoadSeq
   loading.value = true
+  funnelLoading.value = true
   errorMsg.value = ''
+  funnelErrorMsg.value = ''
+
   try {
-    await runBatch(async (req) => {
-      const [data, fun] = await Promise.all([
-        req('/admin/ai/overview', { params: { days: days.value } }),
-        req('/admin/ai/funnel', { params: { days: days.value } })
-      ])
-      if (data === null || fun === null) return
-      overview.value = data
-      funnel.value = fun
-    })
-  } catch (err) {
-    errorMsg.value = err.message || 'AI 推荐概览加载失败'
+    const [ovRes, funRes] = await Promise.all([
+      overviewChannel.runDetailed('/admin/ai/overview', { params: { days: targetDays } }),
+      funnelChannel.runDetailed('/admin/ai/funnel', { params: { days: targetDays } }),
+    ])
+
+    if (loadSeq !== activeLoadSeq) return
+
+    if (ovRes.status === 'ok' && ovRes.data) {
+      overview.value = ovRes.data
+      activeWindowDays.value = Number(ovRes.data.windowDays || targetDays)
+      errorMsg.value = ovRes.data.dataStatus === 'unavailable'
+        ? (ovRes.data.unavailableReason === 'table_missing' ? '统计数据源尚未初始化' : '推荐统计查询失败')
+        : ''
+    } else if (ovRes.status === 'error' || ovRes.status === 'timeout') {
+      errorMsg.value = ovRes.error?.message || 'AI 推荐概览加载失败'
+    }
+
+    if (funRes.status === 'ok' && funRes.data) {
+      funnel.value = funRes.data
+    } else if (funRes.status === 'error' || funRes.status === 'timeout') {
+      funnelErrorMsg.value = funRes.error?.message || '转化漏斗加载失败'
+    }
   } finally {
-    loading.value = false
+    if (loadSeq === activeLoadSeq) {
+      loading.value = false
+      funnelLoading.value = false
+    }
   }
 }
 
-watch(days, loadOverview)
-onMounted(loadOverview)
-
-const metrics = computed(() => overview.value?.metrics || {})
-const trends = computed(() => overview.value?.trends || { labels: [], requests: [], completed: [], withResults: [], failed: [] })
-
-const trendMax = computed(() => {
-  const all = [
-    ...(trends.value.requests || []),
-    ...(trends.value.completed || []),
-    ...(trends.value.withResults || []),
-    ...(trends.value.failed || [])
-  ]
-  return Math.ceil(Math.max(10, ...all) / 10) * 10
+watch(days, () => {
+  void loadOverview()
+})
+onMounted(() => {
+  void loadOverview()
 })
 
-const yLabels = computed(() => [1, 0.75, 0.5, 0.25, 0].map((r) => Math.round(trendMax.value * r)))
-const labelGap = computed(() => Math.max(1, Math.ceil((trends.value.labels || []).length / 12)))
-const labelStepX = computed(() => ((trends.value.labels || []).length > 1 ? 450 / (trends.value.labels.length - 1) : 0))
+const metrics = computed(() => overview.value?.metrics || {})
+const trends = computed(
+  () => overview.value?.trends || { labels: [], dates: [], requests: [], completed: [], withResults: [], failed: [] },
+)
 
-const createPointList = (values) => {
-  if (!values || !values.length) return []
-  const step = values.length > 1 ? 450 / (values.length - 1) : 0
-  return values.map((v, i) => ({
-    x: 52 + step * i,
-    y: 188 - (v / trendMax.value) * 168,
-    value: v
-  }))
-}
+const dateRangeText = computed(() => {
+  const dr = overview.value?.dateRange
+  if (dr?.start && dr?.end) {
+    return formatDateRange(dr.start, dr.end)
+  }
+  const dates = trends.value?.dates
+  if (Array.isArray(dates) && dates.length > 0) {
+    return formatDateRange(dates[0], dates[dates.length - 1])
+  }
+  return ''
+})
 
-const createSmoothPath = (values) => {
-  const pts = createPointList(values)
-  const n = pts.length
-  if (n < 2) return ''
-  const slopes = []
-  for (let i = 0; i < n - 1; i += 1) {
-    const dx = pts[i + 1].x - pts[i].x
-    slopes.push(dx === 0 ? 0 : (pts[i + 1].y - pts[i].y) / dx)
-  }
-  const tangents = new Array(n).fill(0)
-  tangents[0] = slopes[0]
-  tangents[n - 1] = slopes[n - 2]
-  for (let i = 1; i < n - 1; i += 1) {
-    tangents[i] = slopes[i - 1] * slopes[i] <= 0 ? 0 : (2 * slopes[i - 1] * slopes[i]) / (slopes[i - 1] + slopes[i])
-  }
-  let d = `M ${pts[0].x.toFixed(2)},${pts[0].y.toFixed(2)}`
-  for (let i = 0; i < n - 1; i += 1) {
-    const dx = (pts[i + 1].x - pts[i].x) / 3
-    d += ` C ${(pts[i].x + dx).toFixed(2)},${(pts[i].y + tangents[i] * dx).toFixed(2)} ${(pts[i + 1].x - dx).toFixed(2)},${(pts[i + 1].y - tangents[i + 1] * dx).toFixed(2)} ${pts[i + 1].x.toFixed(2)},${pts[i + 1].y.toFixed(2)}`
-  }
-  return d
-}
+const lastUpdatedText = computed(() => formatDateTime(overview.value?.updatedAt))
 
-const requestPath = computed(() => createSmoothPath(trends.value.requests))
-const completedPath = computed(() => createSmoothPath(trends.value.completed))
-const withResultsPath = computed(() => createSmoothPath(trends.value.withResults))
-const failedPath = computed(() => createSmoothPath(trends.value.failed))
+const trendSubtitle = computed(() => {
+  const tz = overview.value?.timezone || 'Asia/Shanghai'
+  return `统计口径：按推荐请求创建日期（${tz}）统计同群体执行结果`
+})
+
+const adaptedTrend = computed(() => adaptTrendData({
+  labels: trends.value.labels || [],
+  dates: trends.value.dates || [],
+  dataStatus: overview.value?.dataStatus || 'ok',
+  unavailableReason: overview.value?.unavailableReason || '',
+  series: [
+    {
+      key: 'requests',
+      name: '总请求',
+      color: CHART_COLORS.primary,
+      data: trends.value.requests || [],
+      isPrimary: true,
+      unit: '次',
+    },
+    {
+      key: 'completed',
+      name: '执行完成',
+      color: CHART_COLORS.success,
+      data: trends.value.completed || [],
+      unit: '次',
+    },
+    {
+      key: 'withResults',
+      name: '返回结果',
+      color: CHART_COLORS.warning,
+      data: trends.value.withResults || [],
+      unit: '次',
+    },
+    {
+      key: 'failed',
+      name: '失败/超时',
+      color: CHART_COLORS.danger,
+      data: trends.value.failed || [],
+      dashed: true,
+      unit: '次',
+    },
+  ],
+}))
+
+const adaptedFunnel = computed(() => adaptFunnelData(funnel.value))
+
+const zeroSummaryText = computed(() => `请求量：${formatNumber(metrics.value.requestCount ?? 0)}`)
 </script>
 
 <template>
   <div class="ai-overview">
     <div class="toolbar">
       <div class="meta-text">
-        <span>统计更新时间：{{ overview?.updatedAt ? fmtTime(overview.updatedAt) : '未检测' }}</span>
-        <span>样本量：{{ fmtNum(metrics.requestCount) }} 次推荐请求</span>
+        <span>统计更新时间：{{ lastUpdatedText }}</span>
+        <span>样本量：{{ formatNumber(metrics.requestCount) }} 次推荐请求</span>
       </div>
       <div class="toolbar-actions">
-        <select v-model="days" class="window-select">
+        <select
+          v-model="days"
+          class="window-select"
+          aria-label="统计时间窗口"
+        >
           <option :value="7">最近 7 天</option>
           <option :value="30">最近 30 天</option>
           <option :value="90">最近 90 天</option>
         </select>
-        <button type="button" class="primary-btn" :disabled="loading" @click="loadOverview">
+        <button
+          type="button"
+          class="primary-btn"
+          :disabled="loading"
+          @click="loadOverview"
+        >
           {{ loading ? '刷新中…' : '刷新' }}
         </button>
       </div>
     </div>
 
-    <div v-if="errorMsg" class="error-banner">
+    <div
+      v-if="errorMsg && !overview"
+      class="error-banner"
+    >
       <span>{{ errorMsg }}</span>
-      <button type="button" @click="loadOverview">重试</button>
+      <button
+        type="button"
+        @click="loadOverview"
+      >
+        重试
+      </button>
     </div>
 
     <section class="kpi-grid">
       <div class="kpi-card">
         <div class="kpi-label">AI 推荐请求量</div>
-        <div class="kpi-value">{{ fmtNum(metrics.requestCount) }}</div>
-        <div class="kpi-sub">统计窗口内持久化的 AI 请求数</div>
+        <div class="kpi-value">{{ formatNumber(metrics.requestCount) }}</div>
+        <div class="kpi-sub">近 {{ activeWindowDays }} 天持久化的 AI 请求数</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">推荐成功率</div>
-        <div class="kpi-value">{{ fmtRate(metrics.successRate) }}</div>
-        <div class="kpi-sub">已完成 {{ fmtNum(metrics.completedCount) }} / 请求 {{ fmtNum(metrics.requestCount) }}</div>
+        <div class="kpi-value">{{ formatRate(metrics.successRate) }}</div>
+        <div class="kpi-sub">
+          已完成 {{ formatNumber(metrics.completedCount) }} / 请求 {{ formatNumber(metrics.requestCount) }}
+        </div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">有结果请求占比</div>
-        <div class="kpi-value">{{ fmtRate(metrics.withResultsRate) }}</div>
+        <div class="kpi-value">{{ formatRate(metrics.withResultsRate) }}</div>
         <div class="kpi-sub">至少返回 1 条卡片 / 已完成请求</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">请求点击率</div>
-        <div class="kpi-value">{{ fmtRate(metrics.requestClickRate) }}</div>
-        <div class="kpi-sub">曝光点击率：{{ fmtRate(metrics.impressionClickRate) }}（待接入曝光事件）</div>
+        <div class="kpi-value">{{ formatRate(metrics.requestClickRate) }}</div>
+        <div class="kpi-sub">曝光点击率：{{ formatRate(metrics.impressionClickRate) }}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">合作对接申请率</div>
-        <div class="kpi-value muted">{{ fmtRate(metrics.cooperationRate) }}</div>
+        <div
+          class="kpi-value"
+          :class="{ muted: metrics.cooperationRate === null || metrics.cooperationRate === undefined }"
+        >
+          {{ formatRate(metrics.cooperationRate, { uncollected: metrics.cooperationRate === null || metrics.cooperationRate === undefined }) }}
+        </div>
         <div class="kpi-sub">需归因闭环采集（Batch C）</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">P95 响应耗时</div>
-        <div class="kpi-value">{{ fmtMs(metrics.p95LatencyMs) }}</div>
-        <div class="kpi-sub">平均耗时：{{ fmtMs(metrics.avgLatencyMs) }}</div>
+        <div class="kpi-value">{{ formatMs(metrics.p95LatencyMs) }}</div>
+        <div class="kpi-sub">平均耗时：{{ formatMs(metrics.avgLatencyMs) }}</div>
       </div>
     </section>
 
-    <section class="panel">
-      <div class="panel-head">
-        <h2>近 {{ days }} 日推荐趋势</h2>
-        <div class="legend">
-          <span><i class="dot blue"></i>总请求</span>
-          <span><i class="dot green"></i>执行完成</span>
-          <span><i class="dot amber"></i>返回结果</span>
-          <span><i class="dot red"></i>失败/超时</span>
-        </div>
-      </div>
+    <ChartPanel
+      :title="`近 ${activeWindowDays} 日推荐趋势`"
+      :subtitle="trendSubtitle"
+      :date-range-text="dateRangeText"
+    >
+      <template #actions>
+        <span
+          v-if="overview?.dataQuality === 'inconsistent'"
+          class="quality-badge"
+        >
+          数据一致性异常
+        </span>
+      </template>
 
-      <svg class="trend-svg" viewBox="0 0 540 230" preserveAspectRatio="none">
-        <g stroke="#edf1f5" stroke-width="1">
-          <line x1="52" y1="20" x2="502" y2="20" />
-          <line x1="52" y1="62" x2="502" y2="62" />
-          <line x1="52" y1="104" x2="502" y2="104" />
-          <line x1="52" y1="146" x2="502" y2="146" />
-          <line x1="52" y1="188" x2="502" y2="188" />
-        </g>
-        <g class="axis" font-size="11">
-          <text x="15" y="24">{{ yLabels[0] }}</text>
-          <text x="15" y="66">{{ yLabels[1] }}</text>
-          <text x="15" y="108">{{ yLabels[2] }}</text>
-          <text x="15" y="150">{{ yLabels[3] }}</text>
-          <text x="15" y="192">{{ yLabels[4] }}</text>
-        </g>
-        <path v-if="requestPath" :d="requestPath" fill="none" stroke="#2f80f7" stroke-width="2" stroke-linecap="round" />
-        <path v-if="completedPath" :d="completedPath" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" />
-        <path v-if="withResultsPath" :d="withResultsPath" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" />
-        <path v-if="failedPath" :d="failedPath" fill="none" stroke="#ef4444" stroke-width="2" stroke-linecap="round" />
-        <g class="axis">
-          <template v-for="(label, idx) in trends.labels" :key="label + idx">
-            <text v-if="idx % labelGap === 0" :x="52 + labelStepX * idx" y="217" text-anchor="middle" font-size="10">
-              {{ label }}
-            </text>
-          </template>
-        </g>
-      </svg>
-    </section>
+      <TrendChart
+        :adapted="adaptedTrend"
+        :loading="loading"
+        :error="errorMsg"
+        :window-days="activeWindowDays"
+        :date-range-text="dateRangeText"
+        :last-updated-text="lastUpdatedText"
+        :zero-summary-text="zeroSummaryText"
+        empty-title="当前统计周期暂无推荐请求"
+        empty-description="系统产生真实 AI 推荐请求后，将自动展示趋势数据。"
+        @retry="loadOverview"
+        @refresh="loadOverview"
+      />
+    </ChartPanel>
 
-    <section class="panel" v-if="funnel?.stages?.length">
-      <div class="panel-head">
-        <h2>推荐转化漏斗（同口径请求群体）</h2>
-      </div>
-      <div class="funnel-row">
-        <div v-for="st in funnel.stages" :key="st.key" class="funnel-step">
-          <span class="f-label">{{ st.label }}</span>
-          <strong class="f-val">{{ st.collected ? fmtNum(st.count) : '尚未采集' }}</strong>
-        </div>
-      </div>
-      <p v-if="funnel.dataStatus === 'ok'">
-        独立行为量（{{ funnel.attributionWindowDays }} 天归因窗口）
-        · 曝光 {{ fmtNum(funnel.rawCounts.impressions) }}
-        · 点击 {{ fmtNum(funnel.rawCounts.clicks) }}
-        · 合作 {{ fmtNum(funnel.rawCounts.cooperations) }}
-      </p>
-    </section>
+    <ChartPanel
+      title="推荐转化漏斗（同口径请求群体）"
+      subtitle="按同一推荐请求群体依次追踪转化与流失，未采集阶段不折算为 0% 转化率"
+      :date-range-text="dateRangeText"
+    >
+      <FunnelChart
+        :adapted="adaptedFunnel"
+        :loading="funnelLoading"
+        :error="funnelErrorMsg"
+        :date-range-text="dateRangeText"
+        @retry="loadOverview"
+        @refresh="loadOverview"
+      />
+    </ChartPanel>
 
     <section class="panel runtime-bar">
       <div class="panel-head">
         <h2>AI 运行态快照</h2>
       </div>
       <div class="runtime-chips">
-        <span class="r-chip" :class="overview?.runtime?.readiness?.aiChatReady ? 'ok' : 'warn'">
+        <span
+          class="r-chip"
+          :class="overview?.runtime?.readiness?.aiChatReady ? 'ok' : 'warn'"
+        >
           AI 对话就绪：{{ overview?.runtime?.readiness?.aiChatReady ? '是' : '未就绪' }}
         </span>
-        <span class="r-chip" :class="overview?.runtime?.agentReachable ? 'ok' : 'warn'">
+        <span
+          class="r-chip"
+          :class="overview?.runtime?.agentReachable ? 'ok' : 'warn'"
+        >
           Agent 可达：{{ overview?.runtime?.agentReachable ? '正常' : '不可达' }}
         </span>
-        <span class="r-chip" :class="overview?.runtime?.chatWorkerAlive ? 'ok' : 'warn'">
+        <span
+          class="r-chip"
+          :class="overview?.runtime?.chatWorkerAlive ? 'ok' : 'warn'"
+        >
           Chat Worker：{{ overview?.runtime?.chatWorkerAlive ? '存活' : '离线' }}
         </span>
         <span class="r-chip">可用执行槽位：{{ overview?.runtime?.executionSlotsAvailable ?? 0 }}</span>
@@ -241,6 +308,7 @@ const failedPath = computed(() => createSmoothPath(trends.value.failed))
 
 .meta-text {
   display: flex;
+  flex-wrap: wrap;
   gap: 18px;
   color: #64748b;
   font-size: 13px;
@@ -254,7 +322,7 @@ const failedPath = computed(() => createSmoothPath(trends.value.failed))
 .window-select {
   padding: 7px 12px;
   border: 1px solid #dbe2ec;
-  border-radius: 7px;
+  border-radius: 8px;
   background: #ffffff;
   color: #1e293b;
   font-size: 13px;
@@ -263,7 +331,7 @@ const failedPath = computed(() => createSmoothPath(trends.value.failed))
 .primary-btn {
   padding: 7px 16px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: #1677ff;
   color: #ffffff;
   font-size: 13px;
@@ -272,13 +340,23 @@ const failedPath = computed(() => createSmoothPath(trends.value.failed))
 .error-banner {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   margin-bottom: 16px;
   padding: 10px 16px;
   border: 1px solid #fecdd3;
-  border-radius: 8px;
+  border-radius: 10px;
   background: #fff1f2;
   color: #be123c;
   font-size: 13px;
+}
+
+.error-banner button {
+  padding: 4px 12px;
+  border: 1px solid #fda4af;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #be123c;
+  font-size: 12.5px;
 }
 
 .kpi-grid {
@@ -306,16 +384,28 @@ const failedPath = computed(() => createSmoothPath(trends.value.failed))
   color: #0f172a;
   font-size: 22px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .kpi-value.muted {
-  color: #94a3b8;
+  color: #64748b;
   font-size: 17px;
+  font-weight: 600;
 }
 
 .kpi-sub {
-  color: #94a3b8;
+  color: #64748b;
   font-size: 12px;
+}
+
+.quality-badge {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  color: #be123c;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .panel {
@@ -341,35 +431,6 @@ const failedPath = computed(() => createSmoothPath(trends.value.failed))
   color: #1e293b;
 }
 
-.legend {
-  display: flex;
-  gap: 14px;
-  font-size: 12.5px;
-  color: #475569;
-}
-
-.dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-right: 5px;
-  border-radius: 50%;
-}
-
-.dot.blue { background: #2f80f7; }
-.dot.green { background: #10b981; }
-.dot.amber { background: #f59e0b; }
-.dot.red { background: #ef4444; }
-
-.trend-svg {
-  width: 100%;
-  height: 230px;
-}
-
-.axis {
-  fill: #94a3b8;
-}
-
 .runtime-chips {
   display: flex;
   flex-wrap: wrap;
@@ -387,20 +448,6 @@ const failedPath = computed(() => createSmoothPath(trends.value.failed))
 
 .r-chip.ok { background: #ecfdf5; color: #059669; }
 .r-chip.warn { background: #fffbeb; color: #d97706; }
-
-.funnel-row {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-}
-.funnel-step {
-  padding: 12px 14px;
-  border: 1px solid #e8eef5;
-  border-radius: 8px;
-  background: #f8fafc;
-}
-.f-label { display: block; color: #64748b; font-size: 12px; margin-bottom: 6px; }
-.f-val { color: #0f172a; font-size: 18px; }
 
 @media (max-width: 1180px) {
   .kpi-grid {

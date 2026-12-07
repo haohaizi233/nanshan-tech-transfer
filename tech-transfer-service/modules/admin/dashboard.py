@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from db import get_cursor
 from modules.admin.scope import (
@@ -261,63 +261,90 @@ def dashboard_todos(limit: int = 20, *, get_cursor_fn=get_cursor) -> dict:
 
 
 def dashboard_trend(days, *, get_cursor_fn=get_cursor) -> dict:
-    """GET /admin/dashboard/trend?days= —— 近 N 日每日新增（用户/成果/需求），无数据补 0。"""
+    """GET /admin/dashboard/trend?days= —— 近 N 日每日新增（用户/成果/需求），按配置业务时区自然日聚合。"""
+    from zoneinfo import ZoneInfo
+
+    from config import settings
+
     try:
         days = int(days)
     except (ValueError, TypeError):
         days = 7
     days = max(1, min(90, days))
 
+    try:
+        tz = ZoneInfo(settings.BUSINESS_TIMEZONE)
+    except Exception:
+        tz = ZoneInfo("Asia/Shanghai")
+    tz_name = getattr(tz, "key", None) or settings.BUSINESS_TIMEZONE
+
+    today = datetime.now(UTC).astimezone(tz).date()
+    start_date = today - timedelta(days=days - 1)
+    window_start_utc = datetime.combine(start_date, datetime.min.time(), tzinfo=tz).astimezone(UTC)
+
+    def _collect_counts(rows) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for row in rows or []:
+            key = str(row.get("day") or "")
+            if key:
+                counts[key] = counts.get(key, 0) + int(row.get("c") or 0)
+        return counts
+
     with get_cursor_fn() as cur:
         cur.execute(
             """
-            SELECT to_char(created_at AT TIME ZONE 'Asia/Shanghai', 'MM-DD') AS day,
+            SELECT to_char(created_at AT TIME ZONE %s, 'YYYY-MM-DD') AS day,
                    COUNT(*) AS c
             FROM app_user
-            WHERE created_at >= CURRENT_TIMESTAMP - make_interval(days => %s)
+            WHERE created_at >= %s
                   AND deleted_at IS NULL
             GROUP BY 1
             """,
-            (days - 1,),
+            (tz_name, window_start_utc),
         )
-        users = {row["day"]: int(row["c"]) for row in (cur.fetchall() or [])}
+        users = _collect_counts(cur.fetchall())
         cur.execute(
             """
-            SELECT to_char(created_at AT TIME ZONE 'Asia/Shanghai', 'MM-DD') AS day,
+            SELECT to_char(created_at AT TIME ZONE %s, 'YYYY-MM-DD') AS day,
                    COUNT(*) AS c
             FROM achievement
-            WHERE created_at >= CURRENT_TIMESTAMP - make_interval(days => %s)
+            WHERE created_at >= %s
                   AND deleted_at IS NULL
             GROUP BY 1
             """,
-            (days - 1,),
+            (tz_name, window_start_utc),
         )
-        achievements = {row["day"]: int(row["c"]) for row in (cur.fetchall() or [])}
+        achievements = _collect_counts(cur.fetchall())
         cur.execute(
             """
-            SELECT to_char(created_at AT TIME ZONE 'Asia/Shanghai', 'MM-DD') AS day,
+            SELECT to_char(created_at AT TIME ZONE %s, 'YYYY-MM-DD') AS day,
                    COUNT(*) AS c
             FROM demand
-            WHERE created_at >= CURRENT_TIMESTAMP - make_interval(days => %s)
+            WHERE created_at >= %s
                   AND deleted_at IS NULL
             GROUP BY 1
             """,
-            (days - 1,),
+            (tz_name, window_start_utc),
         )
-        demands = {row["day"]: int(row["c"]) for row in (cur.fetchall() or [])}
+        demands = _collect_counts(cur.fetchall())
 
-    today = datetime.now(timezone(timedelta(hours=8))).date()
-    labels, users_seq, ach_seq, dmd_seq = [], [], [], []
-    for i in range(days - 1, -1, -1):
-        day = today - timedelta(days=i)
-        key = day.strftime("%m-%d")
-        labels.append(key)
-        users_seq.append(users.get(key, 0))
-        ach_seq.append(achievements.get(key, 0))
-        dmd_seq.append(demands.get(key, 0))
+    labels, dates, users_seq, ach_seq, dmd_seq = [], [], [], [], []
+    for i in range(days):
+        day = start_date + timedelta(days=i)
+        full_key = day.strftime("%Y-%m-%d")
+        short_key = day.strftime("%m-%d")
+        labels.append(short_key)
+        dates.append(full_key)
+        users_seq.append(users.get(full_key, users.get(short_key, 0)))
+        ach_seq.append(achievements.get(full_key, achievements.get(short_key, 0)))
+        dmd_seq.append(demands.get(full_key, demands.get(short_key, 0)))
+
     return {
         "days": days,
+        "timezone": tz_name,
+        "dateRange": {"start": dates[0], "end": dates[-1]} if dates else None,
         "labels": labels,
+        "dates": dates,
         "users": users_seq,
         "achievements": ach_seq,
         "demands": dmd_seq,

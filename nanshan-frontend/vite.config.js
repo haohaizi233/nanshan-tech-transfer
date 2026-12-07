@@ -13,6 +13,19 @@ export default defineConfig({
   },
   build: {
     manifest: true,
+    rolldownOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/echarts') || id.includes('node_modules/zrender')) {
+            return 'charts-vendor'
+          }
+          if (id.includes('node_modules/@antv/g6')) {
+            return 'kg-vendor'
+          }
+          return undefined
+        },
+      },
+    },
   },
   server: {
     port: 5273,
