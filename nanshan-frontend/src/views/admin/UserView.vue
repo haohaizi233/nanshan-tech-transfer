@@ -8,6 +8,8 @@ import {
 
 import { api } from '../../api/client'
 import { alertDialog, confirmDialog, promptDialog } from '../../utils/appDialog.js'
+
+defineOptions({ name: 'UserView' })
 import { useAbortable } from '../../api/useAbortable'
 import { useAuthStore } from '../../stores/auth.js'
 import { reconcileAdminRow } from '../../utils/adminRowRefresh.js'

@@ -754,7 +754,6 @@ def notification_summary(scope: dict | None = None) -> dict:
     return _notification_summary_impl(
         scope,
         get_cursor_fn=get_cursor,
-        dashboard_summary_fn=dashboard_summary,
     )
 
 

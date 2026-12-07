@@ -2,7 +2,7 @@
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client'
-import { adminPermissionContext, canAdmin, clearAdminAccess, invalidateAdminAccess, refreshAdminAccess } from '../utils/adminAccess'
+import { adminPermissionContext, canAdmin, clearAdminAccess, ensureAdminAccess, invalidateAdminAccess, refreshAdminAccess } from '../utils/adminAccess'
 import { PERMISSION_STATES, canAccessAdminPath, firstAccessibleAdminPath } from '../utils/adminPermissions'
 
 import AdminSidebar from '../components/layout/AdminSidebar.vue'
@@ -26,24 +26,72 @@ const pageHeadings = {
   logs: { icon: 11, title: '操作日志', description: '按时间、人员和操作类型查询审计记录' },
 }
 const heading = computed(() => pageHeadings[route.name])
+const KEEP_ALIVE_NAMES = [
+  'AchievementView',
+  'RequirementView',
+  'InstitutionView',
+  'UserView',
+  'CooperationView',
+  'CapitalView',
+]
+const NOTIFICATION_POLL_MS = 20_000
 const notification = ref({ total: 0, categories: {} })
 let notificationTimer = null
 let permissionsTimer = null
 let notificationInFlight = false
+let notificationSeq = 0
+let notificationFailStreak = 0
+
+const stopNotificationPolling = () => {
+  if (notificationTimer) {
+    clearTimeout(notificationTimer)
+    notificationTimer = null
+  }
+}
+
+const scheduleNotificationPoll = () => {
+  stopNotificationPolling()
+  if (typeof document !== 'undefined' && document.hidden) return
+  const delay = notificationFailStreak > 0
+    ? Math.min(60_000, NOTIFICATION_POLL_MS * (2 ** Math.min(2, notificationFailStreak)))
+    : NOTIFICATION_POLL_MS
+  notificationTimer = setTimeout(() => {
+    notificationTimer = null
+    void refreshNotification().finally(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        scheduleNotificationPoll()
+      }
+    })
+  }, delay)
+}
+
 const refreshNotification = async () => {
   if (notificationInFlight || (!canAdmin('business.read') && !adminPermissionContext.value.legacyOrganization)) return
   notificationInFlight = true
-  try { notification.value = await api('/admin/notifications/summary') } catch (e) { console.warn('[admin notification]', e) }
-  finally { notificationInFlight = false }
+  const seq = ++notificationSeq
+  try {
+    const next = await api('/admin/notifications/summary', { skipErrorToast: true })
+    if (seq !== notificationSeq) return
+    notificationFailStreak = 0
+    if (JSON.stringify(next) !== JSON.stringify(notification.value)) {
+      notification.value = next
+    }
+  } catch (e) {
+    notificationFailStreak += 1
+    console.warn('[admin notification]', e)
+  } finally {
+    notificationInFlight = false
+  }
 }
 
-// tab 隐藏时暂停轮询，可见时恢复并立即刷新一次，避免后台空跑与无效请求
+// tab 隐藏时暂停轮询，可见时恢复并按需刷新，避免后台空跑与无效请求
 const handleVisibility = () => {
   if (document.hidden) {
-    if (notificationTimer) { clearInterval(notificationTimer); notificationTimer = null }
+    stopNotificationPolling()
   } else {
-    refreshAdminAccess()
-    if (!notificationTimer) { refreshNotification(); notificationTimer = setInterval(refreshNotification, 5000) }
+    void ensureAdminAccess()
+    void refreshNotification()
+    scheduleNotificationPoll()
   }
 }
 
@@ -68,18 +116,24 @@ watch(adminPermissionContext, (context) => {
   }
 })
 
+const onNotificationRefreshEvent = () => {
+  void refreshNotification()
+}
+
 onMounted(() => {
-  refreshNotification()
-  notificationTimer = setInterval(refreshNotification, 5000)
+  void refreshNotification()
+  scheduleNotificationPoll()
   document.addEventListener('visibilitychange', handleVisibility)
   window.addEventListener('nanshan-admin-permissions-denied', refreshPermissions)
+  window.addEventListener('nanshan-admin-notification-refresh', onNotificationRefreshEvent)
   window.addEventListener('storage', onAuthorizationStorage)
-  permissionsTimer = setInterval(() => { if (!document.hidden) refreshAdminAccess() }, 30000)
+  permissionsTimer = setInterval(() => { if (!document.hidden) void ensureAdminAccess() }, 30000)
 })
 onUnmounted(() => {
-  clearInterval(notificationTimer); notificationTimer = null
+  stopNotificationPolling()
   document.removeEventListener('visibilitychange', handleVisibility)
   window.removeEventListener('nanshan-admin-permissions-denied', refreshPermissions)
+  window.removeEventListener('nanshan-admin-notification-refresh', onNotificationRefreshEvent)
   window.removeEventListener('storage', onAuthorizationStorage)
   clearInterval(permissionsTimer)
   if (sidebarSettleTimer) {
@@ -132,7 +186,11 @@ const toggleSidebar = () => {
 
       <main class="admin-content">
         <AdminPageHeading v-if="heading" v-bind="heading" />
-        <RouterView />
+        <RouterView v-slot="{ Component }">
+          <KeepAlive :include="KEEP_ALIVE_NAMES" :max="5">
+            <component :is="Component" />
+          </KeepAlive>
+        </RouterView>
       </main>
       <AdminStepUpDialog />
     </div>

@@ -95,17 +95,43 @@ def notification_summary(
 ) -> dict:
     """轻量后台角标：仅聚合待处理数量，不读取待办正文或列表。"""
     if not scope or scope.get("isPlatformAdmin"):
-        data = (
-            dashboard_summary_fn()
-            if dashboard_summary_fn is not None
-            else dashboard_summary(get_cursor_fn=get_cursor_fn)
-        )
+        if dashboard_summary_fn is not None:
+            data = dashboard_summary_fn()
+            return _notification_categories(
+                achievements=data["pendingAchievements"],
+                demands=data["pendingDemands"],
+                cooperation=data["pendingCooperations"],
+                organization=data["pendingOrganizationApplications"],
+                membership=data["pendingOrganizationAdminApplications"] + data["pendingMembershipApplications"],
+            )
+        with get_cursor_fn() as cur:
+            cur.execute(
+                """
+                SELECT
+                  (SELECT COUNT(*) FROM achievement
+                    WHERE status = 'pending_review' AND deleted_at IS NULL) AS pending_achievements,
+                  (SELECT COUNT(*) FROM demand
+                    WHERE status = 'pending_review' AND deleted_at IS NULL) AS pending_demands,
+                  (SELECT COUNT(*) FROM organization_application
+                    WHERE status = 'pending') AS pending_organization_applications,
+                  (SELECT COUNT(*) FROM organization_admin_application
+                    WHERE status = 'pending') AS pending_organization_admin_applications,
+                  (SELECT COUNT(*) FROM organization_membership_application
+                    WHERE status = 'pending') AS pending_membership_applications,
+                  (SELECT COUNT(*) FROM cooperation_intent
+                    WHERE status = 'pending') AS pending_cooperations
+                """
+            )
+            row = cur.fetchone() or {}
         return _notification_categories(
-            achievements=data["pendingAchievements"],
-            demands=data["pendingDemands"],
-            cooperation=data["pendingCooperations"],
-            organization=data["pendingOrganizationApplications"],
-            membership=data["pendingOrganizationAdminApplications"] + data["pendingMembershipApplications"],
+            achievements=int(row.get("pending_achievements") or 0),
+            demands=int(row.get("pending_demands") or 0),
+            cooperation=int(row.get("pending_cooperations") or 0),
+            organization=int(row.get("pending_organization_applications") or 0),
+            membership=(
+                int(row.get("pending_organization_admin_applications") or 0)
+                + int(row.get("pending_membership_applications") or 0)
+            ),
         )
 
     org_ids = scope_org_ids(scope)

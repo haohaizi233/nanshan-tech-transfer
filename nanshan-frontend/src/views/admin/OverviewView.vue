@@ -3,11 +3,10 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { api } from '../../api/client'
-import { useAbortable } from '../../api/useAbortable'
+import { fetchCachedQuery } from '../../api/adminQueryCache'
 import { actionLabel } from '../../utils/auditLabels.js'
 
 const router = useRouter()
-const { run: runApi } = useAbortable()
 
 const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 16) : '-')
 const fmtNum = (v) => (v === null || v === undefined || v === '' ? '-' : Number(v).toLocaleString())
@@ -56,8 +55,12 @@ const loadSummary = async () => {
   summaryError.value = ''
 
   try {
-    const data = await runApi('/admin/dashboard/summary')
-    if (data !== null) summary.value = data // null = 被取消（导航/卸载）
+    const data = await fetchCachedQuery('/admin/dashboard/summary', {
+      ttlMs: 15_000,
+      staleWhileRevalidate: true,
+      tags: ['dashboard'],
+    })
+    if (data !== null) summary.value = data
   } catch (error) {
     summary.value = null
     summaryError.value = error.message || '数据概览加载失败'
@@ -202,8 +205,11 @@ const loadTrend = async () => {
   trendError.value = ''
 
   try {
-    trend.value = await api('/admin/dashboard/trend', {
-      params: { days: trendDays.value }
+    trend.value = await fetchCachedQuery('/admin/dashboard/trend', {
+      params: { days: trendDays.value },
+      ttlMs: 30_000,
+      staleWhileRevalidate: true,
+      tags: ['dashboard'],
     })
   } catch (error) {
     trend.value = null

@@ -1,8 +1,11 @@
 <script setup>
 import { formatDemandBudget } from '../../utils/demand-budget.mjs'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onDeactivated, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../../api/client'
+import { fetchCachedQuery } from '../../api/adminQueryCache'
+
+defineOptions({ name: 'RequirementView' })
 import { resolveContentFormActions } from '../../utils/contentFormActions.js'
 import { confirmDialog, alertDialog } from '../../utils/appDialog.js'
 import { validatePhone } from '../../utils/contactValidation.js'
@@ -111,25 +114,47 @@ const refreshDemandRow = async (id, options = {}) => {
 
 const loadCategoryOptions = async () => {
   try {
-    // 后端暂未提供需求分类字典接口，因此从后台需求列表提取真实已使用分类。
-    const data = await api('/admin/demands', { params: { page: 1, pageSize: 50 } })
-    const unique = new Map()
-    ;(data.list || []).forEach(item => {
-      if (item.categoryCode && item.categoryName) unique.set(item.categoryCode, item.categoryName)
+    const data = await fetchCachedQuery('/admin/demand-categories', {
+      ttlMs: 300_000,
+      tags: ['categories'],
     })
-    categoryOptions.value = [...unique].map(([code, name]) => ({ code, name }))
+    const list = Array.isArray(data) ? data : []
+    formCategories.value = list
+    categoryOptions.value = list
+      .filter((item) => item && item.code && item.name)
+      .map((item) => ({ code: item.code, name: item.name }))
   } catch {
-    // 分类加载失败不影响需求列表和其他筛选项。
+    formCategories.value = []
     categoryOptions.value = []
   }
+}
+
+let formOptionsLoaded = false
+const ensureFormOptions = () => {
+  if (formOptionsLoaded) return
+  formOptionsLoaded = true
+  void fetchCachedQuery('/admin/users', {
+    params: { page: 1, pageSize: 50, status: 'active' },
+    ttlMs: 120_000,
+    tags: ['users'],
+  })
+    .then((data) => { ownerUsers.value = data.list || [] })
+    .catch(() => { ownerUsers.value = [] })
+  void fetchCachedQuery('/admin/content-organizations', {
+    ttlMs: 120_000,
+    tags: ['organizations'],
+  })
+    .then((data) => { organizations.value = data || [] })
+    .catch(() => { organizations.value = [] })
 }
 
 onMounted(() => {
   fetchList()
   loadCategoryOptions()
-  api('/admin/demand-categories').then(data => { formCategories.value = data || [] }).catch(() => { formCategories.value = [] })
-  api('/admin/users', { params: { page: 1, pageSize: 50, status: 'active' } }).then(data => { ownerUsers.value = data.list || [] }).catch(() => { ownerUsers.value = [] })
-  api('/admin/content-organizations').then(data => { organizations.value = data || [] }).catch(() => { organizations.value = [] })
+})
+
+onDeactivated(() => {
+  formVisible.value = false
 })
 
 const handleSearch = () => {
@@ -235,6 +260,7 @@ const adminOrgLabel = computed(() => {
 const splitText = value => String(value || '').split(/[，,\n]/).map(x => x.trim()).filter(Boolean)
 const resetDemandForm = () => Object.assign(demandForm, { title: '', description: '', region: '', orgId: '', ownerUserId: '', categoryId: '', orgName: '', categoryName: '', coopModeText: '', budgetMinWan: '', budgetMaxWan: '', budgetNegotiable: false, contactName: '', contactPhone: '', tagsText: '', version: null })
 const openCreate = () => {
+  ensureFormOptions()
   formMode.value = 'create'; editingId.value = null; formStatus.value = ''; formError.value = ''; resetDemandForm()
   if (!isPlatformAdmin.value) {
     demandForm.orgId = primaryAdminOrgId()
@@ -243,6 +269,7 @@ const openCreate = () => {
   formVisible.value = true
 }
 const openEdit = async item => {
+  ensureFormOptions()
   resetDemandForm(); formMode.value = 'edit'; editingId.value = item.id; formStatus.value = item.status || ''; formError.value = ''; formLoading.value = true; formVisible.value = true
   try {
     const data = await api(`/admin/demands/${item.id}`)

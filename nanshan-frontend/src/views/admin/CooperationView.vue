@@ -6,6 +6,8 @@ import { useAbortable } from '../../api/useAbortable'
 
 const router = useRouter()
 
+defineOptions({ name: 'CooperationView' })
+
 const STATUS_OPTIONS = [
   { value: 'pending', label: '待处理' },
   { value: 'accepted', label: '已受理' },

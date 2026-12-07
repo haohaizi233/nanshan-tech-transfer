@@ -6,6 +6,8 @@ import { confirmDialog, alertDialog } from '../../utils/appDialog.js'
 import { validateContactWay } from '../../utils/contactValidation.js'
 import { reconcileAdminRow, removeAdminRow } from '../../utils/adminRowRefresh.js'
 
+defineOptions({ name: 'CapitalView' })
+
 const MODULES = [
   { key: 'poc', label: '概念验证中心', kind: 'platform', type: 'poc' },
   { key: 'pilot', label: '中小试基地', kind: 'platform', type: 'pilot' },

@@ -2,6 +2,7 @@
 import {
   computed,
   onBeforeUnmount,
+  onDeactivated,
   onMounted,
   reactive,
   ref,
@@ -9,6 +10,9 @@ import {
 import { useRouter } from 'vue-router'
 
 import { api, getToken } from '../../api/client'
+import { fetchCachedQuery } from '../../api/adminQueryCache'
+
+defineOptions({ name: 'AchievementView' })
 import {
   IMPORT_ACCEPT,
   confirmAndRunAchievementImport,
@@ -215,7 +219,10 @@ const refreshAchievementRow = async (id, options = {}) => {
 
 const fetchCategories = async () => {
   try {
-    const data = await api('/achievements/categories', { guestOn401: true })
+    const data = await fetchCachedQuery('/achievements/categories', {
+      ttlMs: 300_000,
+      tags: ['categories'],
+    })
 
     categories.value = (Array.isArray(data) ? data : [])
       .slice()
@@ -223,6 +230,19 @@ const fetchCategories = async () => {
   } catch {
     categories.value = []
   }
+}
+
+let formOptionsLoaded = false
+const ensureFormOptions = () => {
+  if (formOptionsLoaded) return
+  formOptionsLoaded = true
+  void fetchOwnerUsers()
+  void fetchCachedQuery('/admin/content-organizations', {
+    ttlMs: 120_000,
+    tags: ['organizations'],
+  })
+    .then((data) => { organizations.value = data || [] })
+    .catch(() => { organizations.value = [] })
 }
 
 const handleSearch = () => {
@@ -508,6 +528,7 @@ onBeforeUnmount(() => {
 const splitText = value => String(value || '').split(/[，,\n]/).map(x => x.trim()).filter(Boolean)
 
 const openCreate = () => {
+  ensureFormOptions()
   formMode.value = 'create'
   editingId.value = null
   formStatus.value = ''
@@ -521,6 +542,7 @@ const openCreate = () => {
 }
 
 const openEdit = async item => {
+  ensureFormOptions()
   resetAchievementForm()
   formMode.value = 'edit'
   editingId.value = item.id
@@ -991,8 +1013,10 @@ const exportData = async () => {
 onMounted(() => {
   fetchList()
   fetchCategories()
-  fetchOwnerUsers()
-  api('/admin/content-organizations').then(data => { organizations.value = data || [] }).catch(() => { organizations.value = [] })
+})
+
+onDeactivated(() => {
+  formVisible.value = false
 })
 </script>
 

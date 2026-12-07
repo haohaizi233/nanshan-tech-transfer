@@ -94,7 +94,7 @@ let lastToastMessage = ''
 let lastToastAt = 0
 function notifyError(error) {
   if (!error) return
-  if (error.name === 'AbortError') return
+  if (error.name === 'AbortError' || error.name === 'TimeoutError') return
   const message = friendlyMessageForStatus(error.status, error)
   if (!message) return
   const now = Date.now()
@@ -110,11 +110,13 @@ const inflightGets = new Map()
 function buildUrl(path, params) {
   const url = new URL(BASE + path, window.location.origin)
   if (params) {
-    Object.entries(params).forEach(([k, v]) => {
-      if (v !== '' && v !== null && v !== undefined) {
-        url.searchParams.set(k, v)
-      }
-    })
+    Object.entries(params)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .forEach(([k, v]) => {
+        if (v !== '' && v !== null && v !== undefined) {
+          url.searchParams.set(k, v)
+        }
+      })
   }
   return url
 }
@@ -186,16 +188,17 @@ async function doRequest(url, { method, body, extraHeaders, skipAuthRefresh, sig
     })
 
   let resp
+  const requestStartToken = getToken()
   try {
     resp = await request(buildHeaders())
   } catch (err) {
-    if (err && err.name === 'AbortError') throw err
-    // 网络失败：GET 重试一次（非取消），其余直接抛。
-    if (isGet) {
+    if (err && (err.name === 'AbortError' || err.name === 'TimeoutError')) throw err
+    // 网络失败：GET 重试一次（非取消/超时），其余直接抛。
+    if (isGet && !signal?.aborted) {
       try {
         resp = await request(buildHeaders())
       } catch (retryErr) {
-        if (retryErr && retryErr.name === 'AbortError') throw retryErr
+        if (retryErr && (retryErr.name === 'AbortError' || retryErr.name === 'TimeoutError')) throw retryErr
         const error = new Error('网络连接失败')
         error.code = 'NETWORK_ERROR'
         error.status = 0
@@ -215,6 +218,17 @@ async function doRequest(url, { method, body, extraHeaders, skipAuthRefresh, sig
   if (resp.status === 401 && !skipAuthRefresh && getToken()) {
     const newToken = await refreshAccessToken()
     if (newToken) {
+      if (signal?.aborted) {
+        const abortErr = new Error('The operation was aborted.')
+        abortErr.name = 'AbortError'
+        throw abortErr
+      }
+      if (requestStartToken && getToken() && getToken() !== newToken && getToken() !== requestStartToken) {
+        // 会话已切换，不重放旧会话请求
+        const staleErr = new Error('会话已切换')
+        staleErr.status = 401
+        throw staleErr
+      }
       resp = await request(buildHeaders())
     } else {
       // 会话彻底失效（refresh 也无效/缺失）

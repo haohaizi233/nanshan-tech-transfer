@@ -8,6 +8,8 @@ import {
 
 import { api } from '../../api/client'
 import { alertDialog, confirmDialog } from '../../utils/appDialog.js'
+
+defineOptions({ name: 'InstitutionView' })
 import { validateContactWay } from '../../utils/contactValidation.js'
 import { reconcileAdminRow, removeAdminRow } from '../../utils/adminRowRefresh.js'
 

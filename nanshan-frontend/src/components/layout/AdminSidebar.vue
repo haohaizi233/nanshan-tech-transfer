@@ -1,9 +1,10 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { adminPermissionContext } from '../../utils/adminAccess'
 import { adminNavigationState, beginNavigation } from '../../utils/adminNavigation'
 import { filterMenuByPermissions } from '../../utils/adminPermissions'
+import { preloadRouteChunk, scheduleIdlePreloads } from '../../router/routeLoaders'
 import AdminMenuIcon from './AdminMenuIcon.vue'
 
 const SVG_MENU_ICONS = new Set(['workbench', 'ai', 'knowledgeGraph', 'content', 'log'])
@@ -116,6 +117,35 @@ const menuList = [
 
 const visibleMenuList = computed(() => filterMenuByPermissions(menuList, adminPermissionContext.value))
 
+let hoverPreloadTimer = null
+const scheduleHoverPreload = (path) => {
+  if (hoverPreloadTimer) clearTimeout(hoverPreloadTimer)
+  hoverPreloadTimer = setTimeout(() => {
+    hoverPreloadTimer = null
+    preloadRouteChunk(path)
+  }, 80)
+}
+const cancelHoverPreload = () => {
+  if (hoverPreloadTimer) {
+    clearTimeout(hoverPreloadTimer)
+    hoverPreloadTimer = null
+  }
+}
+
+watch(
+  visibleMenuList,
+  (list) => {
+    if (list.length) {
+      scheduleIdlePreloads(list.map((item) => item.path))
+    }
+  },
+  { immediate: true }
+)
+
+onBeforeUnmount(() => {
+  cancelHoverPreload()
+})
+
 const badgeCounts = computed(() => {
   const categories = props.notification?.categories ?? {}
   const review = props.notification?.reviewBreakdown ?? {}
@@ -183,6 +213,9 @@ const isPending = (path) => {
         class="menu-item"
         :class="{ active: isActive(item.path), pending: isPending(item.path) && !isActive(item.path) }"
         :title="collapsed ? item.name : ''"
+        @mouseenter="scheduleHoverPreload(item.path)"
+        @mouseleave="cancelHoverPreload"
+        @focus="preloadRouteChunk(item.path)"
         @click="goPage(item.path)"
       >
         <span

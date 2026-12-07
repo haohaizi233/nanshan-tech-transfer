@@ -12,6 +12,16 @@ export function useAdminListPage(initialFilters = {}, initialPageSize = 10) {
   const totalPages = ref(1)
   const loading = ref(false)
   const loadError = ref('')
+  let requestSeq = 0
+
+  function nextRequestSeq() {
+    requestSeq += 1
+    return requestSeq
+  }
+
+  function isLatestSeq(seq) {
+    return seq === requestSeq
+  }
 
   function applyFilters() {
     Object.keys(appliedFilters).forEach((key) => {
@@ -51,6 +61,8 @@ export function useAdminListPage(initialFilters = {}, initialPageSize = 10) {
     totalPages,
     loading,
     loadError,
+    nextRequestSeq,
+    isLatestSeq,
     applyFilters,
     resetFilters,
     buildQueryParams,
