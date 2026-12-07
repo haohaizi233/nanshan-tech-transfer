@@ -8,14 +8,21 @@ import {
 
 export { computeInteractionStateDelta, createSerialRenderScheduler }
 
-function buildLayoutConfig(layoutType, centerId, { largeGraph = false } = {}) {
+function resolveGraphTier(nodeCount = 0, edgeCount = 0) {
+  if (nodeCount > 500 || edgeCount > 1500) return 'L'
+  if (nodeCount > 150 || edgeCount > 400) return 'M'
+  return 'S'
+}
+
+function buildLayoutConfig(layoutType, centerId, { tier = 'S', largeGraph = false } = {}) {
+  const effectiveTier = largeGraph && tier === 'S' ? 'M' : tier
   if (layoutType === 'radial') {
     return {
       type: 'radial',
       focusNode: centerId || undefined,
       unitRadius: 110,
       linkDistance: 120,
-      preventOverlap: true,
+      preventOverlap: effectiveTier !== 'L',
       nodeSize: 56,
     }
   }
@@ -27,23 +34,34 @@ function buildLayoutConfig(layoutType, centerId, { largeGraph = false } = {}) {
       ranksep: 88,
     }
   }
-  return {
+  const tierParams = {
+    S: { alphaDecay: 0.1, alphaMin: 0.025, velocityDecay: 0.45, preventOverlap: true, strength: -300, useCollide: true },
+    M: { alphaDecay: 0.18, alphaMin: 0.05, velocityDecay: 0.55, preventOverlap: false, strength: -220, useCollide: true },
+    L: { alphaDecay: 0.32, alphaMin: 0.12, velocityDecay: 0.65, preventOverlap: false, strength: -160, useCollide: false },
+  }[effectiveTier] || { alphaDecay: 0.1, alphaMin: 0.025, velocityDecay: 0.45, preventOverlap: true, strength: -300, useCollide: true }
+
+  const cfg = {
     type: 'd3-force',
-    preventOverlap: true,
+    preventOverlap: tierParams.preventOverlap,
     nodeSize: (d) => (d?.style?.size || 38) + 18,
     link: {
       distance: 135,
       strength: 0.7,
     },
     manyBody: {
-      strength: largeGraph ? -240 : -340,
+      strength: tierParams.strength,
     },
-    collide: {
+    alphaDecay: tierParams.alphaDecay,
+    alphaMin: tierParams.alphaMin,
+    velocityDecay: tierParams.velocityDecay,
+  }
+  if (tierParams.useCollide) {
+    cfg.collide = {
       radius: (d) => ((d?.style?.size || 38) / 2) + 18,
       strength: 0.85,
-    },
-    alphaDecay: largeGraph ? 0.085 : 0.04,
+    }
   }
+  return cfg
 }
 
 export function useGraphRenderer(containerRef, callbacks = {}) {
@@ -246,9 +264,10 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
     isReady.value = false
     try {
       if (task.kind === 'data') {
+        const tStart = performance.now()
         const nodes = task.data?.nodes || []
         const edges = task.data?.edges || []
-        const largeGraph = nodes.length > 150 || edges.length > 400
+        const tier = resolveGraphTier(nodes.length, edges.length)
         lastCenterId = task.centerId
         lastLodCompact = null
         lastInteractionState = {
@@ -258,21 +277,35 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
           highlightEdgeSet: new Set(),
           hasHighlight: false,
         }
-        g.setOptions?.({ animation: !largeGraph })
+        g.setOptions?.({ animation: false })
         g.setData(task.data || { nodes: [], edges: [] })
         if (task.relayout) {
-          g.setLayout(buildLayoutConfig(currentLayout.value, task.centerId, { largeGraph }))
+          g.setLayout(buildLayoutConfig(currentLayout.value, task.centerId, { tier }))
         }
+        const tAfterData = performance.now()
         await g.render()
         if (disposed || g.destroyed || graph !== g || isStale()) return
+        const tAfterRender = performance.now()
         recordGraphRender()
         isReady.value = true
-        await applyZoomLod({ force: largeGraph })
+        await applyZoomLod({ force: tier !== 'S' })
+        const tEnd = performance.now()
+        if (typeof window !== 'undefined' && window.__NANSHAN_PERF__) {
+          window.__NANSHAN_KG_LAST_STAGE__ = {
+            tier,
+            nodeCount: nodes.length,
+            edgeCount: edges.length,
+            setDataMs: Number((tAfterData - tStart).toFixed(2)),
+            layoutAndRenderMs: Number((tAfterRender - tAfterData).toFixed(2)),
+            lodMs: Number((tEnd - tAfterRender).toFixed(2)),
+            totalMs: Number((tEnd - tStart).toFixed(2)),
+          }
+        }
       } else if (task.kind === 'layout') {
         const data = g.getData?.() || {}
-        const largeGraph = (data.nodes?.length || 0) > 150 || (data.edges?.length || 0) > 400
-        g.setOptions?.({ animation: !largeGraph })
-        g.setLayout(buildLayoutConfig(task.layoutType, task.centerId, { largeGraph }))
+        const tier = resolveGraphTier(data.nodes?.length || 0, data.edges?.length || 0)
+        g.setOptions?.({ animation: false })
+        g.setLayout(buildLayoutConfig(task.layoutType, task.centerId, { tier }))
         await g.layout()
         if (disposed || g.destroyed || graph !== g || isStale()) return
         await g.fitView()
