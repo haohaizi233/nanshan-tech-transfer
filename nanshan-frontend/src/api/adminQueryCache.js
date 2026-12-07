@@ -109,5 +109,7 @@ export function getQueryCacheStats() {
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('nanshan-admin-session-cleared', clearQueryCache)
+  window.addEventListener('nanshan-admin-session-changed', clearQueryCache)
+  window.addEventListener('nanshan-admin-authz-changed', clearQueryCache)
   window.addEventListener('nanshan-admin-permissions-denied', clearQueryCache)
 }

@@ -2,7 +2,15 @@
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client'
-import { adminPermissionContext, canAdmin, clearAdminAccess, ensureAdminAccess, invalidateAdminAccess, refreshAdminAccess } from '../utils/adminAccess'
+import {
+  adminPermissionContext,
+  authorizationEpoch,
+  canAdmin,
+  clearAdminAccess,
+  ensureAdminAccess,
+  invalidateAdminAccess,
+  refreshAdminAccess,
+} from '../utils/adminAccess'
 import { PERMISSION_STATES, canAccessAdminPath, firstAccessibleAdminPath } from '../utils/adminPermissions'
 
 import AdminSidebar from '../components/layout/AdminSidebar.vue'
@@ -187,7 +195,7 @@ const toggleSidebar = () => {
       <main class="admin-content">
         <AdminPageHeading v-if="heading" v-bind="heading" />
         <RouterView v-slot="{ Component }">
-          <KeepAlive :include="KEEP_ALIVE_NAMES" :max="5">
+          <KeepAlive :key="authorizationEpoch" :include="KEEP_ALIVE_NAMES" :max="5">
             <component :is="Component" />
           </KeepAlive>
         </RouterView>

@@ -1,5 +1,11 @@
 import { ref, shallowRef } from 'vue'
-import { api, getSavedUser, getToken } from '../api/client.js'
+import {
+  api,
+  getSavedUser,
+  getSessionGeneration,
+  getSessionIdentity,
+  getToken,
+} from '../api/client.js'
 import { hasAdminPerm, PERMISSION_STATES } from './adminPermissions.js'
 
 const SOFT_TTL_MS = 20_000
@@ -9,6 +15,7 @@ const EMPTY_CONTEXT = { loadState: PERMISSION_STATES.UNINITIALIZED, permissions:
 
 export const adminPermissionContext = shallowRef(EMPTY_CONTEXT)
 export const isRefreshingPermissions = ref(false)
+export const authorizationEpoch = ref(0)
 
 export function canAdmin(permission) {
   return hasAdminPerm(adminPermissionContext.value, permission)
@@ -16,13 +23,73 @@ export function canAdmin(permission) {
 
 let revision = 0
 let flight = null
+let lastScopeSignature = ''
 let meta = {
   sessionToken: '',
+  sessionGeneration: 0,
+  sessionIdentity: '',
   authorizationVersion: null,
   fetchedAt: 0,
   softExpiresAt: 0,
   hardExpiresAt: 0,
   lastStatus: PERMISSION_STATES.UNINITIALIZED,
+}
+
+function sortedStrings(list) {
+  if (!Array.isArray(list)) return []
+  return list.map((item) => String(item)).sort()
+}
+
+export function computeAuthzScopeSignature(ctx) {
+  if (!ctx) return ''
+  if (ctx.loadState === PERMISSION_STATES.EXPIRED) return '__expired__'
+  if (ctx.loadState !== PERMISSION_STATES.READY && ctx.loadState !== PERMISSION_STATES.STALE && !ctx.legacyOrganization) {
+    return ''
+  }
+  return JSON.stringify({
+    userId: ctx.userId ?? null,
+    userNo: String(ctx.userNo || ''),
+    roleCode: String(ctx.roleCode || ''),
+    dataScope: String(ctx.dataScope || ''),
+    organizationIds: sortedStrings(ctx.organizationIds),
+    permissions: sortedStrings(ctx.permissions),
+    isSuperAdmin: Boolean(ctx.isSuperAdmin),
+    isPlatformAdmin: Boolean(ctx.isPlatformAdmin),
+    legacyOrganization: Boolean(ctx.legacyOrganization),
+    authorizationVersion: ctx.authorizationVersion ?? null,
+    scopes: ctx.scopes || [],
+  })
+}
+
+function dispatchAuthzChanged(reason) {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    const detail = { authorizationEpoch: authorizationEpoch.value, reason }
+    const evt = typeof CustomEvent === 'function'
+      ? new CustomEvent('nanshan-admin-authz-changed', { detail })
+      : new Event('nanshan-admin-authz-changed')
+    window.dispatchEvent(evt)
+  }
+}
+
+function applyPermissionContext(nextContext, reason = 'update') {
+  const prevReady = Boolean(lastScopeSignature)
+  const nextSig = computeAuthzScopeSignature(nextContext)
+  if (nextContext?.loadState === PERMISSION_STATES.EXPIRED) {
+    if (prevReady) {
+      authorizationEpoch.value += 1
+      lastScopeSignature = ''
+      dispatchAuthzChanged(reason)
+    }
+  } else if (nextSig && nextSig !== lastScopeSignature) {
+    if (prevReady) {
+      authorizationEpoch.value += 1
+      dispatchAuthzChanged(reason)
+    }
+    lastScopeSignature = nextSig
+  }
+  if (!isSnapshotEqual(adminPermissionContext.value, nextContext)) {
+    adminPermissionContext.value = nextContext
+  }
 }
 
 function isSnapshotEqual(a, b) {
@@ -34,8 +101,17 @@ function isSnapshotEqual(a, b) {
   if (Boolean(a.legacyOrganization) !== Boolean(b.legacyOrganization)) return false
   if (a.authorizationVersion !== b.authorizationVersion) return false
   if (a.userId !== b.userId) return false
-  const pA = Array.isArray(a.permissions) ? a.permissions : []
-  const pB = Array.isArray(b.permissions) ? b.permissions : []
+  if (String(a.userNo || '') !== String(b.userNo || '')) return false
+  if (String(a.roleCode || '') !== String(b.roleCode || '')) return false
+  if (String(a.dataScope || '') !== String(b.dataScope || '')) return false
+  const orgA = sortedStrings(a.organizationIds)
+  const orgB = sortedStrings(b.organizationIds)
+  if (orgA.length !== orgB.length) return false
+  for (let i = 0; i < orgA.length; i += 1) {
+    if (orgA[i] !== orgB[i]) return false
+  }
+  const pA = sortedStrings(a.permissions)
+  const pB = sortedStrings(b.permissions)
   if (pA.length !== pB.length) return false
   for (let i = 0; i < pA.length; i += 1) {
     if (pA[i] !== pB[i]) return false
@@ -47,7 +123,9 @@ function isSnapshotEqual(a, b) {
 
 function hasValidSnapshotForToken(token, now = Date.now()) {
   if (!token) return false
-  if (meta.sessionToken !== token) return false
+  const currentGen = getSessionGeneration()
+  const currentIdentity = getSessionIdentity()
+  if (meta.sessionGeneration !== currentGen || meta.sessionIdentity !== currentIdentity) return false
   const ctx = adminPermissionContext.value
   if (!ctx) return false
   if (ctx.loadState !== PERMISSION_STATES.READY && ctx.loadState !== PERMISSION_STATES.STALE) {
@@ -62,7 +140,12 @@ function hasValidSnapshotForToken(token, now = Date.now()) {
 }
 
 export function getAdminAccessMeta() {
-  return { ...meta, revision, isRefreshing: isRefreshingPermissions.value }
+  return {
+    ...meta,
+    revision,
+    authorizationEpoch: authorizationEpoch.value,
+    isRefreshing: isRefreshingPermissions.value,
+  }
 }
 
 export function clearAdminAccess() {
@@ -71,13 +154,15 @@ export function clearAdminAccess() {
   isRefreshingPermissions.value = false
   meta = {
     sessionToken: '',
+    sessionGeneration: 0,
+    sessionIdentity: '',
     authorizationVersion: null,
     fetchedAt: 0,
     softExpiresAt: 0,
     hardExpiresAt: 0,
     lastStatus: PERMISSION_STATES.EXPIRED,
   }
-  adminPermissionContext.value = { loadState: PERMISSION_STATES.EXPIRED, permissions: [] }
+  applyPermissionContext({ loadState: PERMISSION_STATES.EXPIRED, permissions: [] }, 'cleared')
 }
 
 export function invalidateAdminAccess() {
@@ -86,6 +171,8 @@ export function invalidateAdminAccess() {
   isRefreshingPermissions.value = false
   meta = {
     sessionToken: '',
+    sessionGeneration: 0,
+    sessionIdentity: '',
     authorizationVersion: null,
     fetchedAt: 0,
     softExpiresAt: 0,
@@ -102,17 +189,21 @@ export async function refreshAdminAccess({ force = false, background = false } =
     return adminPermissionContext.value
   }
 
+  const startSessionGen = getSessionGeneration()
+  const startIdentity = getSessionIdentity()
   const now = Date.now()
   if (!force && hasValidSnapshotForToken(token, now)) {
     if (now < meta.softExpiresAt) {
       return adminPermissionContext.value
     }
-    if (background && flight?.token === token) {
+    if (background && flight?.sessionGeneration === startSessionGen && flight?.sessionIdentity === startIdentity) {
       return flight.promise
     }
   }
 
-  if (flight?.token === token) return flight.promise
+  if (flight?.sessionGeneration === startSessionGen && flight?.sessionIdentity === startIdentity) {
+    return flight.promise
+  }
 
   const requestRevision = revision
   const isBackgroundRefresh = background && hasValidSnapshotForToken(token, now)
@@ -153,14 +244,16 @@ export async function refreshAdminAccess({ force = false, background = false } =
       clearAdminAccess()
       return adminPermissionContext.value
     }
-    if (token !== currentToken) {
+    if (getSessionGeneration() !== startSessionGen || getSessionIdentity() !== startIdentity) {
       return refreshAdminAccess({ force: true })
     }
 
     const doneAt = Date.now()
     if (context.loadState === PERMISSION_STATES.READY) {
       meta = {
-        sessionToken: token,
+        sessionToken: currentToken,
+        sessionGeneration: startSessionGen,
+        sessionIdentity: startIdentity,
         authorizationVersion: context.authorizationVersion ?? null,
         fetchedAt: doneAt,
         softExpiresAt: doneAt + SOFT_TTL_MS,
@@ -172,7 +265,9 @@ export async function refreshAdminAccess({ force = false, background = false } =
       }
     } else {
       meta = {
-        sessionToken: token,
+        sessionToken: '',
+        sessionGeneration: 0,
+        sessionIdentity: '',
         authorizationVersion: null,
         fetchedAt: doneAt,
         softExpiresAt: 0,
@@ -181,13 +276,11 @@ export async function refreshAdminAccess({ force = false, background = false } =
       }
     }
 
-    if (!isSnapshotEqual(adminPermissionContext.value, context)) {
-      adminPermissionContext.value = context
-    }
+    applyPermissionContext(context, 'refresh')
     return adminPermissionContext.value
   })()
 
-  flight = { token, promise }
+  flight = { token, sessionGeneration: startSessionGen, sessionIdentity: startIdentity, promise }
   try {
     return await promise
   } finally {
@@ -220,5 +313,13 @@ export async function ensureAdminAccess() {
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('nanshan-admin-session-cleared', () => {
     clearAdminAccess()
+  })
+  window.addEventListener('nanshan-admin-session-changed', () => {
+    invalidateAdminAccess()
+  })
+  window.addEventListener('nanshan-admin-token-rotated', () => {
+    if (meta.sessionToken) {
+      meta.sessionToken = getToken()
+    }
   })
 }

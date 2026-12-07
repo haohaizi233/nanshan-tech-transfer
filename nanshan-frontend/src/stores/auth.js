@@ -9,6 +9,7 @@ import {
   getToken,
   saveSession
 } from '../api/client'
+import { clearQueryCache } from '../api/adminQueryCache'
 import { clearAdminAccess, invalidateAdminAccess, refreshAdminAccess } from '../utils/adminAccess'
 import { PERMISSION_STATES } from '../utils/adminPermissions'
 
@@ -31,6 +32,26 @@ if (typeof window !== 'undefined') {
     if (store) {
       store.token = nextToken
       store.user = nextUser
+    }
+  })
+  window.addEventListener('nanshan-admin-token-rotated', () => {
+    const store = piniaStoreRef
+    if (store) {
+      store.token = getToken()
+    }
+  })
+  window.addEventListener('nanshan-admin-session-changed', () => {
+    const store = piniaStoreRef
+    if (store) {
+      store.token = getToken()
+      store.user = getSavedUser()
+    }
+  })
+  window.addEventListener('nanshan-admin-session-cleared', () => {
+    const store = piniaStoreRef
+    if (store) {
+      store.token = ''
+      store.user = null
     }
   })
 }
@@ -57,15 +78,17 @@ export const useAuthStore = defineStore('auth', () => {
     })
 
     saveSession(data.accessToken, data.user, data.refreshToken)
+    clearQueryCache()
     invalidateAdminAccess()
     const access = await refreshAdminAccess({ force: true })
     if (access.loadState !== PERMISSION_STATES.READY && !access.legacyOrganization) {
       clearSession()
+      clearQueryCache()
       invalidateAdminAccess()
       throw new Error('该账号不是管理员，无法登录后台')
     }
 
-    token.value = data.accessToken
+    token.value = getToken() || data.accessToken
     user.value = data.user
     return data.user
   }
@@ -87,12 +110,15 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = ''
     user.value = null
     clearSession()
+    clearQueryCache()
     clearAdminAccess()
   }
 
   function setUser(nextUser) {
+    const activeToken = getToken() || token.value
+    token.value = activeToken
     user.value = nextUser
-    saveSession(token.value, nextUser, getRefreshToken())
+    saveSession(activeToken, nextUser, getRefreshToken(), { isTokenRotation: true })
   }
 
   async function refreshUser() {
