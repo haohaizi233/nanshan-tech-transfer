@@ -1,6 +1,6 @@
 import { Graph } from '@antv/g6'
 import { onBeforeUnmount, ref } from 'vue'
-import { recordGraphRender, registerGraphInstance } from '../../utils/adminPerfMonitor'
+import { recordGraphRender, registerGraphInstance, registerGraphRaf } from '../../utils/adminPerfMonitor'
 import {
   computeInteractionStateDelta,
   createSerialRenderScheduler,
@@ -51,6 +51,8 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
   let resizeObserver = null
   let lastCenterId = null
   let lastLodCompact = null
+  let lodRafId = 0
+  let resizeRafId = 0
   let disposed = false
   let requestedInteraction = {}
   let lastInteractionState = {
@@ -204,17 +206,33 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
       if (callbacks.onCanvasClick) callbacks.onCanvasClick()
     })
     graph.on('aftertransform', () => {
-      applyZoomLod()
+      if (disposed || !isReady.value || (typeof document !== 'undefined' && document.hidden)) return
+      if (lodRafId) return
+      registerGraphRaf(1)
+      lodRafId = requestAnimationFrame(() => {
+        lodRafId = 0
+        registerGraphRaf(-1)
+        if (!disposed && isReady.value && (typeof document === 'undefined' || !document.hidden)) {
+          applyZoomLod()
+        }
+      })
     })
 
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
-        if (!graph || !containerRef.value || disposed) return
-        const w = containerRef.value.clientWidth
-        const h = containerRef.value.clientHeight
-        if (w > 100 && h > 100) {
-          graph.setSize(w, h)
-        }
+        if (!graph || !containerRef.value || disposed || (typeof document !== 'undefined' && document.hidden)) return
+        if (resizeRafId) return
+        registerGraphRaf(1)
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = 0
+          registerGraphRaf(-1)
+          if (!graph || !containerRef.value || disposed || graph.destroyed) return
+          const w = containerRef.value.clientWidth
+          const h = containerRef.value.clientHeight
+          if (w > 100 && h > 100) {
+            graph.setSize(w, h)
+          }
+        })
       })
       resizeObserver.observe(el)
     }
@@ -331,12 +349,36 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
 
   function destroy() {
     disposed = true
+    if (lodRafId) {
+      cancelAnimationFrame(lodRafId)
+      lodRafId = 0
+      registerGraphRaf(-1)
+    }
+    if (resizeRafId) {
+      cancelAnimationFrame(resizeRafId)
+      resizeRafId = 0
+      registerGraphRaf(-1)
+    }
     scheduler.dispose()
     if (resizeObserver) {
       resizeObserver.disconnect()
       resizeObserver = null
     }
+    lastInteractionState = {
+      selectedNodeId: null,
+      selectedEdgeId: null,
+      highlightNodeSet: new Set(),
+      highlightEdgeSet: new Set(),
+      hasHighlight: false,
+    }
+    lastCenterId = null
+    lastLodCompact = null
     if (graph) {
+      try {
+        graph.off?.()
+      } catch {
+        // ignore listener cleanup errors on destroyed instance
+      }
       graph.destroy()
       graph = null
       registerGraphInstance(-1)

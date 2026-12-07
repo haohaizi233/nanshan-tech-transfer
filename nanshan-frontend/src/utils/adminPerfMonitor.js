@@ -5,6 +5,7 @@ const counters = {
   smartTableLayouts: 0,
   graphRenders: 0,
   activeGraphInstances: 0,
+  pendingGraphRafs: 0,
   navCommits: 0,
 }
 
@@ -132,6 +133,10 @@ export function recordGraphRender() {
 
 export function registerGraphInstance(delta) {
   counters.activeGraphInstances = Math.max(0, counters.activeGraphInstances + delta)
+}
+
+export function registerGraphRaf(delta) {
+  counters.pendingGraphRafs = Math.max(0, counters.pendingGraphRafs + delta)
 }
 
 export function getPerfSnapshot() {
