@@ -44,7 +44,7 @@ WHERE e.status = 'active'
           )
           WHEN 'institution' THEN EXISTS (
               SELECT 1 FROM public.institution i
-               WHERE i.id = e.src_id AND i.deleted_at IS NULL
+               WHERE i.id = e.src_id AND i.status = 'active'
           )
           ELSE TRUE
       END
@@ -61,7 +61,7 @@ WHERE e.status = 'active'
           )
           WHEN 'institution' THEN EXISTS (
               SELECT 1 FROM public.institution i
-               WHERE i.id = e.dst_id AND i.deleted_at IS NULL
+               WHERE i.id = e.dst_id AND i.status = 'active'
           )
           ELSE TRUE
       END

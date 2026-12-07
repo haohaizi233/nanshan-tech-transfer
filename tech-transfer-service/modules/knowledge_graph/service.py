@@ -670,9 +670,9 @@ def sync_entity_kg_edges(
         return {"deactivated": deactivated, "staled": staled, "upserted": upserted}
 
     if entity_type == "institution":
-        cur.execute("SELECT id, status, deleted_at FROM institution WHERE id = %s", (eid,))
+        cur.execute("SELECT id, status FROM institution WHERE id = %s", (eid,))
         inst = cur.fetchone()
-        if not inst or inst.get("deleted_at") is not None or inst.get("status") != "active":
+        if not inst or inst.get("status") != "active":
             deactivated += _deactivate_entity_edges("institution", eid)
         return {"deactivated": deactivated, "staled": staled, "upserted": upserted}
 
