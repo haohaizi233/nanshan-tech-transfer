@@ -101,6 +101,15 @@ def transfer_workflow_env(migrated_db, monkeypatch):
         )
         coop_id = cur.fetchone()[0]
 
+        # 真实写入 AI 合作归因，使 cooperation_intent 线索能被解析为 ai_recommendation 渠道
+        cur.execute(
+            """
+            INSERT INTO ai_cooperation_attribution (cooperation_id, recommendation_id, result_type, result_id, user_id)
+            VALUES (%s, %s, 'achievement', %s, %s)
+            """,
+            (coop_id, rec_id, ach_id, mgr_a_id),
+        )
+
     pool_dsn = f"{PG_DSN.rsplit('/', 1)[0]}/{migrated_db.info.dbname}"
     pool = ThreadedConnectionPool(1, 4, pool_dsn, cursor_factory=RealDictCursor)
     monkeypatch.setattr(db, "_pool", pool)
@@ -176,7 +185,6 @@ def test_full_transfer_closed_loop_end_to_end(transfer_workflow_env):
         json={
             "sourceType": "bidirectional_match",
             "sourceId": task_id,
-            "recommendationId": env["rec_id"],
             "achievementId": env["ach_id"],
             "demandId": env["dmd_id"],
             "priority": "high",
@@ -185,6 +193,22 @@ def test_full_transfer_closed_loop_end_to_end(transfer_workflow_env):
     )
     assert r_lead.status_code == 200, r_lead.text
     lead_id = r_lead.json()["data"]["id"]
+
+    # R2 安全规则禁止 bidirectional_match 携带 recommendationId，AI 归因线索必须走
+    # cooperation_intent + 已核验归因记录；此条用于验证漏斗的 aiAttributed 统计。
+    r_ai_lead = c.post(
+        f"{OPS}/leads",
+        headers=h_a,
+        json={
+            "sourceType": "cooperation_intent",
+            "sourceId": env["coop_id"],
+            "achievementId": env["ach_id"],
+            "priority": "normal",
+            "summary": "合作意向 AI 归因转化线索",
+        },
+    )
+    assert r_ai_lead.status_code == 200, r_ai_lead.text
+    assert r_ai_lead.json()["data"]["attributionChannel"] == "ai_recommendation"
 
     r_assign = c.post(
         f"{OPS}/leads/{lead_id}/assign",
