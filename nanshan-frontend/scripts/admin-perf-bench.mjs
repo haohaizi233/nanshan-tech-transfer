@@ -4,17 +4,17 @@ import { spawn } from 'node:child_process'
 import { chromium } from '@playwright/test'
 
 const args = process.argv.slice(2)
-const outArgIdx = args.indexOf('--output')
-const outputPath = outArgIdx >= 0 ? args[outArgIdx + 1] : null
-const latencyArgIdx = args.indexOf('--latency')
-const apiLatencyMs = latencyArgIdx >= 0 ? Number(args[latencyArgIdx + 1] || 0) : 0
-const cpuArgIdx = args.indexOf('--cpu-rate')
-const cpuRate = cpuArgIdx >= 0 ? Number(args[cpuArgIdx + 1] || 1) : 1
-const iterArgIdx = args.indexOf('--iterations')
-const iterations = iterArgIdx >= 0 ? Number(args[iterArgIdx + 1] || 20) : 20
+const getArg = (flag, fallback) => {
+  const idx = args.indexOf(flag)
+  return idx >= 0 ? args[idx + 1] : fallback
+}
 
-const portArgIdx = args.indexOf('--port')
-const PORT = portArgIdx >= 0 ? Number(args[portArgIdx + 1] || 4173) : 4173
+const outputPath = getArg('--output', null)
+const apiLatencyMs = Number(getArg('--latency', 0))
+const cpuRate = Number(getArg('--cpu-rate', 1))
+const iterations = Number(getArg('--iterations', 30))
+const mode = getArg('--mode', 'bench') // 'bench' | 'kg-scale' | 'memory'
+const PORT = Number(getArg('--port', 4173))
 const BASE_URL = `http://127.0.0.1:${PORT}`
 
 function percentile(values, p) {
@@ -57,8 +57,11 @@ function waitForServer(url, timeoutMs = 15000) {
 
 const FAKE_PERMISSIONS = {
   userId: 1,
+  userNo: 'A00001',
   username: 'perf_admin',
   roleCode: 'super_admin',
+  dataScope: 'all',
+  organizationIds: [],
   isSuperAdmin: true,
   isPlatformAdmin: true,
   authorizationVersion: 7,
@@ -66,23 +69,68 @@ const FAKE_PERMISSIONS = {
   scopes: [],
 }
 
-const FAKE_ROWS = Array.from({ length: 15 }, (_, i) => ({
-  id: i + 1,
-  title: `高性能智能视觉与工业检测装备项目 #${i + 1}`,
-  name: `南山科技成果转化示例条目 #${i + 1}`,
-  username: `user_${i + 1}`,
-  realName: `管理员${i + 1}`,
-  orgName: '深圳南山智能制造研究院',
-  sourceOrgName: '深圳南山智能制造研究院',
-  categoryName: '智能制造',
-  status: i % 2 === 0 ? 'published' : 'pending_review',
-  maturityLevel: 'mature',
-  cooperationType: 'transfer',
-  createdAt: '2026-12-01T10:00:00Z',
-  updatedAt: '2026-12-06T10:00:00Z',
-}))
+function makeRows(prefix, count = 10) {
+  return Array.from({ length: count }, (_, i) => ({
+    id: i + 1,
+    userId: i + 1,
+    userNo: `U2026${String(i + 1).padStart(4, '0')}`,
+    displayName: `管理员${i + 1}`,
+    title: `${prefix}高性能智能视觉与工业检测装备项目 #${i + 1}`,
+    name: `${prefix}南山科技成果转化示例机构 #${i + 1}`,
+    orgName: '深圳南山智能制造研究院',
+    sourceOrgName: '深圳南山智能制造研究院',
+    categoryName: '智能制造',
+    kind: 'platform',
+    platformTypeKey: 'poc',
+    platformType: '概念验证中心',
+    status: i % 2 === 0 ? 'published' : 'pending_review',
+    maturityLevel: 'mature',
+    cooperationType: 'transfer',
+    budgetMinWan: 50,
+    budgetMaxWan: 150,
+    version: 1,
+    createdAt: '2026-12-01T10:00:00Z',
+    updatedAt: '2026-12-06T10:00:00Z',
+  }))
+}
+
+function makeSyntheticSubgraph(nodeCount, edgeCount) {
+  const types = ['achievement', 'demand', 'institution', 'technology', 'inventor']
+  const nodes = Array.from({ length: nodeCount }, (_, i) => {
+    const t = types[i % types.length]
+    const idNum = i + 1
+    return {
+      id: `${t}:${idNum}`,
+      entityType: t,
+      entityId: idNum,
+      label: `节点-${t}-${idNum}`,
+      hop: i === 0 ? 0 : (i % 3) + 1,
+      pagerank: 1 / (i + 1),
+    }
+  })
+  const edges = Array.from({ length: edgeCount }, (_, i) => {
+    const src = nodes[i % nodeCount]
+    const dst = nodes[(i * 7 + 3) % nodeCount]
+    return {
+      id: `edge:${i + 1}`,
+      source: src.id,
+      target: dst.id === src.id ? nodes[(i + 1) % nodeCount].id : dst.id,
+      relationType: i % 2 === 0 ? 'matched_with' : 'in_technology',
+      relationLabel: '匹配关系',
+      relationSource: 'confirmed_fact',
+      confidence: 0.9,
+      reviewStatus: 'approved',
+    }
+  })
+  return { root: nodes[0]?.id || 'achievement:1', nodes, edges }
+}
 
 async function installMockApi(context, tracker) {
+  let kgScale = { nodes: 24, edges: 23 }
+  tracker.setKgScale = (nodes, edges) => {
+    kgScale = { nodes, edges }
+  }
+
   await context.route('**/api/tech-transfer/v1/**', async (route) => {
     const req = route.request()
     const url = new URL(req.url())
@@ -104,57 +152,146 @@ async function installMockApi(context, tracker) {
 
     if (apiPath === '/admin/me/permissions') return ok(FAKE_PERMISSIONS)
     if (apiPath === '/admin/notifications/summary') {
-      return ok({ total: 3, categories: { achievement: 1, demand: 1, cooperation: 1, organization: 0, membership: 0 }, reviewBreakdown: { achievement: 1, demand: 1 } })
+      return ok({
+        total: 3,
+        categories: { achievement: 1, demand: 1, cooperation: 1, organization: 0, membership: 0 },
+        reviewBreakdown: { achievement: 1, demand: 1 },
+      })
     }
     if (apiPath === '/admin/dashboard/summary') {
-      return ok({ users: 120, achievements: 85, demands: 64, cooperations: 22, institutions: 18, pendingAchievements: 2, pendingDemands: 3, pendingCooperations: 1, pendingOrganizationApplications: 0, pendingOrganizationAdminApplications: 0, pendingMembershipApplications: 0, achievementStatus: {}, demandStatus: {} })
+      return ok({
+        users: 120,
+        achievements: 85,
+        demands: 64,
+        cooperations: 22,
+        institutions: 18,
+        pendingAchievements: 2,
+        pendingDemands: 3,
+        pendingCooperations: 1,
+        pendingOrganizationApplications: 0,
+        pendingOrganizationAdminApplications: 0,
+        pendingMembershipApplications: 0,
+        achievementStatus: { published: 60, pending_review: 25 },
+        demandStatus: { published: 40, pending_review: 24 },
+      })
     }
-    if (apiPath === '/admin/dashboard/trend') return ok({ days: 7, dates: ['12-01', '12-02', '12-03', '12-04', '12-05', '12-06', '12-07'], users: [1, 2, 3, 2, 4, 3, 5], achievements: [2, 1, 3, 2, 2, 4, 3], demands: [1, 3, 2, 1, 3, 2, 4] })
-    if (apiPath === '/admin/dashboard/todos' || apiPath === '/admin/dashboard/activities') return ok({ list: [] })
-    if (apiPath === '/admin/achievement-categories' || apiPath === '/admin/demand-categories' || apiPath === '/admin/content-organizations') {
-      return ok([{ id: 1, name: '智能制造' }, { id: 2, name: '人工智能' }])
+    if (apiPath === '/admin/dashboard/trend') {
+      return ok({
+        days: 7,
+        labels: ['12-01', '12-02', '12-03', '12-04', '12-05', '12-06', '12-07'],
+        dates: ['12-01', '12-02', '12-03', '12-04', '12-05', '12-06', '12-07'],
+        users: [1, 2, 3, 2, 4, 3, 5],
+        achievements: [2, 1, 3, 2, 2, 4, 3],
+        demands: [1, 3, 2, 1, 3, 2, 4],
+      })
+    }
+    if (apiPath === '/admin/dashboard/todos' || apiPath === '/admin/dashboard/activities') {
+      return ok({ list: [], total: 0 })
+    }
+    if (apiPath === '/achievements/categories') {
+      return ok([
+        { id: 1, code: 'smart_mfg', name: '智能制造', sortOrder: 1 },
+        { id: 2, code: 'ai', name: '人工智能', sortOrder: 2 },
+      ])
+    }
+    if (apiPath === '/admin/demand-categories') {
+      return ok([
+        { id: 1, code: 'tech_rd', name: '技术研发' },
+        { id: 2, code: 'equip', name: '装备升级' },
+      ])
+    }
+    if (apiPath === '/admin/content-organizations') {
+      return ok([{ id: 1, name: '深圳南山智能制造研究院' }])
     }
     if (apiPath === '/admin/knowledge-graph/stats') {
       return ok({ approvedEdges: 42, pendingEdges: 3, publishedAchievements: 20, publishedDemands: 15 })
     }
     if (apiPath === '/admin/knowledge-graph/entities/search') {
-      return ok({ list: [{ entityType: 'achievement', entityId: 1, label: '高精度工业视觉检测' }] })
+      return ok({ list: [{ entityType: 'achievement', entityId: 1, label: '高精度工业视觉检测', status: 'published' }] })
     }
     if (apiPath === '/admin/knowledge-graph/subgraph') {
-      return ok({
-        root: 'achievement:1',
-        nodes: Array.from({ length: 24 }, (_, i) => ({
-          id: i === 0 ? 'achievement:1' : `demand:${i + 1}`,
-          entityType: i === 0 ? 'achievement' : 'demand',
-          entityId: i + 1,
-          label: `节点-${i + 1}`,
-          hop: i === 0 ? 0 : 1,
-          pagerank: 0.1,
-        })),
-        edges: Array.from({ length: 23 }, (_, i) => ({
-          id: `edge:${i + 1}`,
-          source: 'achievement:1',
-          target: `demand:${i + 2}`,
-          relationType: 'matched_with',
-          relationLabel: '匹配需求',
-          relationSource: 'confirmed_fact',
-          confidence: 1,
-          reviewStatus: 'approved',
-        })),
-      })
+      return ok(makeSyntheticSubgraph(kgScale.nodes, kgScale.edges))
+    }
+    if (apiPath.startsWith('/admin/knowledge-graph/entities/')) {
+      return ok({ entityType: 'achievement', entityId: 1, label: '高精度工业视觉检测', attributes: {} })
     }
     if (apiPath === '/admin/knowledge-graph/edges' || apiPath === '/admin/knowledge-graph/industry-intelligence') {
       return ok({ list: [], domains: [] })
     }
-    if (apiPath.startsWith('/admin/')) {
-      return ok({ list: FAKE_ROWS, total: 15, page: 1, pageSize: 10, totalPages: 2 })
+    if (
+      apiPath === '/admin/achievements' ||
+      apiPath === '/admin/demands' ||
+      apiPath === '/admin/institutions' ||
+      apiPath === '/admin/users' ||
+      apiPath === '/admin/cooperations' ||
+      apiPath === '/admin/logs' ||
+      apiPath === '/admin/audit-logs' ||
+      apiPath === '/admin/institution-registrations'
+    ) {
+      const page = Number(url.searchParams.get('page') || 1)
+      const pageSize = Number(url.searchParams.get('pageSize') || 10)
+      return ok({ list: makeRows('', Math.min(pageSize, 10)), total: 25, page, pageSize, totalPages: 3 })
     }
-    return ok({})
+    if (apiPath === '/admin/ai/overview') {
+      return ok({ runtime: { readiness: { aiChatReady: true }, chatWorkerCapacity: 2, executionSlotsAvailable: 2 } })
+    }
+    if (apiPath === '/admin/ai/funnel') {
+      return ok({ stages: [], total: 0 })
+    }
+    if (apiPath === '/admin/ai/usage') {
+      return ok({ dataStatus: 'ok', usageSource: 'provider_reported', chatTurns: 12, evaluationTasks: 3, totalTokens: 1000, reportedCalls: 5, totalCalls: 5 })
+    }
+    if (apiPath === '/admin/ai/recommendations') {
+      return ok({ list: [], total: 0, page: 1, pageSize: 10, totalPages: 1 })
+    }
+    if (apiPath === '/admin/system/overview') {
+      return ok({ platformStatus: 'healthy', services: [] })
+    }
+    if (apiPath === '/admin/system/roles' || apiPath === '/admin/system/administrators') {
+      return ok({ list: [], roles: [], permissionGroups: [] })
+    }
+
+    tracker.unmatchedPaths.push(apiPath)
+    return route.fulfill({
+      status: 404,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 40400, message: `Unmocked API: ${apiPath}` }),
+    })
   })
+}
+
+async function measureStep(page, cdp, tracker, fn) {
+  const beforeTotal = tracker.totalCalls
+  const beforePerm = tracker.permissionCalls
+  const mBefore = await cdp.send('Performance.getMetrics')
+  const mapBefore = Object.fromEntries(mBefore.metrics.map((m) => [m.name, m.value]))
+  await page.evaluate(() => { window.__perfLongTasks = [] })
+
+  const t0 = performance.now()
+  const split = await fn(t0)
+  const elapsed = Number((performance.now() - t0).toFixed(2))
+
+  const mAfter = await cdp.send('Performance.getMetrics')
+  const mapAfter = Object.fromEntries(mAfter.metrics.map((m) => [m.name, m.value]))
+  const lt = await page.evaluate(() => (window.__perfLongTasks || []).length)
+
+  return {
+    elapsed,
+    split: split || {},
+    permCalls: tracker.permissionCalls - beforePerm,
+    totalCalls: tracker.totalCalls - beforeTotal,
+    longTasks: lt,
+    layoutCount: Math.max(0, (mapAfter.LayoutCount || 0) - (mapBefore.LayoutCount || 0)),
+    layoutDurationMs: Number((((mapAfter.LayoutDuration || 0) - (mapBefore.LayoutDuration || 0)) * 1000).toFixed(2)),
+    recalcStyleMs: Number((((mapAfter.RecalcStyleDuration || 0) - (mapBefore.RecalcStyleDuration || 0)) * 1000).toFixed(2)),
+  }
 }
 
 async function runScenario(page, cdp, tracker, name, fn, count) {
   const durations = []
+  const feedbackTimes = []
+  const commitTimes = []
+  const dataReadyTimes = []
   const permCalls = []
   const totalCalls = []
   const longTasks = []
@@ -163,38 +300,45 @@ async function runScenario(page, cdp, tracker, name, fn, count) {
   const recalcDurations = []
 
   for (let i = 0; i < count; i += 1) {
-    const beforeTotal = tracker.totalCalls
-    const beforePerm = tracker.permissionCalls
-    const mBefore = await cdp.send('Performance.getMetrics')
-    const mapBefore = Object.fromEntries(mBefore.metrics.map((m) => [m.name, m.value]))
-    await page.evaluate(() => { window.__perfLongTasks = [] })
-
-    const t0 = performance.now()
-    await fn(i)
-    const elapsed = Number((performance.now() - t0).toFixed(2))
-
-    const mAfter = await cdp.send('Performance.getMetrics')
-    const mapAfter = Object.fromEntries(mAfter.metrics.map((m) => [m.name, m.value]))
-    const lt = await page.evaluate(() => (window.__perfLongTasks || []).length)
-
-    durations.push(elapsed)
-    permCalls.push(tracker.permissionCalls - beforePerm)
-    totalCalls.push(tracker.totalCalls - beforeTotal)
-    longTasks.push(lt)
-    layoutCounts.push(Math.max(0, (mapAfter.LayoutCount || 0) - (mapBefore.LayoutCount || 0)))
-    layoutDurations.push(Number((((mapAfter.LayoutDuration || 0) - (mapBefore.LayoutDuration || 0)) * 1000).toFixed(2)))
-    recalcDurations.push(Number((((mapAfter.RecalcStyleDuration || 0) - (mapBefore.RecalcStyleDuration || 0)) * 1000).toFixed(2)))
+    const r = await measureStep(page, cdp, tracker, (t0) => fn(i, t0))
+    durations.push(r.elapsed)
+    if (r.split.visualFeedbackMs != null) feedbackTimes.push(r.split.visualFeedbackMs)
+    if (r.split.routeCommitMs != null) commitTimes.push(r.split.routeCommitMs)
+    if (r.split.dataReadyMs != null) dataReadyTimes.push(r.split.dataReadyMs)
+    permCalls.push(r.permCalls)
+    totalCalls.push(r.totalCalls)
+    longTasks.push(r.longTasks)
+    layoutCounts.push(r.layoutCount)
+    layoutDurations.push(r.layoutDurationMs)
+    recalcDurations.push(r.recalcStyleMs)
   }
 
   return {
     scenario: name,
     durationMs: summarize(durations),
+    visualFeedbackMs: summarize(feedbackTimes),
+    routeCommitMs: summarize(commitTimes),
+    dataReadyMs: summarize(dataReadyTimes),
     permissionCalls: summarize(permCalls),
     totalApiCalls: summarize(totalCalls),
     longTasks: summarize(longTasks),
     layoutCount: summarize(layoutCounts),
     layoutDurationMs: summarize(layoutDurations),
     recalcStyleMs: summarize(recalcDurations),
+  }
+}
+
+async function getHeapSnapshot(cdp) {
+  const natural = await cdp.send('Performance.getMetrics')
+  const natMap = Object.fromEntries(natural.metrics.map((m) => [m.name, m.value]))
+  await cdp.send('HeapProfiler.enable').catch(() => {})
+  await cdp.send('HeapProfiler.collectGarbage').catch(() => {})
+  const forced = await cdp.send('Performance.getMetrics')
+  const forcedMap = Object.fromEntries(forced.metrics.map((m) => [m.name, m.value]))
+  return {
+    naturalHeapMB: Number(((natMap.JSHeapUsedSize || 0) / 1048576).toFixed(2)),
+    forcedGcHeapMB: Number(((forcedMap.JSHeapUsedSize || 0) / 1048576).toFixed(2)),
+    domNodes: forcedMap.Nodes || natMap.Nodes || 0,
   }
 }
 
@@ -208,7 +352,7 @@ async function main() {
     await waitForServer(BASE_URL)
     const browser = await chromium.launch({ headless: true })
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
-    const tracker = { totalCalls: 0, permissionCalls: 0, byPath: {} }
+    const tracker = { totalCalls: 0, permissionCalls: 0, byPath: {}, unmatchedPaths: [] }
     await installMockApi(context, tracker)
 
     await context.addInitScript(() => {
@@ -236,75 +380,138 @@ async function main() {
     }
 
     const coldT0 = performance.now()
-    await page.goto(`${BASE_URL}/admin/overview`, { waitUntil: 'networkidle' })
+    await page.goto(`${BASE_URL}/admin/overview`, { waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('h1:has-text("数据概览")', { timeout: 15000 })
     const coldMs = Number((performance.now() - coldT0).toFixed(2))
-    const initialMetrics = await cdp.send('Performance.getMetrics')
-    const initialMap = Object.fromEntries(initialMetrics.metrics.map((m) => [m.name, m.value]))
+    const initialSnap = await getHeapSnapshot(cdp)
 
-    const clickNav = async (label, headingSelector) => {
-      await page.locator('.sidebar .menu-item', { hasText: label }).click()
-      await page.waitForSelector(headingSelector, { timeout: 10000 })
+    const clickNav = async (label, headingSelector, urlRegex, dataSelector, t0) => {
+      const btn = page.locator('.sidebar .menu-item', { hasText: label })
+      await btn.click()
+      const visualFeedbackMs = Number((performance.now() - t0).toFixed(2))
+      if (urlRegex) await page.waitForURL(urlRegex, { timeout: 15000 })
+      const routeCommitMs = Number((performance.now() - t0).toFixed(2))
+      await page.waitForSelector(headingSelector, { timeout: 15000 })
+      if (dataSelector) await page.waitForSelector(dataSelector, { timeout: 15000 })
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+      const dataReadyMs = Number((performance.now() - t0).toFixed(2))
+      return { visualFeedbackMs, routeCommitMs, dataReadyMs }
     }
 
-    const results = []
-    results.push(await runScenario(page, cdp, tracker, 'overview_to_achievements_and_back', async (i) => {
-      if (i % 2 === 0) await clickNav('成果管理', 'h1:has-text("成果管理")')
-      else await clickNav('数据概览', 'h1:has-text("数据概览")')
-    }, iterations))
+    let output = {}
 
-    results.push(await runScenario(page, cdp, tracker, 'achievements_requirements_institutions_users', async (i) => {
-      const seq = [
-        ['成果管理', 'h1:has-text("成果管理")'],
-        ['需求管理', 'h1:has-text("需求管理")'],
-        ['机构管理', 'h1:has-text("机构管理")'],
-        ['用户管理', 'h1:has-text("用户管理")'],
+    if (mode === 'kg-scale') {
+      const scales = [
+        [80, 200],
+        [200, 500],
+        [500, 1500],
+        [1000, 3000],
       ]
-      const [label, sel] = seq[i % seq.length]
-      await clickNav(label, sel)
-    }, iterations))
-
-    results.push(await runScenario(page, cdp, tracker, 'ai_and_system_tabs', async (i) => {
-      if (i % 2 === 0) {
-        await clickNav('AI推荐管理', 'h1:has-text("AI 推荐管理")')
-      } else {
-        await clickNav('系统管理', 'h1:has-text("系统管理")')
+      const kgResults = []
+      for (const [nodes, edges] of scales) {
+        tracker.setKgScale(nodes, edges)
+        await clickNav('成果管理', 'h1:has-text("成果管理")', /\/admin\/achievements/, 'table tbody tr', performance.now())
+        const t0 = performance.now()
+        const split = await clickNav('科技知识图谱', 'h1:has-text("科技知识图谱")', /\/admin\/knowledge-graph/, '.kg-g6-container canvas', t0)
+        const interactiveMs = Number((performance.now() - t0).toFixed(2))
+        kgResults.push({ nodes, edges, ...split, interactiveMs })
       }
-    }, Math.min(iterations, 10)))
+      output = { generatedAt: new Date().toISOString(), mode, config: { apiLatencyMs, cpuRate }, scales: kgResults }
+    } else if (mode === 'memory') {
+      const checkpoints = []
+      const cycleRoutes = [
+        ['成果管理', 'h1:has-text("成果管理")', /\/admin\/achievements/],
+        ['需求管理', 'h1:has-text("需求管理")', /\/admin\/requirements/],
+        ['机构管理', 'h1:has-text("机构管理")', /\/admin\/institutions/],
+        ['用户管理', 'h1:has-text("用户管理")', /\/admin\/users/],
+      ]
+      checkpoints.push({ stage: 'initial', ...(await getHeapSnapshot(cdp)) })
+      for (let i = 0; i < 100; i += 1) {
+        const [label, sel, re] = cycleRoutes[i % cycleRoutes.length]
+        await clickNav(label, sel, re, null, performance.now())
+      }
+      checkpoints.push({ stage: 'after_100_nav', ...(await getHeapSnapshot(cdp)) })
+      for (let i = 0; i < 200; i += 1) {
+        const [label, sel, re] = cycleRoutes[i % cycleRoutes.length]
+        await clickNav(label, sel, re, null, performance.now())
+      }
+      checkpoints.push({ stage: 'after_300_nav', ...(await getHeapSnapshot(cdp)) })
+      for (let i = 0; i < 30; i += 1) {
+        await clickNav('科技知识图谱', 'h1:has-text("科技知识图谱")', /\/admin\/knowledge-graph/, '.kg-g6-container canvas', performance.now())
+        await clickNav('成果管理', 'h1:has-text("成果管理")', /\/admin\/achievements/, null, performance.now())
+      }
+      checkpoints.push({ stage: 'after_30_kg_cycles', ...(await getHeapSnapshot(cdp)) })
+      for (let i = 0; i < 100; i += 1) {
+        await page.locator('.sidebar .collapse-button').click()
+      }
+      await page.waitForTimeout(300)
+      checkpoints.push({ stage: 'after_100_sidebar_toggles', ...(await getHeapSnapshot(cdp)) })
+      output = { generatedAt: new Date().toISOString(), mode, checkpoints }
+    } else {
+      const results = []
+      results.push(await runScenario(page, cdp, tracker, 'overview_to_achievements_and_back', async (i, t0) => {
+        if (i % 2 === 0) return clickNav('成果管理', 'h1:has-text("成果管理")', /\/admin\/achievements/, 'table tbody tr', t0)
+        return clickNav('数据概览', 'h1:has-text("数据概览")', /\/admin\/overview/, '.stat-card, .overview-page', t0)
+      }, iterations))
 
-    results.push(await runScenario(page, cdp, tracker, 'knowledge_graph_enter_exit', async (i) => {
-      if (i % 2 === 0) await clickNav('科技知识图谱', 'h1:has-text("科技知识图谱")')
-      else await clickNav('成果管理', 'h1:has-text("成果管理")')
-    }, Math.min(iterations, 10)))
+      results.push(await runScenario(page, cdp, tracker, 'achievements_requirements_institutions_users', async (i, t0) => {
+        const seq = [
+          ['成果管理', 'h1:has-text("成果管理")', /\/admin\/achievements/],
+          ['需求管理', 'h1:has-text("需求管理")', /\/admin\/requirements/],
+          ['机构管理', 'h1:has-text("机构管理")', /\/admin\/institutions/],
+          ['用户管理', 'h1:has-text("用户管理")', /\/admin\/users/],
+        ]
+        const [label, sel, re] = seq[i % seq.length]
+        return clickNav(label, sel, re, 'table tbody tr', t0)
+      }, iterations))
 
-    await clickNav('成果管理', 'h1:has-text("成果管理")')
-    results.push(await runScenario(page, cdp, tracker, 'sidebar_toggle_on_table', async () => {
-      await page.locator('.sidebar .collapse-button').click()
-      await page.waitForTimeout(260)
-    }, iterations))
+      results.push(await runScenario(page, cdp, tracker, 'ai_and_system_tabs', async (i, t0) => {
+        if (i % 2 === 0) return clickNav('AI推荐管理', 'h1:has-text("AI 推荐管理")', /\/admin\/ai\//, null, t0)
+        return clickNav('系统管理', 'h1:has-text("系统管理")', /\/admin\/system\//, null, t0)
+      }, Math.min(iterations, 20)))
 
-    const finalMetrics = await cdp.send('Performance.getMetrics')
-    const finalMap = Object.fromEntries(finalMetrics.metrics.map((m) => [m.name, m.value]))
+      results.push(await runScenario(page, cdp, tracker, 'knowledge_graph_enter_exit', async (i, t0) => {
+        if (i % 2 === 0) return clickNav('科技知识图谱', 'h1:has-text("科技知识图谱")', /\/admin\/knowledge-graph/, '.kg-g6-container canvas', t0)
+        return clickNav('成果管理', 'h1:has-text("成果管理")', /\/admin\/achievements/, 'table tbody tr', t0)
+      }, Math.min(iterations, 20)))
 
-    const report = {
-      generatedAt: new Date().toISOString(),
-      config: { apiLatencyMs, cpuRate, iterations },
-      coldLoadMs: coldMs,
-      initialDomNodes: initialMap.Nodes || 0,
-      finalDomNodes: finalMap.Nodes || 0,
-      initialHeapMB: Number(((initialMap.JSHeapUsedSize || 0) / 1048576).toFixed(2)),
-      finalHeapMB: Number(((finalMap.JSHeapUsedSize || 0) / 1048576).toFixed(2)),
-      apiCountsTotal: tracker.totalCalls,
-      permissionCallsTotal: tracker.permissionCalls,
-      scenarios: results,
+      await clickNav('成果管理', 'h1:has-text("成果管理")', /\/admin\/achievements/, 'table tbody tr', performance.now())
+      results.push(await runScenario(page, cdp, tracker, 'sidebar_toggle_on_table', async () => {
+        await page.locator('.sidebar .collapse-button').click()
+        await page.waitForTimeout(280)
+        return {}
+      }, Math.min(iterations, 20)))
+
+      const finalSnap = await getHeapSnapshot(cdp)
+      output = {
+        generatedAt: new Date().toISOString(),
+        mode,
+        config: { apiLatencyMs, cpuRate, iterations },
+        coldLoadMs: coldMs,
+        initialDomNodes: initialSnap.domNodes,
+        finalDomNodes: finalSnap.domNodes,
+        initialHeapMB: initialSnap.naturalHeapMB,
+        finalHeapMB: finalSnap.naturalHeapMB,
+        initialForcedGcHeapMB: initialSnap.forcedGcHeapMB,
+        finalForcedGcHeapMB: finalSnap.forcedGcHeapMB,
+        apiCountsTotal: tracker.totalCalls,
+        permissionCallsTotal: tracker.permissionCalls,
+        unmatchedPaths: tracker.unmatchedPaths,
+        scenarios: results,
+      }
     }
 
-    const json = JSON.stringify(report, null, 2)
+    const json = JSON.stringify(output, null, 2)
     if (outputPath) {
       fs.mkdirSync(path.dirname(outputPath), { recursive: true })
       fs.writeFileSync(outputPath, json, 'utf-8')
     }
     console.log(json)
     await browser.close()
+
+    if (tracker.unmatchedPaths.length > 0) {
+      throw new Error(`Unmocked API paths encountered: ${[...new Set(tracker.unmatchedPaths)].join(', ')}`)
+    }
   } finally {
     preview.kill()
   }

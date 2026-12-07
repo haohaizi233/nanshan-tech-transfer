@@ -1,0 +1,42 @@
+{
+  "generatedAt": "2026-12-07T09:20:24.543Z",
+  "mode": "kg-scale",
+  "config": {
+    "apiLatencyMs": 0,
+    "cpuRate": 1
+  },
+  "scales": [
+    {
+      "nodes": 80,
+      "edges": 200,
+      "visualFeedbackMs": 37.75,
+      "routeCommitMs": 130.67,
+      "dataReadyMs": 1520.87,
+      "interactiveMs": 1520.89
+    },
+    {
+      "nodes": 200,
+      "edges": 500,
+      "visualFeedbackMs": 60.63,
+      "routeCommitMs": 60.91,
+      "dataReadyMs": 942.82,
+      "interactiveMs": 942.84
+    },
+    {
+      "nodes": 500,
+      "edges": 1500,
+      "visualFeedbackMs": 43.05,
+      "routeCommitMs": 43.17,
+      "dataReadyMs": 2740.36,
+      "interactiveMs": 2740.38
+    },
+    {
+      "nodes": 1000,
+      "edges": 3000,
+      "visualFeedbackMs": 48.35,
+      "routeCommitMs": 48.47,
+      "dataReadyMs": 5618.73,
+      "interactiveMs": 5618.74
+    }
+  ]
+}

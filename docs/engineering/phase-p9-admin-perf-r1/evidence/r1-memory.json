@@ -1,0 +1,36 @@
+{
+  "generatedAt": "2026-12-07T09:21:34.983Z",
+  "mode": "memory",
+  "checkpoints": [
+    {
+      "stage": "initial",
+      "naturalHeapMB": 3.37,
+      "forcedGcHeapMB": 3.39,
+      "domNodes": 585
+    },
+    {
+      "stage": "after_100_nav",
+      "naturalHeapMB": 7.99,
+      "forcedGcHeapMB": 5.25,
+      "domNodes": 2465
+    },
+    {
+      "stage": "after_300_nav",
+      "naturalHeapMB": 5.58,
+      "forcedGcHeapMB": 5.48,
+      "domNodes": 2465
+    },
+    {
+      "stage": "after_30_kg_cycles",
+      "naturalHeapMB": 21.9,
+      "forcedGcHeapMB": 14.64,
+      "domNodes": 11443
+    },
+    {
+      "stage": "after_100_sidebar_toggles",
+      "naturalHeapMB": 14.92,
+      "forcedGcHeapMB": 14.67,
+      "domNodes": 11446
+    }
+  ]
+}
