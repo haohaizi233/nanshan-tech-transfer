@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query, Request
+from pydantic import BaseModel, Field
 
 from config import settings
 from core.middleware import backend_identity
@@ -13,6 +14,10 @@ from db import get_cursor
 from modules.knowledge_graph.service import (
     build_industry_intelligence,
     build_knowledge_graph_from_db,
+    find_relation_paths,
+    get_entity_detail,
+    get_entity_neighbors,
+    get_graph_stats,
     list_relation_edges,
     query_subgraph_db,
     review_relation_edge,
@@ -21,6 +26,17 @@ from modules.knowledge_graph.service import (
     upsert_entity_alias,
     upsert_relation_edge,
 )
+
+
+class GraphPathRequest(BaseModel):
+    srcType: str = Field(..., min_length=1, max_length=32)
+    srcId: int = Field(..., ge=1)
+    dstType: str = Field(..., min_length=1, max_length=32)
+    dstId: int = Field(..., ge=1)
+    maxHops: int = Field(3, ge=1, le=4)
+    mode: str = Field("bfs", pattern="^(bfs|dijkstra)$")
+    includeUnapproved: bool = False
+
 
 router = APIRouter(prefix=f"{settings.API_PREFIX}/admin/knowledge-graph", tags=["knowledge-graph"])
 
@@ -90,21 +106,74 @@ def route_query_subgraph(
     )
 
 
+@router.get("/entities/{entity_type}/{entity_id}")
+def route_entity_detail(entity_type: str, entity_id: int, _: dict = Depends(backend_identity)):
+    return success(get_entity_detail(entity_type, entity_id))
+
+
+@router.get("/neighbors")
+def route_entity_neighbors(
+    entityType: str = Query(...),
+    entityId: int = Query(...),
+    limit: int = Query(25, ge=1, le=50),
+    includeUnapproved: bool = Query(False),
+    _: dict = Depends(backend_identity),
+):
+    return success(
+        get_entity_neighbors(
+            entityType,
+            entityId,
+            max_neighbors=limit,
+            include_unapproved=includeUnapproved,
+        )
+    )
+
+
+@router.get("/stats")
+def route_graph_stats(_: dict = Depends(backend_identity)):
+    return success(get_graph_stats())
+
+
+@router.post("/paths")
+def route_find_paths(body: GraphPathRequest, _: dict = Depends(backend_identity)):
+    return success(
+        find_relation_paths(
+            body.srcType,
+            body.srcId,
+            body.dstType,
+            body.dstId,
+            max_hops=body.maxHops,
+            mode=body.mode,
+            include_unapproved=body.includeUnapproved,
+        )
+    )
+
+
 @router.get("/industry-intelligence")
-def route_industry_intelligence(_: dict = Depends(backend_identity)):
+def route_industry_intelligence(
+    days: int = Query(90, ge=0, le=3650),
+    _: dict = Depends(backend_identity),
+):
+    ach_date_filter = "AND a.created_at >= NOW() - make_interval(days => %s)" if days > 0 else ""
+    dem_date_filter = "AND d.created_at >= NOW() - make_interval(days => %s)" if days > 0 else ""
+    params = (days, days) if days > 0 else ()
+    period_label = f"近{days}天" if days > 0 else "全量已发布记录"
     with get_cursor() as cur:
         cur.execute(
-            """
+            f"""
             SELECT 'achievement' AS kind, COALESCE(c.name, '未分类') AS domain
               FROM achievement a
               LEFT JOIN achievement_category c ON c.id = a.category_id
              WHERE a.status = 'published' AND a.deleted_at IS NULL
+               {ach_date_filter}
             UNION ALL
             SELECT 'demand' AS kind, COALESCE(dc.name, '未分类') AS domain
               FROM demand d
               LEFT JOIN demand_category dc ON dc.id = d.category_id
              WHERE d.status = 'published' AND d.deleted_at IS NULL
-            """
+               {dem_date_filter}
+            """,
+            params,
         )
         rows = cur.fetchall() or []
-    return success(build_industry_intelligence(rows))
+    return success(build_industry_intelligence(rows, period_label=period_label))

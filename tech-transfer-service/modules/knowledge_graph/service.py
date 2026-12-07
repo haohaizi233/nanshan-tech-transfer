@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import heapq
 import re
 from collections import deque
 from datetime import UTC, datetime
@@ -15,6 +16,25 @@ from modules.audit.service import record as audit_record
 VALID_ENTITY_TYPES = {"achievement", "demand", "institution", "inventor", "technology"}
 VALID_RELATION_SOURCES = {"confirmed_fact", "rule_inferred", "ai_suggested"}
 VALID_REVIEW_STATUSES = {"pending", "approved", "rejected"}
+
+RELATION_LABELS: dict[str, str] = {
+    "belongs_to_org": "所属机构",
+    "posted_by_org": "发布机构",
+    "in_technology": "涉及技术",
+    "requires_technology": "所需技术",
+    "matched_in_project": "项目转化",
+    "related_achievement": "相关成果",
+    "matched_demand": "匹配需求",
+    "invented_by": "发明人",
+    "cooperates_with": "合作关联",
+    "related_patent": "关联专利",
+    "related_to": "关联",
+}
+
+
+def relation_label(rel_type: str) -> str:
+    return RELATION_LABELS.get(str(rel_type or "").strip(), str(rel_type or "关联"))
+
 
 _CORP_SUFFIX_RE = re.compile(r"(有限公司|股份有限公司|研究院|研究所|实验室|中心)$")
 _NOISE_RE = re.compile(r"[\s\-_·.,，。()（）\[\]【】]+")
@@ -787,16 +807,28 @@ def traverse_graph(
             if ekey not in seen_edges:
                 seen_edges.add(ekey)
                 neighbors_emitted += 1
+                raw_eid = edge.get("edge_id") or edge.get("id")
+                edge_uid = (
+                    f"edge:{raw_eid}"
+                    if raw_eid is not None
+                    else f"{s_node[0]}:{s_node[1]}-{rel}->{d_node[0]}:{d_node[1]}"
+                )
                 out_edges.append(
                     {
+                        "id": edge_uid,
+                        "edgeId": int(raw_eid) if str(raw_eid or "").isdigit() else None,
+                        "source": f"{s_node[0]}:{s_node[1]}",
+                        "target": f"{d_node[0]}:{d_node[1]}",
                         "srcType": s_node[0],
                         "srcId": s_node[1],
                         "relationType": rel,
+                        "relationLabel": relation_label(rel),
                         "dstType": d_node[0],
                         "dstId": d_node[1],
                         "relationSource": edge.get("relation_source") or edge.get("relationSource") or "confirmed_fact",
                         "confidence": float(edge.get("confidence", 1.0)),
                         "reviewStatus": rev,
+                        "evidenceNote": edge.get("evidence_note") or edge.get("evidenceNote") or "",
                     }
                 )
             if nxt not in visited:
@@ -807,21 +839,205 @@ def traverse_graph(
                 queue.append((nxt[0], nxt[1], depth + 1))
 
     nodes = [
-        {"entityType": k[0], "entityId": k[1], "hop": h}
+        {
+            "id": f"{k[0]}:{k[1]}",
+            "entityType": k[0],
+            "entityId": k[1],
+            "label": f"{k[0]}#{k[1]}",
+            "hop": h,
+        }
         for k, h in sorted(visited.items(), key=lambda x: (x[1], x[0][0], x[0][1]))
     ]
     return {
+        "root": f"{start_node[0]}:{start_node[1]}",
         "startNode": {"entityType": start_node[0], "entityId": start_node[1]},
         "hops": hops_limit,
         "nodes": nodes,
         "edges": out_edges,
         "truncated": truncated,
+        "meta": {
+            "nodeCount": len(nodes),
+            "edgeCount": len(out_edges),
+            "maxHops": hops_limit,
+            "truncated": truncated,
+        },
         "budget": {
             "maxNodes": node_budget,
             "maxEdges": edge_budget,
             "maxNeighborsPerNode": neighbor_budget,
         },
     }
+
+
+def compute_personalized_pagerank(
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    start_node_id: str | None = None,
+    *,
+    alpha: float = 0.85,
+    iterations: int = 20,
+) -> dict[str, float]:
+    """在授权子图上执行确定性 Personalized PageRank (alpha=0.85)。"""
+    node_ids = [str(n["id"]) for n in nodes if n.get("id")]
+    if not node_ids:
+        return {}
+    n_count = len(node_ids)
+    adj: dict[str, list[str]] = {nid: [] for nid in node_ids}
+    for e in edges:
+        src = str(e.get("source") or f"{e.get('srcType')}:{e.get('srcId')}")
+        dst = str(e.get("target") or f"{e.get('dstType')}:{e.get('dstId')}")
+        if src in adj and dst in adj and src != dst:
+            adj[src].append(dst)
+            adj[dst].append(src)
+
+    seed = {nid: (1.0 if nid == start_node_id else 0.0) for nid in node_ids}
+    if sum(seed.values()) == 0.0:
+        seed = dict.fromkeys(node_ids, 1.0 / n_count)
+    ranks = dict(seed)
+
+    for _ in range(max(1, iterations)):
+        nxt = {nid: (1.0 - alpha) * seed[nid] for nid in node_ids}
+        dangling_mass = 0.0
+        for nid in node_ids:
+            nbrs = adj[nid]
+            if not nbrs:
+                dangling_mass += ranks[nid]
+                continue
+            share = alpha * ranks[nid] / len(nbrs)
+            for nb in nbrs:
+                nxt[nb] += share
+        if dangling_mass > 0:
+            for nid in node_ids:
+                nxt[nid] += alpha * dangling_mass * seed[nid]
+        ranks = nxt
+
+    max_rank = max(ranks.values()) or 1.0
+    return {nid: round(val / max_rank, 4) for nid, val in ranks.items()}
+
+
+def _hydrate_graph_nodes(
+    cur: Any,
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    start_node_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """按实体类型批量水合节点真实标题、摘要与中心性，严禁 N+1 查询。"""
+    if not nodes:
+        return []
+    by_type: dict[str, list[int]] = {}
+    for n in nodes:
+        by_type.setdefault(str(n["entityType"]), []).append(int(n["entityId"]))
+
+    meta_map: dict[tuple[str, int], dict[str, Any]] = {}
+    try:
+        if by_type.get("achievement"):
+            cur.execute(
+                """
+                SELECT id, title, status, source_org_name, tech_intro, maturity_level
+                  FROM achievement
+                 WHERE id = ANY(%s) AND deleted_at IS NULL
+                """,
+                (by_type["achievement"],),
+            )
+            for r in cur.fetchall() or []:
+                meta_map[("achievement", int(r["id"]))] = {
+                    "label": r.get("title") or f"成果#{r['id']}",
+                    "status": r.get("status") or "",
+                    "orgName": r.get("source_org_name") or "",
+                    "summary": (r.get("tech_intro") or "")[:160],
+                    "maturityLevel": r.get("maturity_level") or "",
+                }
+        if by_type.get("demand"):
+            cur.execute(
+                """
+                SELECT id, title, status, org_name_snapshot, description, region
+                  FROM demand
+                 WHERE id = ANY(%s) AND deleted_at IS NULL
+                """,
+                (by_type["demand"],),
+            )
+            for r in cur.fetchall() or []:
+                meta_map[("demand", int(r["id"]))] = {
+                    "label": r.get("title") or f"需求#{r['id']}",
+                    "status": r.get("status") or "",
+                    "orgName": r.get("org_name_snapshot") or "",
+                    "summary": (r.get("description") or "")[:160],
+                    "region": r.get("region") or "",
+                }
+        if by_type.get("institution"):
+            cur.execute(
+                """
+                SELECT id, name, status, kind, region, intro
+                  FROM institution
+                 WHERE id = ANY(%s)
+                """,
+                (by_type["institution"],),
+            )
+            for r in cur.fetchall() or []:
+                meta_map[("institution", int(r["id"]))] = {
+                    "label": r.get("name") or f"机构#{r['id']}",
+                    "status": r.get("status") or "",
+                    "kind": r.get("kind") or "",
+                    "region": r.get("region") or "",
+                    "summary": (r.get("intro") or "")[:160],
+                }
+        if by_type.get("technology"):
+            tids = by_type["technology"]
+            cur.execute(
+                "SELECT id, name FROM achievement_category WHERE id = ANY(%s)",
+                (tids,),
+            )
+            for r in cur.fetchall() or []:
+                meta_map[("technology", int(r["id"]))] = {"label": r["name"], "status": "active"}
+            missing_tids = [tid for tid in tids if ("technology", tid) not in meta_map]
+            if missing_tids:
+                cur.execute("SELECT id, name FROM demand_category WHERE id = ANY(%s)", (missing_tids,))
+                for r in cur.fetchall() or []:
+                    meta_map[("technology", int(r["id"]))] = {"label": r["name"], "status": "active"}
+        for other_type in ("technology", "inventor"):
+            ids = [oid for oid in by_type.get(other_type, []) if (other_type, oid) not in meta_map]
+            if ids:
+                cur.execute(
+                    """
+                    SELECT entity_id, MAX(canonical_name) AS label
+                      FROM kg_entity_alias
+                     WHERE entity_type = %s AND entity_id = ANY(%s)
+                     GROUP BY entity_id
+                    """,
+                    (other_type, ids),
+                )
+                for r in cur.fetchall() or []:
+                    meta_map[(other_type, int(r["entity_id"]))] = {"label": r["label"], "status": "active"}
+    except Exception:
+        pass
+
+    degrees: dict[str, int] = {}
+    for e in edges:
+        s = str(e.get("source") or f"{e['srcType']}:{e['srcId']}")
+        t = str(e.get("target") or f"{e['dstType']}:{e['dstId']}")
+        degrees[s] = degrees.get(s, 0) + 1
+        degrees[t] = degrees.get(t, 0) + 1
+    ppr = compute_personalized_pagerank(nodes, edges, start_node_id=start_node_id)
+
+    hydrated: list[dict[str, Any]] = []
+    for n in nodes:
+        key = (str(n["entityType"]), int(n["entityId"]))
+        nid = str(n.get("id") or f"{key[0]}:{key[1]}")
+        info = meta_map.get(key) or {}
+        hydrated.append(
+            {
+                **n,
+                "id": nid,
+                "label": info.get("label") or n.get("label") or f"{key[0]}#{key[1]}",
+                "status": info.get("status") or n.get("status") or "",
+                "summary": info.get("summary") or "",
+                "orgName": info.get("orgName") or "",
+                "region": info.get("region") or "",
+                "degree": degrees.get(nid, 0),
+                "importance": ppr.get(nid, 0.0),
+            }
+        )
+    return hydrated
 
 
 def query_subgraph_db(
@@ -848,11 +1064,11 @@ def query_subgraph_db(
         cur.execute(
             f"""
             WITH RECURSIVE graph_walk(
-                src_type, src_id, relation_type, dst_type, dst_id,
-                relation_source, confidence, review_status, depth, visited_edges
+                edge_id, src_type, src_id, relation_type, dst_type, dst_id,
+                relation_source, confidence, review_status, evidence_note, depth, visited_edges
             ) AS (
-                SELECT e.src_type, e.src_id, e.relation_type, e.dst_type, e.dst_id,
-                       e.relation_source, e.confidence, e.review_status, 1, ARRAY[e.id]
+                SELECT e.id, e.src_type, e.src_id, e.relation_type, e.dst_type, e.dst_id,
+                       e.relation_source, e.confidence, e.review_status, e.evidence_note, 1, ARRAY[e.id]
                   FROM kg_relation_edge e
                  WHERE ((e.src_type = %s AND e.src_id = %s) OR (e.dst_type = %s AND e.dst_id = %s))
                    AND NOT (e.src_type = e.dst_type AND e.src_id = e.dst_id)
@@ -871,8 +1087,8 @@ def query_subgraph_db(
                    )
                    {status_filter}
                 UNION ALL
-                SELECT e.src_type, e.src_id, e.relation_type, e.dst_type, e.dst_id,
-                       e.relation_source, e.confidence, e.review_status, g.depth + 1,
+                SELECT e.id, e.src_type, e.src_id, e.relation_type, e.dst_type, e.dst_id,
+                       e.relation_source, e.confidence, e.review_status, e.evidence_note, g.depth + 1,
                        g.visited_edges || e.id
                   FROM kg_relation_edge e
                   JOIN graph_walk g
@@ -900,22 +1116,240 @@ def query_subgraph_db(
                    )
                    {status_filter}
             )
-            SELECT DISTINCT src_type, src_id, relation_type, dst_type, dst_id, relation_source, confidence, review_status
+            SELECT DISTINCT edge_id, src_type, src_id, relation_type, dst_type, dst_id,
+                            relation_source, confidence, review_status, evidence_note
               FROM graph_walk
              LIMIT %s
             """,
             (start_type, int(start_id), start_type, int(start_id), hops_limit, edge_limit),
         )
         rows = cur.fetchall() or []
-    return traverse_graph(
-        rows,
-        (start_type, int(start_id)),
-        max_hops=hops_limit,
+        sub = traverse_graph(
+            rows,
+            (start_type, int(start_id)),
+            max_hops=hops_limit,
+            include_unapproved=include_unapproved,
+            max_nodes=max_nodes,
+            max_edges=max_edges,
+            max_neighbors_per_node=max_neighbors_per_node,
+        )
+        sub["nodes"] = _hydrate_graph_nodes(
+            cur,
+            sub["nodes"],
+            sub["edges"],
+            start_node_id=sub["root"],
+        )
+        return sub
+
+
+def get_entity_detail(entity_type: str, entity_id: int) -> dict[str, Any]:
+    """查询单个授权实体的水合详情、关联实体统计与关系来源分布。"""
+    if entity_type not in VALID_ENTITY_TYPES:
+        raise bad_request("不支持的节点类型")
+    eid = int(entity_id)
+    sub = query_subgraph_db(entity_type, eid, max_hops=1, include_unapproved=True, max_neighbors_per_node=50)
+    node = next((n for n in sub["nodes"] if n["id"] == f"{entity_type}:{eid}"), None)
+    if not node:
+        raise not_found("图谱实体不存在")
+
+    neighbor_counts: dict[str, int] = {}
+    for n in sub["nodes"]:
+        if n["id"] == node["id"]:
+            continue
+        et = n["entityType"]
+        neighbor_counts[et] = neighbor_counts.get(et, 0) + 1
+
+    source_counts = {"confirmed_fact": 0, "rule_inferred": 0, "ai_suggested": 0}
+    for e in sub["edges"]:
+        rs = e.get("relationSource") or "confirmed_fact"
+        source_counts[rs] = source_counts.get(rs, 0) + 1
+
+    return {
+        "entity": node,
+        "neighborCounts": neighbor_counts,
+        "sourceCounts": source_counts,
+        "edges": sub["edges"],
+        "neighbors": [n for n in sub["nodes"] if n["id"] != node["id"]],
+    }
+
+
+def get_entity_neighbors(
+    entity_type: str,
+    entity_id: int,
+    *,
+    max_neighbors: int = 25,
+    include_unapproved: bool = False,
+) -> dict[str, Any]:
+    """单跳增量邻居查询（用于双击节点展开）。"""
+    return query_subgraph_db(
+        entity_type,
+        int(entity_id),
+        max_hops=1,
         include_unapproved=include_unapproved,
-        max_nodes=max_nodes,
-        max_edges=max_edges,
-        max_neighbors_per_node=max_neighbors_per_node,
+        max_nodes=max_neighbors + 1,
+        max_edges=max_neighbors * 2,
+        max_neighbors_per_node=max_neighbors,
     )
+
+
+def get_graph_stats() -> dict[str, Any]:
+    """返回图谱实时统计计数。"""
+    with get_cursor() as cur:
+        has_lifecycle = _table_has_lifecycle_cols(cur)
+        active_where = "status = 'active' AND " if has_lifecycle else ""
+        cur.execute(
+            f"""
+            SELECT
+                COUNT(*) FILTER (WHERE {active_where} review_status = 'approved') AS approved_edges,
+                COUNT(*) FILTER (WHERE {active_where} review_status = 'pending') AS pending_edges,
+                COUNT(*) FILTER (WHERE review_status = 'rejected') AS rejected_edges
+              FROM kg_relation_edge
+            """
+        )
+        edge_row = cur.fetchone() or {}
+        cur.execute("SELECT COUNT(*) AS cnt FROM achievement WHERE status = 'published' AND deleted_at IS NULL")
+        ach_cnt = int((cur.fetchone() or {}).get("cnt") or 0)
+        cur.execute("SELECT COUNT(*) AS cnt FROM demand WHERE status = 'published' AND deleted_at IS NULL")
+        dem_cnt = int((cur.fetchone() or {}).get("cnt") or 0)
+        cur.execute("SELECT COUNT(*) AS cnt FROM institution WHERE status = 'active'")
+        inst_cnt = int((cur.fetchone() or {}).get("cnt") or 0)
+    return {
+        "approvedEdges": int(edge_row.get("approved_edges") or 0),
+        "pendingEdges": int(edge_row.get("pending_edges") or 0),
+        "rejectedEdges": int(edge_row.get("rejected_edges") or 0),
+        "publishedAchievements": ach_cnt,
+        "publishedDemands": dem_cnt,
+        "activeInstitutions": inst_cnt,
+    }
+
+
+def _edge_cost(edge: dict[str, Any]) -> float:
+    src = str(edge.get("relationSource") or edge.get("relation_source") or "confirmed_fact")
+    source_penalty = {"confirmed_fact": 0.0, "rule_inferred": 0.25, "ai_suggested": 0.6}.get(src, 0.5)
+    conf = max(0.0, min(1.0, float(edge.get("confidence", 1.0))))
+    conf_penalty = (1.0 - conf) * 0.5
+    return round(1.0 + source_penalty + conf_penalty, 4)
+
+
+def find_relation_paths(
+    src_type: str,
+    src_id: int,
+    dst_type: str,
+    dst_id: int,
+    *,
+    max_hops: int = 3,
+    mode: str = "bfs",
+    include_unapproved: bool = False,
+    max_paths: int = 3,
+) -> dict[str, Any]:
+    """确定性最短路径分析：无权最少跳数 (BFS) 或非负加权最低代价 (Dijkstra)。"""
+    if src_type not in VALID_ENTITY_TYPES or dst_type not in VALID_ENTITY_TYPES:
+        raise bad_request("不支持的实体类型")
+    if mode not in {"bfs", "dijkstra"}:
+        raise bad_request("mode 必须为 bfs 或 dijkstra")
+    hops_limit = max(1, min(4, int(max_hops)))
+    start_key = f"{src_type}:{int(src_id)}"
+    end_key = f"{dst_type}:{int(dst_id)}"
+
+    if start_key == end_key:
+        return {
+            "found": True,
+            "mode": mode,
+            "paths": [{"nodeIds": [start_key], "edgeIds": [], "hopCount": 0, "totalCost": 0.0, "edges": []}],
+            "nodes": [],
+            "reason": "",
+        }
+
+    # 从起点做有界子图采集（确保每跳过滤未发布/已删除/未审核边）
+    sub = query_subgraph_db(
+        src_type,
+        int(src_id),
+        max_hops=min(3, hops_limit),
+        include_unapproved=include_unapproved,
+        max_nodes=120,
+        max_edges=300,
+        max_neighbors_per_node=40,
+    )
+    node_map = {n["id"]: n for n in sub["nodes"]}
+    if end_key not in node_map:
+        return {"found": False, "mode": mode, "paths": [], "nodes": [], "reason": "暂无合法关联路径"}
+
+    adj: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for e in sub["edges"]:
+        s = str(e["source"])
+        t = str(e["target"])
+        adj.setdefault(s, []).append((t, e))
+        adj.setdefault(t, []).append((s, e))
+
+    found_paths: list[dict[str, Any]] = []
+    if mode == "bfs":
+        queue: deque[tuple[str, list[str], list[dict[str, Any]]]] = deque([(start_key, [start_key], [])])
+        best_depth: int | None = None
+        seen_sigs: set[tuple[str, ...]] = set()
+        while queue and len(found_paths) < max_paths:
+            cur_id, path_nodes, path_edges = queue.popleft()
+            if best_depth is not None and len(path_edges) >= best_depth:
+                continue
+            if len(path_edges) >= hops_limit:
+                continue
+            for nxt_id, edge in adj.get(cur_id, []):
+                if nxt_id in path_nodes:
+                    continue
+                new_nodes = [*path_nodes, nxt_id]
+                new_edges = [*path_edges, edge]
+                if nxt_id == end_key:
+                    sig = tuple(e["id"] for e in new_edges)
+                    if sig not in seen_sigs:
+                        seen_sigs.add(sig)
+                        best_depth = len(new_edges) if best_depth is None else best_depth
+                        found_paths.append(
+                            {
+                                "nodeIds": new_nodes,
+                                "edgeIds": list(sig),
+                                "hopCount": len(new_edges),
+                                "totalCost": round(sum(_edge_cost(e) for e in new_edges), 4),
+                                "edges": new_edges,
+                            }
+                        )
+                else:
+                    queue.append((nxt_id, new_nodes, new_edges))
+    else:
+        pq: list[tuple[float, int, str, list[str], list[dict[str, Any]]]] = [(0.0, 0, start_key, [start_key], [])]
+        dist: dict[str, float] = {start_key: 0.0}
+        while pq:
+            cost, hop, cur_id, path_nodes, path_edges = heapq.heappop(pq)
+            if cur_id == end_key:
+                found_paths.append(
+                    {
+                        "nodeIds": path_nodes,
+                        "edgeIds": [e["id"] for e in path_edges],
+                        "hopCount": len(path_edges),
+                        "totalCost": round(cost, 4),
+                        "edges": path_edges,
+                    }
+                )
+                break
+            if hop >= hops_limit or cost > dist.get(cur_id, float("inf")):
+                continue
+            for nxt_id, edge in adj.get(cur_id, []):
+                if nxt_id in path_nodes:
+                    continue
+                ncost = cost + _edge_cost(edge)
+                if ncost < dist.get(nxt_id, float("inf")):
+                    dist[nxt_id] = ncost
+                    heapq.heappush(pq, (ncost, hop + 1, nxt_id, [*path_nodes, nxt_id], [*path_edges, edge]))
+
+    if not found_paths:
+        return {"found": False, "mode": mode, "paths": [], "nodes": [], "reason": "暂无合法关联路径"}
+
+    used_node_ids = {nid for p in found_paths for nid in p["nodeIds"]}
+    return {
+        "found": True,
+        "mode": mode,
+        "paths": found_paths,
+        "nodes": [node_map[nid] for nid in used_node_ids if nid in node_map],
+        "reason": "",
+    }
 
 
 def graph_augmented_recall(

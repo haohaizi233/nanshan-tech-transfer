@@ -1,0 +1,198 @@
+import { Graph } from '@antv/g6'
+import { onBeforeUnmount, ref } from 'vue'
+
+function buildLayoutConfig(layoutType, centerId) {
+  if (layoutType === 'radial') {
+    return {
+      type: 'radial',
+      focusNode: centerId || undefined,
+      unitRadius: 110,
+      linkDistance: 120,
+      preventOverlap: true,
+      nodeSize: 56,
+    }
+  }
+  if (layoutType === 'dagre') {
+    return {
+      type: 'dagre',
+      rankdir: 'LR',
+      nodesep: 38,
+      ranksep: 88,
+    }
+  }
+  return {
+    type: 'd3-force',
+    preventOverlap: true,
+    nodeSize: (d) => (d?.style?.size || 38) + 18,
+    link: {
+      distance: 135,
+      strength: 0.7,
+    },
+    manyBody: {
+      strength: -340,
+    },
+    collide: {
+      radius: (d) => ((d?.style?.size || 38) / 2) + 18,
+      strength: 0.85,
+    },
+    alphaDecay: 0.04,
+  }
+}
+
+export function useGraphRenderer(containerRef, callbacks = {}) {
+  let graph = null
+  let resizeObserver = null
+  const currentLayout = ref('force')
+  const isReady = ref(false)
+
+  function ensureGraph() {
+    const el = containerRef.value
+    if (!el) return null
+    if (graph) return graph
+
+    const width = Math.max(320, el.clientWidth || 800)
+    const height = Math.max(420, el.clientHeight || 620)
+
+    graph = new Graph({
+      container: el,
+      width,
+      height,
+      autoFit: 'view',
+      padding: [28, 28, 28, 28],
+      animation: true,
+      data: { nodes: [], edges: [] },
+      node: {
+        type: 'circle',
+        style: {
+          cursor: 'pointer',
+        },
+      },
+      edge: {
+        type: 'quadratic',
+        style: {
+          cursor: 'pointer',
+          endArrow: true,
+        },
+      },
+      layout: buildLayoutConfig(currentLayout.value),
+      behaviors: [
+        'drag-canvas',
+        'zoom-canvas',
+        'drag-element',
+        {
+          type: 'hover-activate',
+          degree: 1,
+          state: 'active',
+          inactiveState: 'inactive',
+        },
+      ],
+      plugins: [
+        {
+          type: 'minimap',
+          key: 'kg-minimap',
+          size: [150, 96],
+          position: 'bottom-right',
+        },
+      ],
+    })
+
+    graph.on('node:click', (evt) => {
+      const id = evt?.target?.id
+      if (id && callbacks.onNodeClick) callbacks.onNodeClick(id, evt)
+    })
+    graph.on('node:dblclick', (evt) => {
+      const id = evt?.target?.id
+      if (id && callbacks.onNodeDblClick) callbacks.onNodeDblClick(id, evt)
+    })
+    graph.on('node:contextmenu', (evt) => {
+      evt?.preventDefault?.()
+      const id = evt?.target?.id
+      if (id && callbacks.onNodeContextMenu) callbacks.onNodeContextMenu(id, evt)
+    })
+    graph.on('edge:click', (evt) => {
+      const id = evt?.target?.id
+      if (id && callbacks.onEdgeClick) callbacks.onEdgeClick(id, evt)
+    })
+    graph.on('canvas:click', () => {
+      if (callbacks.onCanvasClick) callbacks.onCanvasClick()
+    })
+
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        if (!graph || !containerRef.value) return
+        const w = containerRef.value.clientWidth
+        const h = containerRef.value.clientHeight
+        if (w > 100 && h > 100) {
+          graph.setSize(w, h)
+        }
+      })
+      resizeObserver.observe(el)
+    }
+
+    isReady.value = true
+    return graph
+  }
+
+  async function setData(data, { centerId = null, relayout = true } = {}) {
+    const g = ensureGraph()
+    if (!g) return
+    g.setData(data || { nodes: [], edges: [] })
+    if (relayout) {
+      g.setLayout(buildLayoutConfig(currentLayout.value, centerId))
+    }
+    await g.render()
+  }
+
+  async function switchLayout(layoutType, centerId = null) {
+    currentLayout.value = layoutType
+    if (!graph) return
+    graph.setLayout(buildLayoutConfig(layoutType, centerId))
+    await graph.layout()
+    await graph.fitView()
+  }
+
+  function zoomIn() {
+    graph?.zoomBy?.(1.2)
+  }
+
+  function zoomOut() {
+    graph?.zoomBy?.(0.83)
+  }
+
+  function fitView() {
+    graph?.fitView?.()
+  }
+
+  function focusNode(nodeId) {
+    if (!graph || !nodeId) return
+    graph.focusElement?.(nodeId, true)
+  }
+
+  function destroy() {
+    if (resizeObserver) {
+      resizeObserver.disconnect()
+      resizeObserver = null
+    }
+    if (graph) {
+      graph.destroy()
+      graph = null
+    }
+    isReady.value = false
+  }
+
+  onBeforeUnmount(() => {
+    destroy()
+  })
+
+  return {
+    currentLayout,
+    isReady,
+    setData,
+    switchLayout,
+    zoomIn,
+    zoomOut,
+    fitView,
+    focusNode,
+    destroy,
+  }
+}

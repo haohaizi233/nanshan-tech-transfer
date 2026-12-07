@@ -2393,6 +2393,58 @@
         "title": "EvaluationTaskRequest",
         "type": "object"
       },
+      "GraphPathRequest": {
+        "properties": {
+          "dstId": {
+            "minimum": 1.0,
+            "title": "Dstid",
+            "type": "integer"
+          },
+          "dstType": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Dsttype",
+            "type": "string"
+          },
+          "includeUnapproved": {
+            "default": false,
+            "title": "Includeunapproved",
+            "type": "boolean"
+          },
+          "maxHops": {
+            "default": 3,
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "Maxhops",
+            "type": "integer"
+          },
+          "mode": {
+            "default": "bfs",
+            "pattern": "^(bfs|dijkstra)$",
+            "title": "Mode",
+            "type": "string"
+          },
+          "srcId": {
+            "minimum": 1.0,
+            "title": "Srcid",
+            "type": "integer"
+          },
+          "srcType": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Srctype",
+            "type": "string"
+          }
+        },
+        "required": [
+          "srcType",
+          "srcId",
+          "dstType",
+          "dstId"
+        ],
+        "title": "GraphPathRequest",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -8205,9 +8257,211 @@
         ]
       }
     },
+    "/api/tech-transfer/v1/admin/knowledge-graph/entities/{entity_type}/{entity_id}": {
+      "get": {
+        "operationId": "route_entity_detail_api_tech_transfer_v1_admin_knowledge_graph_entities__entity_type___entity_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity_type",
+            "required": true,
+            "schema": {
+              "title": "Entity Type",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entity_id",
+            "required": true,
+            "schema": {
+              "title": "Entity Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Entity Detail",
+        "tags": [
+          "knowledge-graph"
+        ]
+      }
+    },
     "/api/tech-transfer/v1/admin/knowledge-graph/industry-intelligence": {
       "get": {
         "operationId": "route_industry_intelligence_api_tech_transfer_v1_admin_knowledge_graph_industry_intelligence_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 90,
+              "maximum": 3650,
+              "minimum": 0,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Industry Intelligence",
+        "tags": [
+          "knowledge-graph"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/knowledge-graph/neighbors": {
+      "get": {
+        "operationId": "route_entity_neighbors_api_tech_transfer_v1_admin_knowledge_graph_neighbors_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "entityType",
+            "required": true,
+            "schema": {
+              "title": "Entitytype",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "entityId",
+            "required": true,
+            "schema": {
+              "title": "Entityid",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "includeUnapproved",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Includeunapproved",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Entity Neighbors",
+        "tags": [
+          "knowledge-graph"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/knowledge-graph/paths": {
+      "post": {
+        "operationId": "route_find_paths_api_tech_transfer_v1_admin_knowledge_graph_paths_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphPathRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Find Paths",
+        "tags": [
+          "knowledge-graph"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/knowledge-graph/stats": {
+      "get": {
+        "operationId": "route_graph_stats_api_tech_transfer_v1_admin_knowledge_graph_stats_get",
         "responses": {
           "200": {
             "content": {
@@ -8218,7 +8472,7 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Route Industry Intelligence",
+        "summary": "Route Graph Stats",
         "tags": [
           "knowledge-graph"
         ]

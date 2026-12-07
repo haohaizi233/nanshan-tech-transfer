@@ -278,6 +278,16 @@ export interface EvaluationTaskRequest {
   achievementId: number;
 }
 
+export interface GraphPathRequest {
+  dstId: number;
+  dstType: string;
+  includeUnapproved?: boolean;
+  maxHops?: number;
+  mode?: string;
+  srcId: number;
+  srcType: string;
+}
+
 export interface HTTPValidationError {
   detail?: Array<ValidationError>;
 }
@@ -691,7 +701,11 @@ export interface ApiEndpoints {
   "/api/tech-transfer/v1/admin/knowledge-graph/edges/{edge_id}/review": "POST";
   "/api/tech-transfer/v1/admin/knowledge-graph/edges/{edge_id}/revoke": "POST";
   "/api/tech-transfer/v1/admin/knowledge-graph/entities/search": "GET";
+  "/api/tech-transfer/v1/admin/knowledge-graph/entities/{entity_type}/{entity_id}": "GET";
   "/api/tech-transfer/v1/admin/knowledge-graph/industry-intelligence": "GET";
+  "/api/tech-transfer/v1/admin/knowledge-graph/neighbors": "GET";
+  "/api/tech-transfer/v1/admin/knowledge-graph/paths": "POST";
+  "/api/tech-transfer/v1/admin/knowledge-graph/stats": "GET";
   "/api/tech-transfer/v1/admin/knowledge-graph/subgraph": "GET";
   "/api/tech-transfer/v1/admin/me/permissions": "GET";
   "/api/tech-transfer/v1/admin/moderation/check": "POST";
