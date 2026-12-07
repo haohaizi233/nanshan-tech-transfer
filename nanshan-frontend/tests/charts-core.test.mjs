@@ -17,6 +17,7 @@ import {
   isValidNonNegativeInteger,
 } from '../src/utils/charts/chartFormatters.js'
 import { formatRuntimeSnapshot } from '../src/utils/charts/runtimeFormatters.js'
+import { evaluateStrictRate } from '../src/utils/charts/metricQuality.js'
 import { buildTrendOption } from '../src/utils/charts/chartOptions.js'
 import { CHART_COLORS } from '../src/utils/charts/chartTheme.js'
 
@@ -342,4 +343,36 @@ test('22. AI 运行态三态治理：区分正常、已确认异常、未检测�
   assert.equal(byKey.oldestQueuedTaskAgeSeconds.text, '12 秒')
   assert.equal(byKey.evaluationWorkerAlive.text, '未配置')
   assert.equal(byKey.evaluationWorkerAlive.tone, 'muted')
+})
+
+test('23. 严格 KPI 比例质量校验：拒绝 113.1% / 120% / -5% 等异常比例且不 clamp', () => {
+  const over100 = evaluateStrictRate(1.131)
+  assert.equal(over100.status, 'anomaly')
+  assert.equal(over100.text, '数据异常')
+  assert.equal(over100.isAnomaly, true)
+  assert.equal(over100.rawValue, 1.131)
+
+  const over120 = evaluateStrictRate(1.2)
+  assert.equal(over120.status, 'anomaly')
+  assert.equal(over120.text, '数据异常')
+
+  const neg = evaluateStrictRate(-0.05)
+  assert.equal(neg.status, 'anomaly')
+  assert.equal(neg.text, '数据异常')
+
+  const realZero = evaluateStrictRate(0, { denominator: 100 })
+  assert.equal(realZero.status, 'ok')
+  assert.equal(realZero.text, '0.0%')
+
+  const uncomputable = evaluateStrictRate(null)
+  assert.equal(uncomputable.status, 'uncomputable')
+  assert.equal(uncomputable.text, '暂无数据')
+
+  const uncollected = evaluateStrictRate(null, { collected: false })
+  assert.equal(uncollected.status, 'uncollected')
+  assert.equal(uncollected.text, '尚未采集')
+
+  const badNaN = evaluateStrictRate(NaN)
+  assert.equal(badNaN.status, 'anomaly')
+  assert.equal(badNaN.text, '数据异常')
 })

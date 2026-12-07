@@ -244,9 +244,21 @@ def test_p9_chart_r1_20_scenarios_full_pg_contract(authenticated_admin, migrated
     assert m["completedCount"] == 6
     assert m["withResultsCount"] == 3
     assert m["failedCount"] == 2
+    assert m["exposedCount"] == 1
+    assert m["clickedCount"] == 1
+    assert m["cooperationCount"] == 1
     assert m["successRate"] == round(6 / 10, 4)
     assert m["withResultsRate"] == round(3 / 6, 4)
+    assert m["requestClickRate"] == round(1 / 10, 4)
+    assert m["exposedRequestClickRate"] == 1.0
+    assert m["impressionClickRate"] is None
     assert m["cooperationRate"] == round(1 / 10, 4)
+    assert ov["cohortSource"] == "complete"
+    assert ov["snapshotIsolation"] == "repeatable_read"
+    assert ov["metricDefinitions"]["requestClickRate"]["numerator"] == 1
+    assert ov["metricDefinitions"]["requestClickRate"]["denominator"] == 10
+    assert ov["metricDefinitions"]["exposedRequestClickRate"]["numerator"] == 1
+    assert ov["metricDefinitions"]["exposedRequestClickRate"]["denominator"] == 1
 
     # 验证每日趋势加总严格等于 KPI
     tr = ov["trends"]
@@ -352,7 +364,107 @@ def test_p9_chart_r1_p95_latency_semantics_pg(bound_migrated_db):
     expected_avg = round(sum(durations_ms) / len(durations_ms), 1)
     assert ov["metrics"]["p95LatencyMs"] == expected_p95
     assert ov["metrics"]["avgLatencyMs"] == expected_avg
-    assert ov["latencyBasis"] == "completed_at_minus_created_at"
+    assert ov["latencyBasis"] == "request_completion"
+    assert ov["exactLatencySampleCount"] == 20
+    assert ov["estimatedLatencySampleCount"] == 0
+    assert ov["latencyDataStatus"] == "ok"
+
+
+def test_p9_chart_r1_estimated_latency_and_future_completed_exclusion_pg(bound_migrated_db):
+    """Batch E3/E4: 验证历史估算耗时与精确耗时分离，以及 completed_at > observed_at 排除。"""
+    observed_at = datetime(2026, 12, 7, 10, 0, 0, tzinfo=UTC)
+    base_t = observed_at - timedelta(hours=1)
+
+    with bound_migrated_db, bound_migrated_db.cursor() as cur:
+        cur.execute("INSERT INTO app_user (id, user_no) VALUES (8901, 'P9R1-EST')")
+        # 仅 legacy ai_chat_turn 无 completed_at，仅有 updated_at（估算样本）
+        cur.execute(
+            """INSERT INTO ai_chat_turn
+                 (user_id, turn_id, recommendation_id, user_message, status, cards, created_at, completed_at, updated_at)
+               VALUES (8901, 'est-t1', 'est-rec-1', 'q', 'succeeded', '[]'::jsonb, %s, NULL, %s)""",
+            (base_t, base_t + timedelta(milliseconds=420)),
+        )
+        # completed_at 晚于 observed_at 的样本不得计入精确耗时
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at)
+               VALUES ('fut-comp-1', 'fut-t1', 8901, 'chat', 'succeeded', '[]'::jsonb, 0, %s, %s)""",
+            (base_t, observed_at + timedelta(minutes=10)),
+        )
+
+    ov_est = get_ai_overview(7, observed_at=observed_at)
+    assert ov_est["exactLatencySampleCount"] == 0
+    assert ov_est["estimatedLatencySampleCount"] == 1
+    assert ov_est["latencyDataStatus"] == "estimated_only"
+    assert ov_est["metrics"]["p95LatencyMs"] == 420.0
+
+    # 加入一条精确样本后，主统计仅使用精确样本，latencyDataStatus 为 partial
+    with bound_migrated_db, bound_migrated_db.cursor() as cur:
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at)
+               VALUES ('exact-1', 'exact-t1', 8901, 'chat', 'succeeded', '[]'::jsonb, 0, %s, %s)""",
+            (base_t, base_t + timedelta(milliseconds=180)),
+        )
+
+    ov_mixed = get_ai_overview(7, observed_at=observed_at)
+    assert ov_mixed["exactLatencySampleCount"] == 1
+    assert ov_mixed["estimatedLatencySampleCount"] == 1
+    assert ov_mixed["latencyDataStatus"] == "partial"
+    assert ov_mixed["metrics"]["p95LatencyMs"] == 180.0
+
+
+def test_p9_chart_r1_click_dedup_foreign_user_and_feature_disabled_pg(bound_migrated_db, monkeypatch):
+    """T11/T13/T14/T08: 单请求多次点击去重、跨用户点击不归因、AI_FEATURE_ENABLED=False 标注未采集。"""
+    from config import settings
+
+    observed_at = datetime(2026, 12, 7, 10, 0, 0, tzinfo=UTC)
+    t1 = observed_at - timedelta(hours=2)
+
+    with bound_migrated_db, bound_migrated_db.cursor() as cur:
+        cur.execute("INSERT INTO app_user (id, user_no) VALUES (8911, 'U-OWN'), (8912, 'U-OTHER')")
+        ach_id, _ = _seed_business_entities(cur, 8911)
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at)
+               VALUES ('dedup-rec', 'dedup-t', 8911, 'chat', 'succeeded', %s, 1, %s, %s)""",
+            (Json([{"card_type": "achievement", "id": ach_id}]), t1, t1 + timedelta(seconds=1)),
+        )
+        cur.execute(
+            """INSERT INTO ai_recommendation_impression (recommendation_id, user_id, target_type, target_id, position, created_at)
+               VALUES ('dedup-rec', 8911, 'achievement', %s, 1, %s)""",
+            (ach_id, t1 + timedelta(minutes=1)),
+        )
+        # 同一用户同一推荐点击 3 次 + 陌生用户点击 1 次
+        for m_offset, actor in ((2, 8911), (3, 8911), (4, 8911), (5, 8912)):
+            cur.execute(
+                """INSERT INTO product_event (event_name, actor_user_id, target_type, target_id, metadata, created_at)
+                   VALUES ('ai_result_clicked', %s, 'achievement', %s, %s, %s)""",
+                (
+                    actor,
+                    ach_id,
+                    Json({"source": "api", "recommendationId": "dedup-rec"}),
+                    t1 + timedelta(minutes=m_offset),
+                ),
+            )
+
+    ov = get_ai_overview(7, observed_at=observed_at)
+    assert ov["metrics"]["requestCount"] == 1
+    assert ov["metrics"]["clickedCount"] == 1
+    assert ov["metrics"]["requestClickRate"] == 1.0
+    assert ov["metrics"]["exposedRequestClickRate"] == 1.0
+
+    # 关闭 AI_FEATURE_ENABLED 时，采集能力应明确为 disabled / collected=False
+    monkeypatch.setattr(settings, "AI_FEATURE_ENABLED", False)
+    ov_off = get_ai_overview(7, observed_at=observed_at)
+    assert ov_off["impressionCollected"] is False
+    assert ov_off["clickCollected"] is False
+    assert ov_off["cooperationCollected"] is False
+    assert ov_off["metrics"]["requestClickRate"] is None
+    fn_off = get_ai_funnel(7, observed_at=observed_at)
+    stages = {s["key"]: s for s in fn_off["stages"]}
+    assert stages["impression"]["collected"] is False
+    assert stages["impression"]["count"] is None
 
 
 def test_p9_chart_r1_table_missing_returns_null_not_zero(bound_migrated_db):

@@ -11,8 +11,8 @@ import {
   formatDateTime,
   formatMs,
   formatNumber,
-  formatRate,
 } from '../../../utils/charts/chartFormatters.js'
+import { evaluateStrictRate } from '../../../utils/charts/metricQuality.js'
 import { formatRuntimeSnapshot } from '../../../utils/charts/runtimeFormatters.js'
 import { CHART_COLORS } from '../../../utils/charts/chartTheme.js'
 
@@ -61,21 +61,31 @@ const loadOverviewData = async (targetDays = days.value) => {
     if (seq !== overviewState.reqSeq) return
 
     if (res.status === 'ok' && res.data) {
+      if (res.data.dataStatus === 'unavailable') {
+        const msg = res.data.unavailableReason === 'table_missing'
+          ? '统计数据源尚未初始化'
+          : '推荐统计查询失败'
+        if (!overview.value) {
+          overview.value = res.data
+          overviewState.hasLoaded = true
+          overviewState.activeDays = Number(res.data.windowDays || targetDays)
+          overviewState.dateRange = res.data.dateRange || null
+          overviewState.timezone = res.data.timezone || DEFAULT_BUSINESS_TIMEZONE
+          overviewState.dataQuality = res.data.dataQuality || 'unavailable'
+        }
+        overviewState.error = msg
+        return
+      }
+
       overview.value = res.data
       overviewState.hasLoaded = true
       overviewState.activeDays = Number(res.data.windowDays || targetDays)
       overviewState.dateRange = res.data.dateRange || null
       overviewState.timezone = res.data.timezone || DEFAULT_BUSINESS_TIMEZONE
       overviewState.dataQuality = res.data.dataQuality || 'consistent'
-      if (res.data.dataStatus === 'unavailable') {
-        overviewState.error = res.data.unavailableReason === 'table_missing'
-          ? '统计数据源尚未初始化'
-          : '推荐统计查询失败'
-      } else {
-        overviewState.error = ''
-        if (res.data.updatedAt) {
-          overviewState.lastUpdatedAt = res.data.updatedAt
-        }
+      overviewState.error = ''
+      if (res.data.updatedAt) {
+        overviewState.lastUpdatedAt = res.data.updatedAt
       }
     } else if (res.status === 'error' || res.status === 'timeout') {
       overviewState.error = res.error?.message || 'AI 推荐概览加载失败'
@@ -98,21 +108,31 @@ const loadFunnelData = async (targetDays = days.value) => {
     if (seq !== funnelState.reqSeq) return
 
     if (res.status === 'ok' && res.data) {
+      if (res.data.dataStatus === 'unavailable' || res.data.dataStatus === 'degraded') {
+        const msg = res.data.unavailableReason === 'table_missing'
+          ? '转化漏斗数据源尚未初始化'
+          : '转化漏斗统计查询失败'
+        if (!funnel.value) {
+          funnel.value = res.data
+          funnelState.hasLoaded = true
+          funnelState.activeDays = Number(res.data.cohortWindowDays || res.data.windowDays || targetDays)
+          funnelState.dateRange = res.data.dateRange || null
+          funnelState.timezone = res.data.timezone || DEFAULT_BUSINESS_TIMEZONE
+          funnelState.dataQuality = res.data.dataQuality || 'unavailable'
+        }
+        funnelState.error = msg
+        return
+      }
+
       funnel.value = res.data
       funnelState.hasLoaded = true
       funnelState.activeDays = Number(res.data.cohortWindowDays || res.data.windowDays || targetDays)
       funnelState.dateRange = res.data.dateRange || null
       funnelState.timezone = res.data.timezone || DEFAULT_BUSINESS_TIMEZONE
       funnelState.dataQuality = res.data.dataQuality || 'consistent'
-      if (res.data.dataStatus === 'unavailable' || res.data.dataStatus === 'degraded') {
-        funnelState.error = res.data.unavailableReason === 'table_missing'
-          ? '转化漏斗数据源尚未初始化'
-          : '转化漏斗统计查询失败'
-      } else {
-        funnelState.error = ''
-        if (res.data.updatedAt) {
-          funnelState.lastUpdatedAt = res.data.updatedAt
-        }
+      funnelState.error = ''
+      if (res.data.updatedAt) {
+        funnelState.lastUpdatedAt = res.data.updatedAt
       }
     } else if (res.status === 'error' || res.status === 'timeout') {
       funnelState.error = res.error?.message || '转化漏斗加载失败'
@@ -184,6 +204,55 @@ const funnelSubtitle = computed(() => {
   return `统计口径：近 ${funnelState.activeDays} 日推荐请求群体（${tz}），叠加 ${attrDays} 天闭环归因窗口`
 })
 
+const successRateView = computed(() => evaluateStrictRate(
+  metrics.value.successRate,
+  { denominator: metrics.value.requestCount },
+))
+const withResultsRateView = computed(() => evaluateStrictRate(
+  metrics.value.withResultsRate,
+  { denominator: metrics.value.completedCount },
+))
+const requestClickRateView = computed(() => evaluateStrictRate(
+  metrics.value.requestClickRate,
+  {
+    collected: overview.value?.clickCollected !== false,
+    denominator: metrics.value.requestCount,
+  },
+))
+const exposedRequestClickRateView = computed(() => evaluateStrictRate(
+  metrics.value.exposedRequestClickRate,
+  {
+    collected: overview.value?.clickCollected !== false && overview.value?.impressionCollected !== false,
+    denominator: metrics.value.exposedCount,
+  },
+))
+const cooperationRateView = computed(() => evaluateStrictRate(
+  metrics.value.cooperationRate,
+  {
+    collected: overview.value?.cooperationCollected !== false,
+    denominator: metrics.value.requestCount,
+  },
+))
+
+const cohortSourceNotice = computed(() => {
+  const src = overview.value?.cohortSource
+  if (src === 'legacy_only') {
+    return '推荐事实数据源当前不可用，已降级为历史会话记录统计（已清空会话的历史请求可能未计入）。'
+  }
+  if (src === 'fact_only') {
+    return '历史会话数据源当前不可用，已降级为推荐事实表统计。'
+  }
+  return ''
+})
+
+const latencySubtext = computed(() => {
+  const avg = formatMs(metrics.value.avgLatencyMs)
+  const status = overview.value?.latencyDataStatus
+  if (status === 'estimated_only') return `平均：${avg}（仅历史估算样本）`
+  if (status === 'partial') return `平均：${avg}（已排除历史估算，精确 ${overview.value?.exactLatencySampleCount ?? 0} 条）`
+  return `平均耗时：${avg}`
+})
+
 const adaptedTrend = computed(() => adaptTrendData({
   labels: trends.value.labels || [],
   dates: trends.value.dates || [],
@@ -230,10 +299,6 @@ const adaptedFunnel = computed(() => adaptFunnelData(funnel.value, { hasLoaded: 
 
 const zeroSummaryText = computed(() => `请求量：${formatNumber(metrics.value.requestCount)}`)
 
-const coopUncollected = computed(
-  () => overviewState.hasLoaded && overview.value?.cooperationCollected === false,
-)
-
 const runtimeChips = computed(() => formatRuntimeSnapshot(overview.value?.runtime, {
   loaded: overviewState.hasLoaded,
   error: Boolean(overviewState.error && !overview.value),
@@ -269,6 +334,14 @@ const runtimeChips = computed(() => formatRuntimeSnapshot(overview.value?.runtim
     </div>
 
     <div
+      v-if="cohortSourceNotice"
+      class="source-notice"
+      role="status"
+    >
+      {{ cohortSourceNotice }}
+    </div>
+
+    <div
       v-if="overviewState.error && !overview"
       class="error-banner"
     >
@@ -282,44 +355,69 @@ const runtimeChips = computed(() => formatRuntimeSnapshot(overview.value?.runtim
     </div>
 
     <section class="kpi-grid">
-      <div class="kpi-card">
+      <div class="kpi-card" data-kpi="requestCount">
         <div class="kpi-label">AI 推荐请求量</div>
         <div class="kpi-value">{{ formatNumber(metrics.requestCount) }}</div>
         <div class="kpi-sub">近 {{ overviewState.activeDays }} 天同口径推荐请求群体</div>
       </div>
-      <div class="kpi-card">
+      <div class="kpi-card" data-kpi="successRate">
         <div class="kpi-label">推荐成功率</div>
-        <div class="kpi-value">{{ formatRate(metrics.successRate) }}</div>
+        <div
+          class="kpi-value"
+          :class="{ anomaly: successRateView.isAnomaly, muted: successRateView.status === 'uncomputable' }"
+        >
+          {{ successRateView.text }}
+        </div>
         <div class="kpi-sub">
           已完成 {{ formatNumber(metrics.completedCount) }} / 请求 {{ formatNumber(metrics.requestCount) }}
         </div>
       </div>
-      <div class="kpi-card">
+      <div class="kpi-card" data-kpi="withResultsRate">
         <div class="kpi-label">有结果请求占比</div>
-        <div class="kpi-value">{{ formatRate(metrics.withResultsRate) }}</div>
-        <div class="kpi-sub">返回有效卡片 / 已完成请求</div>
+        <div
+          class="kpi-value"
+          :class="{ anomaly: withResultsRateView.isAnomaly, muted: withResultsRateView.status === 'uncomputable' }"
+        >
+          {{ withResultsRateView.text }}
+        </div>
+        <div class="kpi-sub">
+          有效结果 {{ formatNumber(metrics.withResultsCount) }} / 已完成 {{ formatNumber(metrics.completedCount) }}
+        </div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">请求点击率</div>
-        <div class="kpi-value">{{ formatRate(metrics.requestClickRate) }}</div>
-        <div class="kpi-sub">曝光点击率（product_event 口径）：{{ formatRate(metrics.impressionClickRate) }}</div>
+      <div class="kpi-card" data-kpi="requestClickRate">
+        <div class="kpi-label">推荐请求点击率</div>
+        <div
+          class="kpi-value"
+          :class="{
+            anomaly: requestClickRateView.isAnomaly,
+            muted: requestClickRateView.status === 'uncollected' || requestClickRateView.status === 'uncomputable',
+          }"
+        >
+          {{ requestClickRateView.text }}
+        </div>
+        <div class="kpi-sub">
+          曝光后请求转化率：{{ exposedRequestClickRateView.text }}
+        </div>
       </div>
-      <div class="kpi-card">
+      <div class="kpi-card" data-kpi="cooperationRate">
         <div class="kpi-label">合作对接申请率</div>
         <div
           class="kpi-value"
-          :class="{ muted: coopUncollected || metrics.cooperationRate === null || metrics.cooperationRate === undefined }"
+          :class="{
+            anomaly: cooperationRateView.isAnomaly,
+            muted: cooperationRateView.status === 'uncollected' || cooperationRateView.status === 'uncomputable',
+          }"
         >
-          {{ formatRate(metrics.cooperationRate, { uncollected: coopUncollected }) }}
+          {{ cooperationRateView.text }}
         </div>
         <div class="kpi-sub">
-          {{ coopUncollected ? '合作归因表暂不可用' : '同群体闭环归因（严格前置曝光+点击）' }}
+          {{ cooperationRateView.status === 'uncollected' ? '合作归因暂未启用或不可用' : '同群体闭环归因（严格前置曝光+点击）' }}
         </div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">P95 响应耗时</div>
+      <div class="kpi-card" data-kpi="p95LatencyMs">
+        <div class="kpi-label">P95 请求完成耗时</div>
         <div class="kpi-value">{{ formatMs(metrics.p95LatencyMs) }}</div>
-        <div class="kpi-sub">平均耗时：{{ formatMs(metrics.avgLatencyMs) }}</div>
+        <div class="kpi-sub">{{ latencySubtext }}</div>
       </div>
     </section>
 
@@ -444,6 +542,16 @@ const runtimeChips = computed(() => formatRuntimeSnapshot(overview.value?.runtim
   cursor: not-allowed;
 }
 
+.source-notice {
+  margin-bottom: 14px;
+  padding: 8px 14px;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12.5px;
+}
+
 .error-banner {
   display: flex;
   justify-content: space-between;
@@ -497,6 +605,12 @@ const runtimeChips = computed(() => formatRuntimeSnapshot(overview.value?.runtim
 .kpi-value.muted {
   color: #64748b;
   font-size: 17px;
+  font-weight: 600;
+}
+
+.kpi-value.anomaly {
+  color: #be123c;
+  font-size: 18px;
   font-weight: 600;
 }
 

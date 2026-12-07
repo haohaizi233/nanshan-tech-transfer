@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import time
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -19,11 +20,11 @@ from core.errors import conflict, not_found
 from core.response import get_request_id
 from db import get_cursor
 from modules.ai.privacy_sanitize import sanitize_cards, sanitize_text
-from modules.analytics.service import get_operational_metrics
 from modules.ops import health_diagnostics
 from modules.recommendation_ops.statistics import (
     build_business_time_window,
     clamp_window_days,
+    log_statistics_event,
     normalize_status,
     query_ai_overview_aggregates,
     resolve_business_tz,
@@ -85,6 +86,7 @@ def _to_business_day_key(dt: Any, tz: ZoneInfo) -> str:
 
 
 def get_ai_overview(days: Any = 7, *, observed_at: datetime | None = None) -> dict[str, Any]:
+    t0 = time.perf_counter()
     window = build_business_time_window(
         days,
         observed_at=observed_at,
@@ -108,17 +110,26 @@ def get_ai_overview(days: Any = 7, *, observed_at: datetime | None = None) -> di
                 core_ok = True
             else:
                 unavailable_reason = agg.get("unavailable_reason") or "table_missing"
-                logger.warning("AI overview sources missing request_id=%s", req_id)
-    except Exception:
+                log_statistics_event(
+                    logging.WARNING,
+                    "AI overview sources missing",
+                    window_days=window_days,
+                    data_source="unavailable",
+                    data_status="unavailable",
+                    error_category="table_missing",
+                    duration_ms=(time.perf_counter() - t0) * 1000.0,
+                )
+    except Exception as exc:
         unavailable_reason = "query_failed"
-        logger.exception("AI overview core query failed request_id=%s window_days=%s", req_id, window_days)
-
-    try:
-        op_metrics = get_operational_metrics(window_days)
-    except Exception:
-        op_metrics = {}
-        degraded_components.append("operational_metrics")
-        logger.exception("AI overview operational metrics query failed request_id=%s", req_id)
+        log_statistics_event(
+            logging.ERROR,
+            "AI overview core query failed",
+            window_days=window_days,
+            data_source="unavailable",
+            data_status="unavailable",
+            error_category=type(exc).__name__,
+            duration_ms=(time.perf_counter() - t0) * 1000.0,
+        )
 
     try:
         runtime = health_diagnostics.collect_ai_chat_health_cached()
@@ -127,12 +138,22 @@ def get_ai_overview(days: Any = 7, *, observed_at: datetime | None = None) -> di
         degraded_components.append("runtime_health")
         logger.exception("AI overview runtime health probe failed request_id=%s", req_id)
 
+    cohort_source = str(agg.get("cohort_source") or "unavailable") if core_ok else "unavailable"
+    snapshot_isolation = str(agg.get("snapshot_isolation") or "cursor_default") if core_ok else "unavailable"
+
     if not core_ok:
         data_status = "unavailable"
         updated_at: str | None = None
         data_quality = "unavailable"
         quality_issues: list[str] = []
+        impression_collected = False
+        click_collected = False
         cooperation_collected = False
+        collection_status = {"impression": "unavailable", "click": "unavailable", "cooperation": "unavailable"}
+        latency_sample_count = 0
+        exact_latency_sample_count = 0
+        estimated_latency_sample_count = 0
+        latency_data_status = "unavailable"
         null_trend = [None for _ in date_keys]
         trends_payload = {
             "labels": labels,
@@ -147,23 +168,40 @@ def get_ai_overview(days: Any = 7, *, observed_at: datetime | None = None) -> di
             "completedCount": None,
             "withResultsCount": None,
             "failedCount": None,
+            "exposedCount": None,
+            "clickedCount": None,
+            "cooperationCount": None,
             "successRate": None,
             "withResultsRate": None,
-            "requestClickRate": op_metrics.get("requestClickRate"),
-            "impressionClickRate": op_metrics.get("impressionClickRate"),
+            "requestClickRate": None,
+            "exposedRequestClickRate": None,
+            "impressionClickRate": None,
             "cooperationRate": None,
             "avgLatencyMs": None,
             "p95LatencyMs": None,
         }
+        metric_definitions: dict[str, Any] = {}
     else:
         request_count = int(agg["request_count"])
         completed_count = int(agg["completed_count"])
         with_results_count = int(agg["with_results_count"])
         failed_count = int(agg["failed_count"])
-        cooperation_collected = bool(agg.get("cooperation_collected"))
+        exposed_count = agg.get("exposed_count")
+        clicked_count = agg.get("clicked_count")
         cooperation_count = agg.get("cooperation_count")
+        impression_collected = bool(agg.get("impression_collected"))
+        click_collected = bool(agg.get("click_collected"))
+        cooperation_collected = bool(agg.get("cooperation_collected"))
+        collection_status = dict(agg.get("collection_status") or {})
+        latency_sample_count = int(agg.get("latency_sample_count") or 0)
+        exact_latency_sample_count = int(agg.get("exact_latency_sample_count") or 0)
+        estimated_latency_sample_count = int(agg.get("estimated_latency_sample_count") or 0)
+        latency_data_status = str(agg.get("latency_data_status") or "empty")
         data_quality = str(agg.get("data_quality") or "consistent")
         quality_issues = list(agg.get("quality_issues") or [])
+
+        if cohort_source in ("legacy_only", "fact_only"):
+            degraded_components.append(f"cohort_source:{cohort_source}")
 
         if degraded_components:
             data_status = "partial"
@@ -177,6 +215,14 @@ def get_ai_overview(days: Any = 7, *, observed_at: datetime | None = None) -> di
             "dates": date_keys,
             **agg["daily_series"],
         }
+        request_click_rate = (
+            _safe_rate(int(clicked_count), request_count) if click_collected and clicked_count is not None else None
+        )
+        exposed_click_rate = (
+            _safe_rate(int(clicked_count), int(exposed_count))
+            if click_collected and clicked_count is not None and exposed_count is not None
+            else None
+        )
         coop_rate = (
             _safe_rate(int(cooperation_count), request_count)
             if cooperation_collected and cooperation_count is not None
@@ -187,13 +233,50 @@ def get_ai_overview(days: Any = 7, *, observed_at: datetime | None = None) -> di
             "completedCount": completed_count,
             "withResultsCount": with_results_count,
             "failedCount": failed_count,
+            "exposedCount": exposed_count,
+            "clickedCount": clicked_count,
+            "cooperationCount": cooperation_count,
             "successRate": _safe_rate(completed_count, request_count),
             "withResultsRate": _safe_rate(with_results_count, completed_count),
-            "requestClickRate": op_metrics.get("requestClickRate"),
-            "impressionClickRate": op_metrics.get("impressionClickRate"),
+            "requestClickRate": request_click_rate,
+            "exposedRequestClickRate": exposed_click_rate,
+            "impressionClickRate": None,
             "cooperationRate": coop_rate,
             "avgLatencyMs": agg.get("avg_latency"),
             "p95LatencyMs": agg.get("p95_latency"),
+        }
+        metric_definitions = {
+            "successRate": {"basis": "strict_cohort", "numerator": completed_count, "denominator": request_count},
+            "withResultsRate": {
+                "basis": "completed_cohort",
+                "numerator": with_results_count,
+                "denominator": completed_count,
+            },
+            "requestClickRate": {
+                "basis": "strict_cohort",
+                "numerator": clicked_count if click_collected else None,
+                "denominator": request_count,
+                "collected": click_collected,
+            },
+            "exposedRequestClickRate": {
+                "basis": "exposed_request_cohort",
+                "numerator": clicked_count if click_collected else None,
+                "denominator": exposed_count if impression_collected else None,
+                "collected": click_collected and impression_collected,
+            },
+            "impressionClickRate": {
+                "basis": "event_impression_ctr",
+                "numerator": None,
+                "denominator": None,
+                "collected": False,
+                "reason": "impression_opportunity_dedup_uncollected",
+            },
+            "cooperationRate": {
+                "basis": "strict_cohort",
+                "numerator": cooperation_count if cooperation_collected else None,
+                "denominator": request_count,
+                "collected": cooperation_collected,
+            },
         }
 
     return {
@@ -201,12 +284,22 @@ def get_ai_overview(days: Any = 7, *, observed_at: datetime | None = None) -> di
         "dataStatus": data_status,
         "unavailableReason": unavailable_reason,
         "degradedComponents": degraded_components,
+        "cohortSource": cohort_source,
+        "snapshotIsolation": snapshot_isolation,
         "dataQuality": data_quality,
         "dataQualityIssues": quality_issues,
-        "latencyBasis": "completed_at_minus_created_at",
+        "latencyBasis": "request_completion",
+        "latencySampleCount": latency_sample_count,
+        "exactLatencySampleCount": exact_latency_sample_count,
+        "estimatedLatencySampleCount": estimated_latency_sample_count,
+        "latencyDataStatus": latency_data_status,
+        "impressionCollected": impression_collected,
+        "clickCollected": click_collected,
         "cooperationCollected": cooperation_collected,
+        "collectionStatus": collection_status,
         "updatedAt": updated_at,
         "metrics": metrics_payload,
+        "metricDefinitions": metric_definitions,
         "trends": trends_payload,
         "runtime": {
             "agentReachable": runtime.get("agentReachable"),

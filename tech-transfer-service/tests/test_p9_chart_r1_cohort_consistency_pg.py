@@ -91,3 +91,29 @@ def test_chat_clear_and_user_anonymization_preserve_cohort_counts_pg(bound_migra
     assert ov["metrics"]["withResultsCount"] == 1
     assert stages["requested"] == 1
     assert stages["with_results"] == 1
+
+
+def test_single_source_degradation_legacy_only_and_fact_only_pg(bound_migrated_db):
+    """T03/T04 (Batch D1/D2): 单数据源降级必须返回 legacy_only/fact_only 与 partial 状态。"""
+    observed_at = datetime(2026, 12, 7, 12, 0, 0, tzinfo=UTC)
+    ts = observed_at - timedelta(hours=2)
+
+    with bound_migrated_db, bound_migrated_db.cursor() as cur:
+        cur.execute("INSERT INTO app_user (id, user_no) VALUES (7702, 'P9R1-DEG')")
+        cur.execute(
+            """INSERT INTO ai_chat_turn
+                 (user_id, turn_id, recommendation_id, user_message, status, cards, created_at, completed_at)
+               VALUES (7702, 'deg-t1', 'deg-rec-1', 'msg', 'succeeded', '[{"card_type":"achievement","id":1}]'::jsonb, %s, %s)""",
+            (ts, ts + timedelta(seconds=1)),
+        )
+        cur.execute("DROP TABLE IF EXISTS ai_recommendation_fact CASCADE")
+
+    ov_legacy = get_ai_overview(7, observed_at=observed_at)
+    assert ov_legacy["cohortSource"] == "legacy_only"
+    assert ov_legacy["dataStatus"] == "partial"
+    assert "recommendation_fact_source_unavailable" in ov_legacy["dataQualityIssues"]
+    assert ov_legacy["metrics"]["requestCount"] == 1
+
+    fn_legacy = get_ai_funnel(7, observed_at=observed_at)
+    assert fn_legacy["cohortSource"] == "legacy_only"
+    assert fn_legacy["dataStatus"] == "partial"

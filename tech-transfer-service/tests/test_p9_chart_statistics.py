@@ -46,10 +46,21 @@ def test_ai_overview_real_requests_and_consistency(monkeypatch):
             self._sql = sql
 
         def fetchone(self):
-            if "to_regclass" in self._sql:
+            if "to_regclass('ai_recommendation_fact')" in self._sql:
+                return {"rel": "ai_recommendation_fact"}
+            if "to_regclass('ai_chat_turn')" in self._sql:
                 return {"rel": "ai_chat_turn"}
-            if "avg_latency_ms" in self._sql:
-                return {"avg_latency_ms": 124.5, "p95_latency_ms": 240.0}
+            if "to_regclass('ai_recommendation_impression')" in self._sql:
+                return {
+                    "imp": "ai_recommendation_impression",
+                    "evt": "product_event",
+                    "attr": "ai_cooperation_attribution",
+                    "coop": "cooperation_intent",
+                }
+            if "exact_cnt" in self._sql:
+                return {"exact_cnt": 4, "est_cnt": 0, "exact_avg_ms": 124.5, "exact_p95_ms": 240.0}
+            if "exposed_cnt" in self._sql:
+                return {"exposed_cnt": 3, "clicked_cnt": 2, "coop_cnt": 1}
             return {}
 
         def fetchall(self):
@@ -63,22 +74,25 @@ def test_ai_overview_real_requests_and_consistency(monkeypatch):
 
     monkeypatch.setattr(rec_svc, "get_cursor", _cm(_AggCursor()))
     monkeypatch.setattr(
-        rec_svc, "get_operational_metrics", lambda d: {"requestClickRate": 0.4, "impressionClickRate": None}
-    )
-    monkeypatch.setattr(
         health_diagnostics, "collect_ai_chat_health_cached", lambda: {"readiness": {"aiChatReady": True}}
     )
 
     res = rec_svc.get_ai_overview(7)
     assert res["dataStatus"] == "ok"
+    assert res["cohortSource"] == "complete"
     assert res["dataQuality"] == "consistent"
     assert res["timezone"] == "Asia/Shanghai"
     assert res["metricBasis"] == "recommendation_created_date"
+    assert res["latencyBasis"] == "request_completion"
     assert res["updatedAt"] is not None
     assert res["metrics"]["requestCount"] == 5
     assert res["metrics"]["completedCount"] == 4
     assert res["metrics"]["withResultsCount"] == 3
     assert res["metrics"]["failedCount"] == 1
+    assert res["metrics"]["requestClickRate"] == 0.4
+    assert res["metrics"]["exposedRequestClickRate"] == round(2 / 3, 4)
+    assert res["metrics"]["impressionClickRate"] is None
+    assert res["metrics"]["cooperationRate"] == 0.2
     assert res["metrics"]["avgLatencyMs"] == 124.5
     assert res["metrics"]["p95LatencyMs"] == 240.0
     assert len(res["trends"]["labels"]) == 7
@@ -100,21 +114,23 @@ def test_ai_overview_real_zero_requests_returns_empty_status(monkeypatch):
             self._sql = sql
 
         def fetchone(self):
-            if "to_regclass" in self._sql:
+            if "to_regclass('ai_recommendation_fact')" in self._sql:
+                return {"rel": "ai_recommendation_fact"}
+            if "to_regclass('ai_chat_turn')" in self._sql:
                 return {"rel": "ai_chat_turn"}
+            if "to_regclass('ai_recommendation_impression')" in self._sql:
+                return {"imp": None, "evt": None, "attr": None, "coop": None}
             return {}
 
         def fetchall(self):
             return []
 
     monkeypatch.setattr(rec_svc, "get_cursor", _cm(_ZeroCursor()))
-    monkeypatch.setattr(
-        rec_svc, "get_operational_metrics", lambda d: {"requestClickRate": None, "impressionClickRate": None}
-    )
     monkeypatch.setattr(health_diagnostics, "collect_ai_chat_health_cached", lambda: {"readiness": {}})
 
     res = rec_svc.get_ai_overview(7)
     assert res["dataStatus"] == "empty"
+    assert res["cohortSource"] == "complete"
     assert res["updatedAt"] is not None
     assert res["metrics"]["requestCount"] == 0
     assert res["metrics"]["successRate"] is None
@@ -125,9 +141,6 @@ def test_ai_overview_table_missing_vs_query_failure(monkeypatch):
     from modules.ops import health_diagnostics
     from modules.recommendation_ops import service as rec_svc
 
-    monkeypatch.setattr(
-        rec_svc, "get_operational_metrics", lambda d: {"requestClickRate": None, "impressionClickRate": None}
-    )
     monkeypatch.setattr(health_diagnostics, "collect_ai_chat_health_cached", lambda: {"readiness": {}})
 
     class _BrokenCursor:
@@ -159,8 +172,12 @@ def test_ai_overview_partial_when_non_core_check_fails(monkeypatch):
             self._sql = sql
 
         def fetchone(self):
-            if "to_regclass" in self._sql:
+            if "to_regclass('ai_recommendation_fact')" in self._sql:
+                return {"rel": "ai_recommendation_fact"}
+            if "to_regclass('ai_chat_turn')" in self._sql:
                 return {"rel": "ai_chat_turn"}
+            if "to_regclass('ai_recommendation_impression')" in self._sql:
+                return {"imp": None, "evt": None, "attr": None, "coop": None}
             return {}
 
         def fetchall(self):
@@ -168,13 +185,14 @@ def test_ai_overview_partial_when_non_core_check_fails(monkeypatch):
 
     monkeypatch.setattr(rec_svc, "get_cursor", _cm(_ZeroCursor()))
     monkeypatch.setattr(
-        rec_svc, "get_operational_metrics", lambda d: (_ for _ in ()).throw(RuntimeError("analytics down"))
+        health_diagnostics,
+        "collect_ai_chat_health_cached",
+        lambda: (_ for _ in ()).throw(RuntimeError("health probe down")),
     )
-    monkeypatch.setattr(health_diagnostics, "collect_ai_chat_health_cached", lambda: {"readiness": {}})
 
     res = rec_svc.get_ai_overview(7)
     assert res["dataStatus"] == "partial"
-    assert "operational_metrics" in res["degradedComponents"]
+    assert "runtime_health" in res["degradedComponents"]
     assert res["updatedAt"] is not None
 
 
@@ -231,9 +249,6 @@ def test_admin_ai_overview_http_backward_compatible(monkeypatch):
             return []
 
     monkeypatch.setattr(rec_svc, "get_cursor", _cm(_EmptyCursor()))
-    monkeypatch.setattr(
-        rec_svc, "get_operational_metrics", lambda d: {"requestClickRate": None, "impressionClickRate": None}
-    )
     monkeypatch.setattr(health_diagnostics, "collect_ai_chat_health_cached", lambda: {"readiness": {}})
 
     app.dependency_overrides[admin_identity] = _admin_user

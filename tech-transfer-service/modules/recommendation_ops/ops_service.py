@@ -1330,6 +1330,9 @@ def get_ai_funnel(
 
     data_status = "degraded"
     unavailable_reason: str | None = "query_failed"
+    cohort_source = "unavailable"
+    snapshot_isolation = "unavailable"
+    collection_status: dict[str, str] = {}
     data_quality = "unavailable"
     quality_issues: list[str] = []
     cooperation_collected = False
@@ -1363,6 +1366,9 @@ def get_ai_funnel(
             )
             data_status = res["data_status"]
             unavailable_reason = res.get("unavailable_reason")
+            cohort_source = str(res.get("cohort_source") or "unavailable")
+            snapshot_isolation = str(res.get("snapshot_isolation") or "cursor_default")
+            collection_status = dict(res.get("collection_status") or {})
             data_quality = res["data_quality"]
             quality_issues = res["quality_issues"]
             cooperation_collected = bool(res.get("cooperation_collected"))
@@ -1383,6 +1389,9 @@ def get_ai_funnel(
         "updatedAt": updated_at,
         "dataStatus": data_status,
         "unavailableReason": unavailable_reason,
+        "cohortSource": cohort_source,
+        "snapshotIsolation": snapshot_isolation,
+        "collectionStatus": collection_status,
         "dataQuality": data_quality,
         "dataQualityIssues": quality_issues,
         "cooperationCollected": cooperation_collected,

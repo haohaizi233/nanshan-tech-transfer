@@ -419,8 +419,21 @@ def test_recommendation_ops_strategy_taxonomy_lab_and_feedback(monkeypatch):
     strat_state = {"for_rollback": False}
 
     def _one(sql, params):
+        if "to_regclass('ai_recommendation_impression')" in sql:
+            return {
+                "imp": "ai_recommendation_impression",
+                "evt": "product_event",
+                "attr": "ai_cooperation_attribution",
+                "coop": "cooperation_intent",
+            }
+        if "to_regclass('ai_recommendation_fact')" in sql:
+            return {"rel": "ai_recommendation_fact"}
         if "to_regclass" in sql:
             return {"rel": "ai_chat_turn"}
+        if "exact_cnt" in sql:
+            return {"exact_cnt": 1, "est_cnt": 0, "exact_avg_ms": 1000.0, "exact_p95_ms": 1000.0}
+        if "exposed_cnt" in sql:
+            return {"exposed_cnt": 1, "clicked_cnt": 1, "coop_cnt": 0}
         if "FROM ai_strategy_version" in sql:
             return {
                 "id": 1,
@@ -579,6 +592,15 @@ def test_recommendation_ops_strategy_taxonomy_lab_and_feedback(monkeypatch):
                     "created_at": now,
                 }
             ]
+        if "GROUP BY 1, 2, 3" in sql:
+            return [
+                {
+                    "day_key": now.strftime("%Y-%m-%d"),
+                    "raw_status": "completed",
+                    "has_results": 1,
+                    "cnt": 1,
+                }
+            ]
         if "FROM ai_chat_turn" in sql:
             return [
                 {
@@ -603,9 +625,13 @@ def test_recommendation_ops_strategy_taxonomy_lab_and_feedback(monkeypatch):
     monkeypatch.setattr(ops_service, "require_admin_step_up", lambda *a, **kw: {"id": 999})
     monkeypatch.setattr(ops_service, "audit_record", lambda *a, **kw: None)
     monkeypatch.setattr(ops_service, "record_product_event", lambda *a, **kw: True)
+    from modules.ops import health_diagnostics
+
     monkeypatch.setattr(rec_svc, "get_cursor", _make_cm(cur))
     monkeypatch.setattr(
-        rec_svc, "get_operational_metrics", lambda d: {"requestClickRate": 0.5, "impressionClickRate": None}
+        health_diagnostics,
+        "collect_ai_chat_health_cached",
+        lambda: {"readiness": {"aiChatReady": True}, "agentReachable": True, "chatWorkerAlive": True},
     )
 
     app.dependency_overrides[admin_identity] = _admin_user

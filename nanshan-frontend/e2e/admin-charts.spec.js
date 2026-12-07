@@ -86,8 +86,9 @@ function buildAiOverviewPayload(days, mode = 'normal') {
   const withResults = completed.map((c, i) => Math.max(0, c - 2 - (i % 2)))
 
   if (mode === 'partial' && requests.length >= 4) {
-    // 明确构造 null 缺失点与 0 值点，用于 Tooltip 区分 0 与 暂无数据
+    // 明确构造 null 缺失点与 0 值点，用于 Tooltip 区分 0 与 暂无数据，同时保持有效统计不变量
     completed[3] = null
+    withResults[3] = null
     failed[2] = 0
   }
 
@@ -125,28 +126,54 @@ function buildAiOverviewPayload(days, mode = 'normal') {
       dataStatus: mode === 'partial' ? 'partial' : 'ok',
       unavailableReason: null,
       degradedComponents: mode === 'partial' ? ['operational_metrics'] : [],
-      dataQuality: 'consistent',
-      dataQualityIssues: [],
+      cohortSource: 'complete',
+      dataQuality: mode === 'abnormal_kpi' ? 'inconsistent' : 'consistent',
+      dataQualityIssues: mode === 'abnormal_kpi' ? ['completed_lt_with_results'] : [],
       timezone: 'Asia/Shanghai',
       metricBasis: 'recommendation_created_date',
-      latencyBasis: 'completed_at_minus_created_at',
+      latencyBasis: 'request_completion',
+      latencyDataStatus: 'ok',
+      impressionCollected: true,
+      clickCollected: true,
       cooperationCollected: true,
       dateRange: { start: dates[0], end: dates[dates.length - 1] },
       windowDays: days,
       updatedAt: '2026-12-07T09:10:00+00:00',
-      metrics: {
-        requestCount: reqSum,
-        completedCount: compSum,
-        withResultsCount: resSum,
-        failedCount: failSum,
-        successRate: compSum / reqSum,
-        withResultsRate: resSum / compSum,
-        requestClickRate: 0.412,
-        impressionClickRate: 0.285,
-        cooperationRate: 0.055,
-        avgLatencyMs: 642,
-        p95LatencyMs: 1280,
-      },
+      metrics: mode === 'abnormal_kpi'
+        ? {
+            requestCount: 100,
+            completedCount: 120,
+            withResultsCount: 136,
+            failedCount: 0,
+            exposedCount: 50,
+            clickedCount: 0,
+            cooperationCount: 0,
+            successRate: 1.2,
+            withResultsRate: 1.131,
+            requestClickRate: null,
+            exposedRequestClickRate: 0,
+            impressionClickRate: null,
+            cooperationRate: -0.05,
+            avgLatencyMs: 642,
+            p95LatencyMs: 1280,
+          }
+        : {
+            requestCount: reqSum,
+            completedCount: compSum,
+            withResultsCount: resSum,
+            failedCount: failSum,
+            exposedCount: Math.max(1, Math.floor(resSum * 0.8)),
+            clickedCount: Math.max(0, Math.floor(resSum * 0.3)),
+            cooperationCount: Math.max(0, Math.floor(resSum * 0.05)),
+            successRate: compSum / reqSum,
+            withResultsRate: resSum / compSum,
+            requestClickRate: 0.25,
+            exposedRequestClickRate: 0.375,
+            impressionClickRate: null,
+            cooperationRate: 0.055,
+            avgLatencyMs: 642,
+            p95LatencyMs: 1280,
+          },
       trends: {
         labels,
         dates,
@@ -320,6 +347,26 @@ async function setupAdminFixtures(page, state) {
       } else if (state.delayByDays[days]) {
         await new Promise((r) => setTimeout(r, state.delayByDays[days]))
       }
+      if (state.overviewMode === 'unavailable_200') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            code: 0,
+            data: {
+              dataStatus: 'unavailable',
+              unavailableReason: 'query_failed',
+              dataQuality: 'unavailable',
+              windowDays: days,
+              dateRange: { start: '2026-12-01', end: '2026-12-07' },
+              updatedAt: null,
+              metrics: { requestCount: null },
+              trends: { labels: [], dates: [], requests: [], completed: [], withResults: [], failed: [] },
+              runtime: {},
+            },
+          }),
+        })
+      }
       if (state.overviewMode === 'error') {
         return route.fulfill({
           status: 500,
@@ -479,29 +526,76 @@ test('admin charts R1: Tooltip DOM, 3-way race, D4 partial failure, 20x SPA leak
   state.overviewGates = null
   state.funnelGates = null
 
-  // 5. I4: 90 天 dataZoom 交互与图例切换保持缩放区间
-  await page.evaluate(() => {
-    const chart = document.querySelector('.ai-overview .ns-base-chart')?.__nanshanChart__
-    chart.dispatchAction({ type: 'dataZoom', start: 20, end: 60 })
+  // 5. G1 & G2: 90 天真实鼠标拖动 dataZoom 滑块（左手柄、右手柄、选区平移）、图例保持缩放与 Tooltip 验证
+  await aiCanvas.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(100)
+  const sliderGeom = await page.evaluate(() => {
+    const host = document.querySelector('.ai-overview .ns-base-chart')
+    const chart = host?.__nanshanChart__
+    const rect = host.getBoundingClientRect()
+    const sliderView = chart._componentsViews.find((v) => v.type === 'dataZoom.slider')
+    const h0 = sliderView?._displayables?.handles?.[0]
+    const h1 = sliderView?._displayables?.handles?.[1]
+    const b0 = h0?.getBoundingRect?.()
+    const b1 = h1?.getBoundingRect?.()
+    const p0 = h0 && b0 ? h0.transformCoordToGlobal(b0.x + b0.width / 2, b0.y + b0.height / 2) : null
+    const p1 = h1 && b1 ? h1.transformCoordToGlobal(b1.x + b1.width / 2, b1.y + b1.height / 2) : null
+    return {
+      sliderY: rect.top + (p0 ? p0[1] : rect.height - 15),
+      trackLeft: rect.left + (p0 ? p0[0] : chart.convertToPixel({ xAxisIndex: 0 }, 0)),
+      trackRight: rect.left + (p1 ? p1[0] : chart.convertToPixel({ xAxisIndex: 0 }, 89)),
+    }
   })
+  const { sliderY, trackLeft, trackRight } = sliderGeom
+  const trackWidth = trackRight - trackLeft
+
+  // 拖动左侧手柄至 ~20%
+  await page.mouse.move(trackLeft, sliderY)
+  await page.mouse.down()
+  await page.mouse.move(trackLeft + trackWidth * 0.2, sliderY, { steps: 10 })
+  await page.mouse.up()
   await page.waitForTimeout(120)
-  const zoomAfterAction = await page.evaluate(() => {
+
+  // 拖动右侧手柄至 ~65%
+  await page.mouse.move(trackRight, sliderY)
+  await page.mouse.down()
+  await page.mouse.move(trackLeft + trackWidth * 0.65, sliderY, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForTimeout(120)
+
+  const zoomAfterMouseDrag = await page.evaluate(() => {
     const chart = document.querySelector('.ai-overview .ns-base-chart')?.__nanshanChart__
     return chart.getOption().dataZoom[0]
   })
-  expect(Math.round(zoomAfterAction.start)).toBe(20)
-  expect(Math.round(zoomAfterAction.end)).toBe(60)
+  expect(zoomAfterMouseDrag.start).toBeGreaterThan(10)
+  expect(zoomAfterMouseDrag.start).toBeLessThan(35)
+  expect(zoomAfterMouseDrag.end).toBeGreaterThan(50)
+  expect(zoomAfterMouseDrag.end).toBeLessThan(85)
+
+  // 平移选区中段
+  const midX = trackLeft + trackWidth * ((zoomAfterMouseDrag.start + zoomAfterMouseDrag.end) / 200)
+  await page.mouse.move(midX, sliderY)
+  await page.mouse.down()
+  await page.mouse.move(midX + trackWidth * 0.1, sliderY, { steps: 8 })
+  await page.mouse.up()
+  await page.waitForTimeout(120)
+
+  const zoomAfterPan = await page.evaluate(() => {
+    const chart = document.querySelector('.ai-overview .ns-base-chart')?.__nanshanChart__
+    return chart.getOption().dataZoom[0]
+  })
+  expect(zoomAfterPan.start).toBeGreaterThan(zoomAfterMouseDrag.start)
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '03-zoomed-90d.png') })
 
-  // 切换图例后 dataZoom 仍保持在 [20, 60]
+  // 切换图例后 dataZoom 仍保持缩放区间不重置
   await page.locator('.ai-overview .ns-legend-pill').nth(3).click()
   await page.waitForTimeout(80)
   const zoomAfterLegend = await page.evaluate(() => {
     const chart = document.querySelector('.ai-overview .ns-base-chart')?.__nanshanChart__
     return chart.getOption().dataZoom[0]
   })
-  expect(Math.round(zoomAfterLegend.start)).toBe(20)
-  expect(Math.round(zoomAfterLegend.end)).toBe(60)
+  expect(Math.round(zoomAfterLegend.start)).toBe(Math.round(zoomAfterPan.start))
+  expect(Math.round(zoomAfterLegend.end)).toBe(Math.round(zoomAfterPan.end))
   await page.locator('.ai-overview .ns-legend-pill').nth(3).click()
 
   // 恢复全量范围
@@ -510,7 +604,40 @@ test('admin charts R1: Tooltip DOM, 3-way race, D4 partial failure, 20x SPA leak
     chart.dispatchAction({ type: 'dataZoom', start: 0, end: 100 })
   })
 
-  // 切回 7 天继续后续状态机与多分辨率测试
+  // 切回 7 天继续后续状态机与异常 KPI 测试
+  await windowSelect.selectOption('7')
+  await expect(page.locator('.ai-overview .ns-chart-panel__title').first()).toContainText('近 7 日推荐趋势')
+
+  // 5b. G3: 异常 KPI 比例测试（120%、113.1%、-5%、null、真实 0.0%）
+  state.overviewMode = 'abnormal_kpi'
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(page.locator('[data-kpi="successRate"] .kpi-value')).toContainText('数据异常')
+  await expect(page.locator('[data-kpi="withResultsRate"] .kpi-value')).toContainText('数据异常')
+  await expect(page.locator('[data-kpi="cooperationRate"] .kpi-value')).toContainText('数据异常')
+  await expect(page.locator('[data-kpi="requestClickRate"] .kpi-value')).toContainText('暂无数据')
+  await expect(page.locator('[data-kpi="requestClickRate"] .kpi-sub')).toContainText('0.0%')
+  expect(await page.locator('.ai-overview').innerText()).not.toContain('113.1%')
+
+  state.overviewMode = 'normal'
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(page.locator('[data-kpi="successRate"] .kpi-value')).not.toContainText('数据异常')
+
+  // 5c. G4: 7d -> 90d 趋势失败(500) + 漏斗成功(90d)，以及 HTTP 200 unavailable 刷新不覆盖旧数据
+  state.overviewMode = 'error'
+  state.expectHttp500 = true
+  await windowSelect.selectOption('90')
+  await expect(page.locator('.ai-overview .ns-trend-chart .ns-chart-error')).toContainText('刷新失败，当前展示上次成功数据')
+  await expect(page.locator('.ai-overview .ns-chart-panel__title').first()).toContainText('近 7 日推荐趋势')
+  await expect(page.locator('.ns-funnel__stage-count').first()).toContainText('1,800 次')
+
+  state.overviewMode = 'unavailable_200'
+  state.expectHttp500 = false
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(page.locator('.ai-overview .ns-trend-chart .ns-chart-error')).toContainText('推荐统计查询失败')
+  await expect(page.locator('.ai-overview .ns-chart-panel__title').first()).toContainText('近 7 日推荐趋势')
+  await expect(aiCanvas).toBeVisible()
+
+  state.overviewMode = 'normal'
   await windowSelect.selectOption('7')
   await expect(page.locator('.ai-overview .ns-chart-panel__title').first()).toContainText('近 7 日推荐趋势')
 

@@ -120,22 +120,61 @@ def test_ai_overview_honest_nulls_and_records(monkeypatch):
     from modules.ops import health_diagnostics
     from modules.recommendation_ops import service as rec_svc
 
-    monkeypatch.setattr(rec_svc, "get_cursor", _fake_cursor)
-    monkeypatch.setattr(
-        rec_svc, "get_operational_metrics", lambda days: {"requestClickRate": None, "impressionClickRate": None}
-    )
+    class _EmptyTablesCursor:
+        def execute(self, sql, params=None):
+            self._sql = sql
+
+        def fetchone(self):
+            if "to_regclass('ai_recommendation_fact')" in self._sql:
+                return {"rel": "ai_recommendation_fact"}
+            if "to_regclass('ai_chat_turn')" in self._sql:
+                return {"rel": "ai_chat_turn"}
+            if "to_regclass" in self._sql:
+                return {"imp": None, "evt": None, "attr": None, "coop": None}
+            if "SELECT 1" in self._sql:
+                return {"?column?": 1}
+            if "exact_cnt" in self._sql:
+                return {"exact_cnt": 0, "est_cnt": 0}
+            return {"c": 0}
+
+        def fetchall(self):
+            return []
+
+    @contextmanager
+    def _empty_tables_cursor(commit=False):
+        yield _EmptyTablesCursor()
+
     monkeypatch.setattr(health_diagnostics, "collect_ai_chat_health", lambda: {"readiness": {"aiChatReady": False}})
+    monkeypatch.setattr(
+        health_diagnostics, "collect_ai_chat_health_cached", lambda: {"readiness": {"aiChatReady": False}}
+    )
 
     app.dependency_overrides[admin_identity] = _admin_user
     try:
         client = TestClient(app)
-        ov = client.get("/api/tech-transfer/v1/admin/ai/overview?days=7")
-        assert ov.status_code == 200
-        m = ov.json()["data"]["metrics"]
-        assert m["requestCount"] == 0
-        assert m["successRate"] is None
-        assert m["impressionClickRate"] is None
-        assert m["cooperationRate"] is None
+
+        # 1. 表存在但真实零请求：empty + 0，转化率与耗时为 None
+        monkeypatch.setattr(rec_svc, "get_cursor", _empty_tables_cursor)
+        ov_empty = client.get("/api/tech-transfer/v1/admin/ai/overview?days=7")
+        assert ov_empty.status_code == 200
+        d_empty = ov_empty.json()["data"]
+        assert d_empty["dataStatus"] == "empty"
+        m_empty = d_empty["metrics"]
+        assert m_empty["requestCount"] == 0
+        assert m_empty["successRate"] is None
+        assert m_empty["requestClickRate"] is None
+        assert m_empty["impressionClickRate"] is None
+        assert m_empty["cooperationRate"] is None
+
+        # 2. 必要统计表缺失：unavailable + None，绝不伪装为 0
+        monkeypatch.setattr(rec_svc, "get_cursor", _fake_cursor)
+        ov_missing = client.get("/api/tech-transfer/v1/admin/ai/overview?days=7")
+        assert ov_missing.status_code == 200
+        d_missing = ov_missing.json()["data"]
+        assert d_missing["dataStatus"] == "unavailable"
+        assert d_missing["unavailableReason"] == "table_missing"
+        assert d_missing["updatedAt"] is None
+        assert d_missing["metrics"]["requestCount"] is None
 
         rec = client.get("/api/tech-transfer/v1/admin/ai/recommendations?page=1&pageSize=10")
         assert rec.status_code == 200

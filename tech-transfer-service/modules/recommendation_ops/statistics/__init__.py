@@ -19,13 +19,16 @@ from modules.recommendation_ops.statistics.cohort import (
     FAILED_STATUSES,
     TIMEOUT_STATUSES,
     VALID_CARD_SQL_PREDICATE,
+    build_attribution_ctes,
     build_unified_cohort_cte,
     detect_cohort_sources,
     normalize_status,
+    resolve_cohort_source,
 )
 from modules.recommendation_ops.statistics.data_quality import (
     evaluate_funnel_quality,
     evaluate_overview_quality,
+    log_statistics_event,
 )
 from modules.recommendation_ops.statistics.time_window import (
     BusinessTimeWindow,
@@ -41,15 +44,18 @@ __all__ = [
     "TIMEOUT_STATUSES",
     "VALID_CARD_SQL_PREDICATE",
     "BusinessTimeWindow",
+    "build_attribution_ctes",
     "build_business_time_window",
     "build_unified_cohort_cte",
     "clamp_window_days",
     "detect_cohort_sources",
     "evaluate_funnel_quality",
     "evaluate_overview_quality",
+    "log_statistics_event",
     "normalize_status",
     "query_ai_funnel_aggregates",
     "query_ai_overview_aggregates",
     "resolve_business_tz",
+    "resolve_cohort_source",
     "to_business_day_key",
 ]

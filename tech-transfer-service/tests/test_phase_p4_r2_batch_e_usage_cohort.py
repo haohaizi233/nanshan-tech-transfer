@@ -63,7 +63,13 @@ def test_e01_to_e05_llm_usage_idempotent_and_unavailable_not_faked_zero(monkeypa
 
 def test_e08_to_e12_cohort_funnel_excludes_non_cohort_clicks_and_preserves_zero(monkeypatch):
     class _Cur:
+        def __init__(self):
+            self._sql = ""
+
         def execute(self, sql, params=()):
+            self._sql = sql
+            if "to_regclass(" in sql:
+                return
             assert "WITH bounds AS" in sql
             assert "e.created_at BETWEEN v.starts_at AND v.ends_at" in sql
             assert "i.created_at <= c.created_at" in sql
@@ -71,6 +77,17 @@ def test_e08_to_e12_cohort_funnel_excludes_non_cohort_clicks_and_preserves_zero(
             assert params[-1] == "chat"
 
         def fetchone(self):
+            if "to_regclass('ai_recommendation_fact')" in self._sql:
+                return {"rel": "ai_recommendation_fact"}
+            if "to_regclass('ai_chat_turn')" in self._sql:
+                return {"rel": "ai_chat_turn"}
+            if "to_regclass" in self._sql:
+                return {
+                    "imp": "ai_recommendation_impression",
+                    "evt": "product_event",
+                    "attr": "ai_cooperation_attribution",
+                    "coop": "cooperation_intent",
+                }
             return {
                 "requested": 3,
                 "completed": 2,

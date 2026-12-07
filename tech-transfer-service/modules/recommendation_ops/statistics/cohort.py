@@ -1,4 +1,4 @@
-"""统一推荐请求群体（Cohort）选择与去重规则（Phase P9-Chart-R1 Batch A）。"""
+"""统一推荐请求群体（Cohort）选择、去重与公共归因 CTE 构造（Phase P9-Chart-R1-Hotfix）。"""
 
 from __future__ import annotations
 
@@ -37,15 +37,7 @@ def normalize_status(raw_status: str | None, result_count: int) -> str:
 
 
 def _regclass_exists(cur: Any, table_name: str) -> bool:
-    """安全探测表是否存在；兼容 Mock Cursor，但不吞掉真实数据库执行异常。"""
-    fetchone = getattr(cur, "fetchone", None)
-    if (
-        fetchone is not None
-        and type(fetchone).__module__.startswith("unittest.mock")
-        and getattr(fetchone, "side_effect", None) is None
-        and not isinstance(getattr(fetchone, "return_value", None), dict)
-    ):
-        return False
+    """探测表是否存在；仅依赖标准游标接口，不识别测试框架类型。"""
     cur.execute(f"SELECT to_regclass('{table_name}') AS rel")
     row = cur.fetchone()
     if isinstance(row, dict):
@@ -58,6 +50,17 @@ def detect_cohort_sources(cur: Any) -> tuple[bool, bool]:
     use_fact = _regclass_exists(cur, "ai_recommendation_fact")
     use_turn = _regclass_exists(cur, "ai_chat_turn")
     return use_fact, use_turn
+
+
+def resolve_cohort_source(use_fact: bool, use_turn: bool) -> str:
+    """将双表探测结果映射为明确的数据源完整度状态。"""
+    if use_fact and use_turn:
+        return "complete"
+    if use_fact:
+        return "fact_only"
+    if use_turn:
+        return "legacy_only"
+    return "unavailable"
 
 
 def build_unified_cohort_cte(
@@ -163,3 +166,117 @@ def build_unified_cohort_cte(
         """,
         [],
     )
+
+
+def build_attribution_ctes(
+    cohort_sql: str,
+    *,
+    include_impressions: bool = True,
+    include_clicks: bool = True,
+    include_cooperations: bool = True,
+) -> list[str]:
+    """构造推荐概览与转化漏斗共用的归因 CTE 列表，保证严格前置事件顺序与时间边界一致。"""
+    completed_in_sql = ", ".join(f"'{s}'" for s in COMPLETED_STATUSES)
+    ctes = [
+        "bounds AS (SELECT make_interval(days => %s) AS duration, %s::timestamptz AS observed_at)",
+        f"cohort AS ({cohort_sql})",
+        f"""
+        valid_cards_all AS (
+            SELECT DISTINCT
+                c.cohort_key,
+                c.recommendation_id,
+                c.user_id,
+                GREATEST(c.event_at, COALESCE(c.completed_at, c.event_at)) AS starts_at,
+                LEAST(
+                    GREATEST(c.event_at, COALESCE(c.completed_at, c.event_at)) + b.duration,
+                    b.observed_at
+                ) AS ends_at,
+                card->>'card_type' AS target_type,
+                card->>'id' AS target_id
+            FROM cohort c
+            CROSS JOIN bounds b
+            CROSS JOIN LATERAL jsonb_array_elements(
+                CASE WHEN jsonb_typeof(c.cards) = 'array' THEN c.cards ELSE '[]'::jsonb END
+            ) card
+            WHERE c.raw_status IN ({completed_in_sql})
+              AND (c.completed_at IS NULL OR c.completed_at <= b.observed_at)
+              AND {VALID_CARD_SQL_PREDICATE}
+        )
+        """,
+        """
+        valid_cards AS (
+            SELECT * FROM valid_cards_all
+            WHERE recommendation_id IS NOT NULL AND user_id IS NOT NULL
+        )
+        """,
+    ]
+
+    if include_impressions:
+        ctes.append(
+            """
+            impressions AS (
+                SELECT i.recommendation_id, i.user_id, i.target_type, i.target_id::text AS target_id, i.created_at
+                FROM valid_cards v
+                JOIN ai_recommendation_impression i
+                  ON i.recommendation_id = v.recommendation_id
+                 AND i.user_id = v.user_id
+                 AND i.target_type = v.target_type
+                 AND i.target_id::text = v.target_id
+                 AND i.created_at BETWEEN v.starts_at AND v.ends_at
+            )
+            """
+        )
+
+    if include_impressions and include_clicks:
+        ctes.append(
+            """
+            clicks AS (
+                SELECT v.recommendation_id, v.user_id, e.target_type, e.target_id::text AS target_id, e.created_at
+                FROM valid_cards v
+                JOIN product_event e
+                  ON e.metadata->>'recommendationId' = v.recommendation_id
+                 AND e.actor_user_id = v.user_id
+                 AND e.target_type = v.target_type
+                 AND e.target_id::text = v.target_id
+                 AND e.created_at BETWEEN v.starts_at AND v.ends_at
+                WHERE e.event_name = 'ai_result_clicked'
+                  AND e.metadata->>'source' = 'api'
+            ),
+            strict_clicks AS (
+                SELECT c.*
+                FROM clicks c
+                WHERE EXISTS (
+                    SELECT 1 FROM impressions i
+                    WHERE i.recommendation_id = c.recommendation_id
+                      AND i.user_id = c.user_id
+                      AND i.target_type = c.target_type
+                      AND i.target_id = c.target_id
+                      AND i.created_at <= c.created_at
+                )
+            )
+            """
+        )
+
+    if include_impressions and include_clicks and include_cooperations:
+        ctes.append(
+            """
+            cooperations AS (
+                SELECT a.cooperation_id, a.recommendation_id, a.user_id, a.result_type, a.result_id, a.attributed_at
+                FROM valid_cards v
+                JOIN ai_cooperation_attribution a
+                  ON a.recommendation_id = v.recommendation_id
+                 AND a.user_id = v.user_id
+                 AND a.result_type = v.target_type
+                 AND a.result_id::text = v.target_id
+                 AND a.attributed_at BETWEEN v.starts_at AND v.ends_at
+                JOIN cooperation_intent ci
+                  ON ci.id = a.cooperation_id
+                 AND ci.initiator_user_id = a.user_id
+                 AND ci.target_type = a.result_type
+                 AND ci.target_id = a.result_id
+                WHERE a.attribution_type = 'direct'
+            )
+            """
+        )
+
+    return ctes

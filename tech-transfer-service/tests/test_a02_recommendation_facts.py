@@ -287,6 +287,15 @@ class TestA02RecommendationFacts:
                 last = executed_sql[-1]
                 if "to_regclass('ai_recommendation_fact')" in last:
                     return {"rel": "ai_recommendation_fact"}
+                if "to_regclass('ai_chat_turn')" in last:
+                    return {"rel": "ai_chat_turn"}
+                if "to_regclass('ai_recommendation_impression')" in last:
+                    return {
+                        "imp": "ai_recommendation_impression",
+                        "evt": "product_event",
+                        "attr": "ai_cooperation_attribution",
+                        "coop": "cooperation_intent",
+                    }
                 if "to_regclass('ai_llm_usage_event')" in last:
                     return {"rel": None}
                 if last.startswith("SELECT COUNT(*) AS c FROM ai_recommendation_fact"):
