@@ -2,6 +2,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api/client'
+import { invalidateQueryTags } from '../../api/adminQueryCache'
+import { dispatchAdminNotificationRefresh } from '../../utils/adminEvents.js'
 import { useAbortable } from '../../api/useAbortable'
 import { useAuthStore } from '../../stores/auth.js'
 
@@ -76,6 +78,8 @@ const approve = async () => {
       method: 'POST',
       body: { version: detail.value.version }
     })
+    invalidateQueryTags(['demands', 'dashboard'])
+    dispatchAdminNotificationRefresh('demand-approved')
     await fetchDetail()
   } catch (err) {
     actionError.value = err.message || '操作失败'
@@ -109,6 +113,8 @@ const submitReject = async () => {
       body: { version: detail.value.version, reason: rejectReason.value.trim() }
     })
     rejectVisible.value = false
+    invalidateQueryTags(['demands', 'dashboard'])
+    dispatchAdminNotificationRefresh('demand-rejected')
     await fetchDetail()
   } catch (err) {
     actionError.value = err.message || '操作失败'

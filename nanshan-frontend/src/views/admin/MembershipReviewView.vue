@@ -9,6 +9,8 @@ import {
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '../../api/client'
+import { invalidateQueryTags } from '../../api/adminQueryCache'
+import { dispatchAdminNotificationRefresh } from '../../utils/adminEvents.js'
 import { confirmDialog, promptDialog } from '../../utils/appDialog.js'
 import { reconcileAdminRow } from '../../utils/adminRowRefresh.js'
 
@@ -245,6 +247,8 @@ const approve = async item => {
       body: { version: item.version }
     })
     closeDetail()
+    invalidateQueryTags(['organizations', 'institutions', 'dashboard'])
+    dispatchAdminNotificationRefresh('membership-approved')
     await applyReviewRow(item, 'approved', result)
   } catch (err) {
     actionError.value = err.message || '操作失败'
@@ -275,6 +279,8 @@ const reject = async item => {
       body: { version: item.version, reason: trimmed }
     })
     closeDetail()
+    invalidateQueryTags(['organizations', 'institutions', 'dashboard'])
+    dispatchAdminNotificationRefresh('membership-rejected')
     await applyReviewRow(item, 'rejected', result)
   } catch (err) {
     actionError.value = err.message || '操作失败'

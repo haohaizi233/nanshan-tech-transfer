@@ -1,5 +1,6 @@
 <script setup>
-import { canAdmin } from "../../../utils/adminAccess"
+import { canAdmin, invalidateAdminAccess, refreshAdminAccess } from "../../../utils/adminAccess"
+import { clearQueryCache } from '../../../api/adminQueryCache'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../../../api/client'
 import { requestAdminStepUp } from '../../../utils/adminStepUp'
@@ -88,6 +89,9 @@ const saveRole = async () => {
       headers: { 'X-Step-Up-Grant': stepUpGrant },
       body: { name: editName.value, description: editDesc.value, permissions: editPerms.value }
     })
+    clearQueryCache()
+    invalidateAdminAccess()
+    void refreshAdminAccess({ force: true })
     await alertDialog('角色权限已更新并立即生效')
     await loadAll()
   } catch (err) {

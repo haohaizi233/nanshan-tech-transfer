@@ -2,6 +2,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api/client'
+import { invalidateQueryTags } from '../../api/adminQueryCache'
+import { dispatchAdminNotificationRefresh } from '../../utils/adminEvents.js'
 import { confirmDialog } from '../../utils/appDialog.js'
 import { useAbortable } from '../../api/useAbortable'
 
@@ -101,6 +103,8 @@ const acceptCooperation = async () => {
       method: 'POST',
       body: { version: detail.value.version }
     })
+    invalidateQueryTags(['cooperations', 'dashboard'])
+    dispatchAdminNotificationRefresh('cooperation-accepted')
   } catch (err) {
     reviewError.value = err.message || '接受对接失败'
   } finally {
@@ -136,6 +140,8 @@ const rejectCooperation = async () => {
       }
     })
     rejectVisible.value = false
+    invalidateQueryTags(['cooperations', 'dashboard'])
+    dispatchAdminNotificationRefresh('cooperation-rejected')
   } catch (err) {
     reviewError.value = err.message || '驳回对接失败'
   } finally {

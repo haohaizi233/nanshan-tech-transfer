@@ -6,8 +6,10 @@ import {
 } from 'vue'
 
 import { api } from '../../api/client'
+import { invalidateQueryTags } from '../../api/adminQueryCache'
 import { useAbortable } from '../../api/useAbortable'
 import { useAdminPageLifecycle } from '../../composables/useAdminPageLifecycle.js'
+import { dispatchAdminNotificationRefresh } from '../../utils/adminEvents.js'
 import { alertDialog, confirmDialog } from '../../utils/appDialog.js'
 
 defineOptions({ name: 'InstitutionView' })
@@ -204,6 +206,8 @@ const applyInstitutionRow = (updated, { created = false } = {}) => {
 }
 
 const refreshInstitutionRow = async (id, options = {}) => {
+  invalidateQueryTags(['institutions', 'organizations', 'dashboard'])
+  dispatchAdminNotificationRefresh('institution-mutation')
   try {
     const updated = options.updated?.id
       ? options.updated

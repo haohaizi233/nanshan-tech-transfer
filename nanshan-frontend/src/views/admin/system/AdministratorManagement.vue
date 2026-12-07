@@ -1,5 +1,6 @@
 <script setup>
-import { canAdmin } from "../../../utils/adminAccess"
+import { canAdmin, invalidateAdminAccess, refreshAdminAccess } from "../../../utils/adminAccess"
+import { clearQueryCache } from '../../../api/adminQueryCache'
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../../../api/client'
@@ -135,6 +136,9 @@ const submitForm = async () => {
       })
     }
     modalVisible.value = false
+    clearQueryCache()
+    invalidateAdminAccess()
+    void refreshAdminAccess({ force: true })
     await loadAll()
   } catch (err) {
     if (!err?.cancelled) await alertDialog(err.message || '保存失败')

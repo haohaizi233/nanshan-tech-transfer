@@ -4,8 +4,10 @@ import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../../api/client'
 import { useAbortable } from '../../api/useAbortable'
-import { fetchCachedQuery } from '../../api/adminQueryCache'
+import { fetchCachedQuery, invalidateQueryTags } from '../../api/adminQueryCache'
 import { useAdminPageLifecycle } from '../../composables/useAdminPageLifecycle.js'
+import { useFormOptionsLoader } from '../../composables/useFormOptionsLoader.js'
+import { dispatchAdminNotificationRefresh } from '../../utils/adminEvents.js'
 
 defineOptions({ name: 'RequirementView' })
 import { resolveContentFormActions } from '../../utils/contentFormActions.js'
@@ -20,6 +22,7 @@ const abortable = useAbortable()
 const listChannel = abortable.createChannel('list')
 const detailChannel = abortable.createChannel('detail')
 const editChannel = abortable.createChannel('edit')
+const optionsChannel = abortable.createChannel('options')
 
 const statusOptions = [
   { value: 'draft', label: '草稿' },
@@ -148,24 +151,53 @@ const loadCategoryOptions = async () => {
   }
 }
 
-let formOptionsLoaded = false
-const ensureFormOptions = () => {
-  if (formOptionsLoaded) return
-  formOptionsLoaded = true
-  void fetchCachedQuery('/admin/users', {
-    params: { page: 1, pageSize: 50, status: 'active' },
-    ttlMs: 120_000,
-    tags: ['users'],
+const ownerUserQuery = ref('')
+const ownerUsersTotal = ref(0)
+const ownerUsersSearching = ref(false)
+
+const fetchOwnerUsers = async (keyword = '') => {
+  const res = await optionsChannel.runDetailed('/admin/users', {
+    params: { page: 1, pageSize: 200, status: 'active', keyword: keyword.trim() || undefined },
   })
-    .then((data) => { ownerUsers.value = data.list || [] })
-    .catch(() => { ownerUsers.value = [] })
-  void fetchCachedQuery('/admin/content-organizations', {
-    ttlMs: 120_000,
-    tags: ['organizations'],
-  })
-    .then((data) => { organizations.value = data || [] })
-    .catch(() => { organizations.value = [] })
+  if (res.status === 'aborted' || res.status === 'stale') return null
+  if (res.status !== 'ok') {
+    throw res.error || new Error('加载用户选项失败')
+  }
+  const data = res.data || {}
+  ownerUsersTotal.value = data.total || (data.list || []).length
+  ownerUsers.value = data.list || []
+  return ownerUsers.value
 }
+
+const searchOwnerUsers = async (keyword = ownerUserQuery.value) => {
+  ownerUsersSearching.value = true
+  try {
+    await fetchOwnerUsers(keyword)
+  } catch {
+    // 保留已有选项
+  } finally {
+    ownerUsersSearching.value = false
+  }
+}
+
+const formOptionsLoader = useFormOptionsLoader({
+  invalidateTags: ['users', 'organizations'],
+  loader: async () => {
+    const [usersRes, orgsData] = await Promise.all([
+      fetchOwnerUsers(ownerUserQuery.value),
+      fetchCachedQuery('/admin/content-organizations', {
+        ttlMs: 120_000,
+        tags: ['organizations'],
+      }),
+    ])
+    if (usersRes === null) {
+      throw new Error('选项加载已取消')
+    }
+    organizations.value = orgsData || []
+  },
+})
+
+const ensureFormOptions = () => formOptionsLoader.ensureLoaded()
 
 const lifecycle = useAdminPageLifecycle({
   name: 'RequirementView',
@@ -188,6 +220,7 @@ const lifecycle = useAdminPageLifecycle({
     listChannel.abort()
     detailChannel.abort()
     editChannel.abort()
+    optionsChannel.abort()
     if (securityReset) {
       tableData.value = []
       total.value = 0
@@ -405,6 +438,8 @@ const saveDemand = async (saveAction = null) => {
       saved = { id: editingId.value }
     }
     formVisible.value = false
+    invalidateQueryTags(['demands', 'dashboard'])
+    dispatchAdminNotificationRefresh('demand-saved')
     await refreshDemandRow(saved.id, { created })
   } catch (err) { formError.value = err.message || '保存需求失败' } finally { formSaving.value = false }
 }
@@ -431,6 +466,8 @@ const submitApprove = async () => {
       body: { version: auditItem.value.version }
     })
     auditVisible.value = false
+    invalidateQueryTags(['demands', 'dashboard'])
+    dispatchAdminNotificationRefresh('demand-reviewed')
     await refreshDemandRow(auditItem.value.id)
   } catch (err) {
     auditError.value = err.message || '操作失败'
@@ -453,6 +490,8 @@ const submitReject = async () => {
       body: { version: auditItem.value.version, reason: auditReason.value.trim() }
     })
     auditVisible.value = false
+    invalidateQueryTags(['demands', 'dashboard'])
+    dispatchAdminNotificationRefresh('demand-reviewed')
     await refreshDemandRow(auditItem.value.id)
   } catch (err) {
     auditError.value = err.message || '操作失败'
@@ -743,7 +782,7 @@ const submitReject = async () => {
           <div><label>所属机构 *</label><select v-model="demandForm.orgId" @change="demandForm.ownerUserId = ''"><option value="">请选择机构</option><option v-for="item in organizations" :key="item.id" :value="item.id">{{ item.name }}</option></select></div>
           <div><label>地区</label><input v-model="demandForm.region" /></div>
           <div><label>分类 *</label><select v-model="demandForm.categoryId"><option value="">请选择分类</option><option v-for="item in formCategories" :key="item.id" :value="item.id">{{ item.name }}</option></select></div>
-          <div><label>归属用户 *</label><select v-model="demandForm.ownerUserId" :disabled="!demandForm.orgId"><option value="">请先选择机构</option><option v-for="item in usersForSelectedOrg" :key="item.userId" :value="item.userId">{{ item.displayName || item.userNo }}</option></select></div>
+          <div><label>归属用户 *</label><div v-if="ownerUsersTotal > 200 || ownerUserQuery" style="display:flex;gap:6px;margin-bottom:6px"><input v-model="ownerUserQuery" placeholder="搜索归属用户…" @keyup.enter="searchOwnerUsers()" /><button type="button" class="btn-outline" :disabled="ownerUsersSearching" @click="searchOwnerUsers()">{{ ownerUsersSearching ? '搜索中' : '筛选' }}</button></div><select v-model="demandForm.ownerUserId" :disabled="!demandForm.orgId"><option value="">请先选择机构</option><option v-for="item in usersForSelectedOrg" :key="item.userId" :value="item.userId">{{ item.displayName || item.userNo }}</option></select></div>
           <div><label>合作方式（逗号分隔）</label><input v-model="demandForm.coopModeText" placeholder="技术合作，成果转让" /></div>
           <div><label>预算下限（万元）</label><input v-model.number="demandForm.budgetMinWan" type="number" min="0" /></div>
           <div><label>预算上限（万元）</label><input v-model.number="demandForm.budgetMaxWan" type="number" min="0" /></div>
@@ -753,7 +792,12 @@ const submitReject = async () => {
         <label>标签（逗号分隔）</label><input v-model="demandForm.tagsText" placeholder="AI，智能制造" />
         <label class="checkbox-label"><input v-model="demandForm.budgetNegotiable" type="checkbox" /> 预算可议</label>
         <p v-if="formActions.hint" class="form-action-hint">{{ formActions.hint }}</p>
-        <p v-if="formError" class="error-text">{{ formError }}</p>
+        <p v-if="formOptionsLoader.status.value === 'loading'" class="muted">正在加载机构与用户选项…</p>
+          <div v-else-if="formOptionsLoader.status.value === 'failed'" class="error-text" style="display:flex;align-items:center;gap:8px">
+            <span>{{ formOptionsLoader.error.value }}</span>
+            <button type="button" class="btn-outline" @click="formOptionsLoader.retry()">重试加载选项</button>
+          </div>
+          <p v-if="formError" class="error-text">{{ formError }}</p>
       </template>
 
       <template #footer>

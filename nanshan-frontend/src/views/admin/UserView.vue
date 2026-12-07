@@ -6,6 +6,7 @@ import {
 } from 'vue'
 
 import { api } from '../../api/client'
+import { invalidateQueryTags } from '../../api/adminQueryCache'
 import { useAdminPageLifecycle } from '../../composables/useAdminPageLifecycle.js'
 import { alertDialog, confirmDialog, promptDialog } from '../../utils/appDialog.js'
 
@@ -125,6 +126,7 @@ async function loadList({ background = false } = {}) {
 }
 
 async function applyUserRow(updated) {
+  invalidateQueryTags(['users', 'dashboard'])
   const result = reconcileAdminRow(rows.value, updated, {
     filters: applied,
     keywordFields: ['userNo', 'displayName', 'orgName'],

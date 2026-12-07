@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api } from '../api/client'
+import { api, getSessionGeneration, getToken } from '../api/client'
 import {
   adminPermissionContext,
   authorizationEpoch,
@@ -47,26 +47,60 @@ const notification = ref({ total: 0, categories: {} })
 let notificationTimer = null
 let permissionsTimer = null
 let notificationInFlight = false
+let trailingNotificationRefresh = false
 let notificationSeq = 0
+let pollingGeneration = 0
 let notificationFailStreak = 0
+let notificationAbortController = null
+let layoutDisposed = false
+
+const canPollNotifications = () =>
+  !layoutDisposed &&
+  Boolean(getToken()) &&
+  (canAdmin('business.read') || Boolean(adminPermissionContext.value.legacyOrganization))
 
 const stopNotificationPolling = () => {
+  pollingGeneration += 1
   if (notificationTimer) {
     clearTimeout(notificationTimer)
     notificationTimer = null
   }
+  if (notificationAbortController) {
+    notificationAbortController.abort()
+    notificationAbortController = null
+  }
 }
 
 const scheduleNotificationPoll = () => {
-  stopNotificationPolling()
+  if (notificationTimer) {
+    clearTimeout(notificationTimer)
+    notificationTimer = null
+  }
+  if (!canPollNotifications()) return
   if (typeof document !== 'undefined' && document.hidden) return
+  const expectedPollGen = pollingGeneration
+  const expectedSessionGen = getSessionGeneration()
   const delay = notificationFailStreak > 0
     ? Math.min(60_000, NOTIFICATION_POLL_MS * (2 ** Math.min(2, notificationFailStreak)))
     : NOTIFICATION_POLL_MS
   notificationTimer = setTimeout(() => {
     notificationTimer = null
+    if (
+      layoutDisposed ||
+      expectedPollGen !== pollingGeneration ||
+      expectedSessionGen !== getSessionGeneration() ||
+      !canPollNotifications()
+    ) {
+      return
+    }
     void refreshNotification().finally(() => {
-      if (typeof document === 'undefined' || !document.hidden) {
+      if (
+        !layoutDisposed &&
+        expectedPollGen === pollingGeneration &&
+        expectedSessionGen === getSessionGeneration() &&
+        canPollNotifications() &&
+        (typeof document === 'undefined' || !document.hidden)
+      ) {
         scheduleNotificationPoll()
       }
     })
@@ -74,22 +108,66 @@ const scheduleNotificationPoll = () => {
 }
 
 const refreshNotification = async () => {
-  if (notificationInFlight || (!canAdmin('business.read') && !adminPermissionContext.value.legacyOrganization)) return
+  if (!canPollNotifications()) return
+  if (notificationInFlight) {
+    trailingNotificationRefresh = true
+    return
+  }
   notificationInFlight = true
+  trailingNotificationRefresh = false
   const seq = ++notificationSeq
+  const startSessionGen = getSessionGeneration()
+  const startPollGen = pollingGeneration
+  const ac = new AbortController()
+  notificationAbortController = ac
   try {
-    const next = await api('/admin/notifications/summary', { skipErrorToast: true })
-    if (seq !== notificationSeq) return
+    const next = await api('/admin/notifications/summary', {
+      skipErrorToast: true,
+      signal: ac.signal,
+    })
+    if (
+      layoutDisposed ||
+      seq !== notificationSeq ||
+      startSessionGen !== getSessionGeneration() ||
+      startPollGen !== pollingGeneration ||
+      !getToken()
+    ) {
+      return
+    }
     notificationFailStreak = 0
-    if (JSON.stringify(next) !== JSON.stringify(notification.value)) {
+    if (next && JSON.stringify(next) !== JSON.stringify(notification.value)) {
       notification.value = next
     }
   } catch (e) {
-    notificationFailStreak += 1
-    console.warn('[admin notification]', e)
+    if (e?.name !== 'AbortError' && !layoutDisposed && startSessionGen === getSessionGeneration()) {
+      notificationFailStreak += 1
+      console.warn('[admin notification]', e)
+    }
   } finally {
+    if (notificationAbortController === ac) {
+      notificationAbortController = null
+    }
     notificationInFlight = false
+    if (
+      trailingNotificationRefresh &&
+      !layoutDisposed &&
+      startSessionGen === getSessionGeneration() &&
+      startPollGen === pollingGeneration &&
+      canPollNotifications()
+    ) {
+      trailingNotificationRefresh = false
+      void refreshNotification()
+    }
   }
+}
+
+const resetNotificationsForSession = () => {
+  stopNotificationPolling()
+  notificationInFlight = false
+  trailingNotificationRefresh = false
+  notificationFailStreak = 0
+  notificationSeq += 1
+  notification.value = { total: 0, categories: {} }
 }
 
 // tab 隐藏时暂停轮询，可见时恢复并按需刷新，避免后台空跑与无效请求
@@ -129,21 +207,32 @@ const onNotificationRefreshEvent = () => {
 }
 
 onMounted(() => {
+  layoutDisposed = false
   void refreshNotification()
   scheduleNotificationPoll()
   document.addEventListener('visibilitychange', handleVisibility)
   window.addEventListener('nanshan-admin-permissions-denied', refreshPermissions)
   window.addEventListener('nanshan-admin-notification-refresh', onNotificationRefreshEvent)
+  window.addEventListener('nanshan-admin-session-cleared', resetNotificationsForSession)
+  window.addEventListener('nanshan-admin-session-changed', resetNotificationsForSession)
   window.addEventListener('storage', onAuthorizationStorage)
-  permissionsTimer = setInterval(() => { if (!document.hidden) void ensureAdminAccess() }, 30000)
+  permissionsTimer = setInterval(() => {
+    if (!layoutDisposed && typeof document !== 'undefined' && !document.hidden && getToken()) {
+      void ensureAdminAccess()
+    }
+  }, 30000)
 })
 onUnmounted(() => {
+  layoutDisposed = true
   stopNotificationPolling()
   document.removeEventListener('visibilitychange', handleVisibility)
   window.removeEventListener('nanshan-admin-permissions-denied', refreshPermissions)
   window.removeEventListener('nanshan-admin-notification-refresh', onNotificationRefreshEvent)
+  window.removeEventListener('nanshan-admin-session-cleared', resetNotificationsForSession)
+  window.removeEventListener('nanshan-admin-session-changed', resetNotificationsForSession)
   window.removeEventListener('storage', onAuthorizationStorage)
   clearInterval(permissionsTimer)
+  permissionsTimer = null
   if (sidebarSettleTimer) {
     clearTimeout(sidebarSettleTimer)
     sidebarSettleTimer = null

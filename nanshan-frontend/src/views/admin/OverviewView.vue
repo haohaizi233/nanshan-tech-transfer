@@ -2,9 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { api, getSessionGeneration } from '../../api/client'
-import { fetchCachedQuery } from '../../api/adminQueryCache'
-import { authorizationEpoch } from '../../utils/adminAccess'
+import { api } from '../../api/client'
+import { createQueryObserver } from '../../api/adminQueryCache'
 import { actionLabel } from '../../utils/auditLabels.js'
 
 const router = useRouter()
@@ -47,47 +46,28 @@ const DEMAND_STATUS_META = [
   { key: 'rejected', name: '已驳回', color: '#f0565f' }
 ]
 
-const summary = ref(null)
-const summaryLoading = ref(false)
-const summaryError = ref('')
-let summarySeq = 0
-let overviewDisposed = false
-onBeforeUnmount(() => {
-  overviewDisposed = true
+const summaryObserver = createQueryObserver('/admin/dashboard/summary', {
+  ttlMs: 15_000,
+  hardTtlMs: 120_000,
+  staleWhileRevalidate: true,
+  tags: ['dashboard'],
 })
+const summary = summaryObserver.data
+const summaryLoading = summaryObserver.loading
+const summaryError = computed(() => summaryObserver.error.value?.message || '')
 
 const loadSummary = async () => {
-  const seq = ++summarySeq
-  const startSessionGen = getSessionGeneration()
-  const startAuthzEpoch = authorizationEpoch.value
-  summaryLoading.value = true
-  summaryError.value = ''
-
   try {
-    const data = await fetchCachedQuery('/admin/dashboard/summary', {
-      ttlMs: 15_000,
-      staleWhileRevalidate: true,
-      tags: ['dashboard'],
-    })
-    if (
-      overviewDisposed ||
-      seq !== summarySeq ||
-      startSessionGen !== getSessionGeneration() ||
-      startAuthzEpoch !== authorizationEpoch.value
-    ) {
-      return
-    }
-    if (data !== null) summary.value = data
-  } catch (error) {
-    if (overviewDisposed || seq !== summarySeq || startSessionGen !== getSessionGeneration()) return
-    summary.value = null
-    summaryError.value = error.message || '数据概览加载失败'
-  } finally {
-    if (!overviewDisposed && seq === summarySeq && startSessionGen === getSessionGeneration()) {
-      summaryLoading.value = false
-    }
+    await summaryObserver.refetch()
+  } catch {
+    // summaryError 已由 observer 响应式维护
   }
 }
+
+onBeforeUnmount(() => {
+  summaryObserver.unsubscribe()
+  trendObserver.unsubscribe()
+})
 
 const pendingQueueRoute = (s) => {
   if (!s) return '/admin/achievements'
@@ -216,42 +196,21 @@ const requirementDonut = computed(() =>
 )
 
 const trendDays = ref(7)
-const trend = ref(null)
-const trendLoading = ref(false)
-const trendError = ref('')
-let trendSeq = 0
+const trendObserver = createQueryObserver('/admin/dashboard/trend', {
+  ttlMs: 30_000,
+  hardTtlMs: 180_000,
+  staleWhileRevalidate: true,
+  tags: ['dashboard'],
+})
+const trend = trendObserver.data
+const trendLoading = trendObserver.loading
+const trendError = computed(() => trendObserver.error.value?.message || '')
 
 const loadTrend = async () => {
-  const seq = ++trendSeq
-  const startSessionGen = getSessionGeneration()
-  const startAuthzEpoch = authorizationEpoch.value
-  trendLoading.value = true
-  trendError.value = ''
-
   try {
-    const data = await fetchCachedQuery('/admin/dashboard/trend', {
-      params: { days: trendDays.value },
-      ttlMs: 30_000,
-      staleWhileRevalidate: true,
-      tags: ['dashboard'],
-    })
-    if (
-      overviewDisposed ||
-      seq !== trendSeq ||
-      startSessionGen !== getSessionGeneration() ||
-      startAuthzEpoch !== authorizationEpoch.value
-    ) {
-      return
-    }
-    trend.value = data
-  } catch (error) {
-    if (overviewDisposed || seq !== trendSeq || startSessionGen !== getSessionGeneration()) return
-    trend.value = null
-    trendError.value = error.message || '趋势数据加载失败'
-  } finally {
-    if (!overviewDisposed && seq === trendSeq && startSessionGen === getSessionGeneration()) {
-      trendLoading.value = false
-    }
+    await trendObserver.refetch({ paramsOverride: { days: trendDays.value } })
+  } catch {
+    // trendError 已由 observer 响应式维护
   }
 }
 

@@ -2,6 +2,7 @@
 import { computed, reactive, ref } from 'vue'
 
 import { api } from '../../api/client'
+import { invalidateQueryTags } from '../../api/adminQueryCache'
 import { useAbortable } from '../../api/useAbortable'
 import { useAdminPageLifecycle } from '../../composables/useAdminPageLifecycle.js'
 import { confirmDialog, alertDialog } from '../../utils/appDialog.js'
@@ -131,6 +132,7 @@ function applyCapitalRow(updated, { created = false } = {}) {
 }
 
 async function refreshCapitalRow(id, options = {}) {
+  invalidateQueryTags(['capital', 'institutions', 'organizations', 'dashboard'])
   try {
     const updated = options.updated?.id
       ? options.updated
@@ -151,6 +153,7 @@ async function refreshCapitalRow(id, options = {}) {
 }
 
 async function removeCapitalRow(id) {
+  invalidateQueryTags(['capital', 'institutions', 'organizations', 'dashboard'])
   const existed = rows.value.some(row => String(row.id) === String(id))
   rows.value = removeAdminRow(rows.value, id)
   if (existed) total.value = Math.max(0, total.value - 1)

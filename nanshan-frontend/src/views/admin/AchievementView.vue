@@ -8,8 +8,10 @@ import {
 import { useRouter } from 'vue-router'
 
 import { api, getToken } from '../../api/client'
-import { fetchCachedQuery } from '../../api/adminQueryCache'
+import { fetchCachedQuery, invalidateQueryTags } from '../../api/adminQueryCache'
 import { useAdminPageLifecycle } from '../../composables/useAdminPageLifecycle.js'
+import { useFormOptionsLoader } from '../../composables/useFormOptionsLoader.js'
+import { dispatchAdminNotificationRefresh } from '../../utils/adminEvents.js'
 
 defineOptions({ name: 'AchievementView' })
 import {
@@ -38,6 +40,7 @@ const abortable = useAbortable()
 const listChannel = abortable.createChannel('list')
 const detailChannel = abortable.createChannel('detail')
 const editChannel = abortable.createChannel('edit')
+const optionsChannel = abortable.createChannel('options')
 
 const achievements = ref([])
 
@@ -246,18 +249,53 @@ const fetchCategories = async () => {
   }
 }
 
-let formOptionsLoaded = false
-const ensureFormOptions = () => {
-  if (formOptionsLoaded) return
-  formOptionsLoaded = true
-  void fetchOwnerUsers()
-  void fetchCachedQuery('/admin/content-organizations', {
-    ttlMs: 120_000,
-    tags: ['organizations'],
+const ownerUserQuery = ref('')
+const ownerUsersTotal = ref(0)
+const ownerUsersSearching = ref(false)
+
+const fetchOwnerUsers = async (keyword = '') => {
+  const res = await optionsChannel.runDetailed('/admin/users', {
+    params: { page: 1, pageSize: 200, status: 'active', keyword: keyword.trim() || undefined },
   })
-    .then((data) => { organizations.value = data || [] })
-    .catch(() => { organizations.value = [] })
+  if (res.status === 'aborted' || res.status === 'stale') return null
+  if (res.status !== 'ok') {
+    throw res.error || new Error('加载用户选项失败')
+  }
+  const data = res.data || {}
+  ownerUsersTotal.value = data.total || (data.list || []).length
+  ownerUsers.value = data.list || []
+  return ownerUsers.value
 }
+
+const searchOwnerUsers = async (keyword = ownerUserQuery.value) => {
+  ownerUsersSearching.value = true
+  try {
+    await fetchOwnerUsers(keyword)
+  } catch {
+    // 保留已有选项，不因搜索瞬时失败清空已选用户
+  } finally {
+    ownerUsersSearching.value = false
+  }
+}
+
+const formOptionsLoader = useFormOptionsLoader({
+  invalidateTags: ['users', 'organizations'],
+  loader: async () => {
+    const [usersRes, orgsData] = await Promise.all([
+      fetchOwnerUsers(ownerUserQuery.value),
+      fetchCachedQuery('/admin/content-organizations', {
+        ttlMs: 120_000,
+        tags: ['organizations'],
+      }),
+    ])
+    if (usersRes === null) {
+      throw new Error('选项加载已取消')
+    }
+    organizations.value = orgsData || []
+  },
+})
+
+const ensureFormOptions = () => formOptionsLoader.ensureLoaded()
 
 const handleSearch = () => {
   Object.assign(appliedFilters, filters)
@@ -405,13 +443,6 @@ const primaryAdminOrgId = () => {
   const memberships = authStore.user?.organizationMemberships || []
   const admin = memberships.find(m => m.role === 'admin' && m.status === 'active')
   return admin?.orgId || authStore.user?.orgId || ''
-}
-
-const fetchOwnerUsers = async () => {
-  try {
-    const data = await api('/admin/users', { params: { page: 1, pageSize: 200, status: 'active' } })
-    ownerUsers.value = data.list || []
-  } catch { ownerUsers.value = [] }
 }
 
 const usersForSelectedOrg = computed(() => ownerUsers.value.filter(user => belongsToOrg(user, achievementForm.orgId)))
@@ -721,6 +752,8 @@ const saveAchievement = async (saveAction = null) => {
       saved = { id: editingId.value }
     }
     formVisible.value = false
+    invalidateQueryTags(['achievements', 'dashboard'])
+    dispatchAdminNotificationRefresh('achievement-saved')
     await refreshAchievementRow(saved.id, { created })
   } catch (err) {
     formError.value = err.message || '保存成果失败'
@@ -796,7 +829,8 @@ const handleApprove = async () => {
     )
 
     modalVisible.value = false
-
+    invalidateQueryTags(['achievements', 'dashboard'])
+    dispatchAdminNotificationRefresh('achievement-approved')
     await refreshAchievementRow(auditItem.value.id)
   } catch (err) {
     auditError.value = err.message || '操作失败，请稍后重试'
@@ -829,7 +863,8 @@ const handleReject = async () => {
     )
 
     modalVisible.value = false
-
+    invalidateQueryTags(['achievements', 'dashboard'])
+    dispatchAdminNotificationRefresh('achievement-approved')
     await refreshAchievementRow(auditItem.value.id)
   } catch (err) {
     auditError.value = err.message || '操作失败，请稍后重试'
@@ -880,6 +915,8 @@ const offlineAchievement = async item => {
       method: 'POST',
       body: { version: item.version },
     })
+    invalidateQueryTags(['achievements', 'dashboard'])
+    dispatchAdminNotificationRefresh('achievement-offline')
     await refreshAchievementRow(item.id)
   } catch (err) {
     await alertDialog({ title: '下架失败', message: err.message || '请稍后重试' })
@@ -1058,6 +1095,7 @@ const lifecycle = useAdminPageLifecycle({
     listChannel.abort()
     detailChannel.abort()
     editChannel.abort()
+    optionsChannel.abort()
     if (securityReset) {
       achievements.value = []
       total.value = 0
@@ -1469,6 +1507,12 @@ const lifecycle = useAdminPageLifecycle({
                 </div>
                 <div>
                   <label>归属用户 *</label>
+                  <div v-if="ownerUsersTotal > 200 || ownerUserQuery" style="display:flex;gap:6px;margin-bottom:6px">
+                    <input v-model="ownerUserQuery" placeholder="搜索归属用户…" @keyup.enter="searchOwnerUsers()" />
+                    <button type="button" class="btn-outline" :disabled="ownerUsersSearching" @click="searchOwnerUsers()">
+                      {{ ownerUsersSearching ? '搜索中' : '筛选' }}
+                    </button>
+                  </div>
                   <select v-model="achievementForm.ownerUserId" :disabled="!achievementForm.orgId"><option value="">请先选择机构</option><option v-for="item in usersForSelectedOrg" :key="item.userId" :value="item.userId">{{ item.displayName || item.userNo }}</option></select>
                 </div>
                 <div>
@@ -1535,6 +1579,11 @@ const lifecycle = useAdminPageLifecycle({
               </div>
             </section>
             <p v-if="formActions.hint" class="form-action-hint">{{ formActions.hint }}</p>
+            <p v-if="formOptionsLoader.status.value === 'loading'" class="muted">正在加载机构与用户选项…</p>
+            <div v-else-if="formOptionsLoader.status.value === 'failed'" class="audit-error" style="display:flex;align-items:center;gap:8px">
+              <span>{{ formOptionsLoader.error.value }}</span>
+              <button type="button" class="btn-outline" @click="formOptionsLoader.retry()">重试加载选项</button>
+            </div>
             <p v-if="formError" class="audit-error">{{ formError }}</p>
           </template>
       <template #footer>
