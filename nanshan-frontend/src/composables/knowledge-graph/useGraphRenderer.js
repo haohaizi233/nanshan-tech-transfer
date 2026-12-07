@@ -375,9 +375,16 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
     lastLodCompact = null
     if (graph) {
       try {
+        graph.stopLayout?.()
+        const minimap = graph.getPluginInstance?.('kg-minimap')
+        if (minimap) {
+          minimap.onTransform?.cancel?.()
+          minimap.renderMinimap = () => {}
+          minimap.renderMask = () => {}
+        }
         graph.off?.()
       } catch {
-        // ignore listener cleanup errors on destroyed instance
+        // ignore listener/plugin cleanup errors on destroyed instance
       }
       graph.destroy()
       graph = null
