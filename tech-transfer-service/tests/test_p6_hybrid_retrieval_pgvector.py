@@ -23,12 +23,29 @@ from tests.test_migrations_fresh_replay import migrated_db as migrated_db
 
 
 def _load_pgvector_module():
-    path = Path(__file__).resolve().parents[2] / "nanshan-ai-agent" / "app" / "services" / "pgvector_retrieval.py"
+    agent_root = Path(__file__).resolve().parents[2] / "nanshan-ai-agent"
+    path = agent_root / "app" / "services" / "pgvector_retrieval.py"
     spec = importlib.util.spec_from_file_location("agent_pgvector_retrieval", path)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
     sys.modules["agent_pgvector_retrieval"] = mod
-    spec.loader.exec_module(mod)
+    # pgvector_retrieval.py 使用绝对导入 app.services.*；必须让 ai-agent 包优先于
+    # tech-transfer-service/app.py（模块而非包），并在加载后恢复现场避免污染其它测试。
+    saved_app = {
+        name: sys.modules.get(name)
+        for name in ("app", "app.services", "app.runtime_trace", "app.services.retrieval_diagnostics")
+    }
+    sys.path.insert(0, str(agent_root))
+    for name in saved_app:
+        sys.modules.pop(name, None)
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.path.remove(str(agent_root))
+        for name, cached in saved_app.items():
+            sys.modules.pop(name, None)
+            if cached is not None:
+                sys.modules[name] = cached
     return mod
 
 
