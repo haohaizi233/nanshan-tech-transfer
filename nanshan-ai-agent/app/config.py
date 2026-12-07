@@ -70,6 +70,10 @@ class Settings:
     AI_EMPTY_DIAGNOSTICS = os.getenv("AI_EMPTY_DIAGNOSTICS", "1").strip().lower() not in (
         "0", "false", "no", "off",
     )
+    AI_ENFORCE_LEAST_PRIVILEGE = os.getenv(
+        "AI_ENFORCE_LEAST_PRIVILEGE",
+        "1" if APP_ENV in _PRODUCTION_ENVS else "0",
+    ).strip().lower() not in ("0", "false", "no", "off")
 
     # L5: 日志级别可配
     LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()

@@ -78,3 +78,60 @@ def get_db():
                 _connection_slots.release()
         else:
             _connection_slots.release()
+
+
+def verify_ai_db_role_privileges(conn=None, *, enforce: bool | None = None) -> dict:
+    """校验当前实际登录数据库账号的有效角色权限（不信任环境变量名），确保最小权限边界。"""
+    should_enforce = settings.AI_ENFORCE_LEAST_PRIVILEGE if enforce is None else bool(enforce)
+
+    def _inspect(connection) -> dict:
+        violations: list[str] = []
+        with connection.cursor() as cur:
+            cur.execute(
+                "SELECT current_user AS user_name, COALESCE((SELECT rolsuper FROM pg_roles WHERE rolname = current_user), FALSE) AS is_super"
+            )
+            row = cur.fetchone() or {}
+            current_user = row["user_name"] if isinstance(row, dict) else row[0]
+            is_super = bool(row["is_super"] if isinstance(row, dict) else row[1])
+            if is_super:
+                violations.append("CURRENT_USER_IS_SUPERUSER")
+
+            for sensitive_tbl in ("app_user", "user_credential", "auth_session"):
+                cur.execute("SELECT to_regclass(%s) AS rel", (sensitive_tbl,))
+                rel_row = cur.fetchone()
+                exists = bool(rel_row["rel"] if isinstance(rel_row, dict) else (rel_row[0] if rel_row else False))
+                if exists:
+                    cur.execute("SELECT has_table_privilege(current_user, %s, 'SELECT') AS allowed", (sensitive_tbl,))
+                    priv_row = cur.fetchone()
+                    if bool(priv_row["allowed"] if isinstance(priv_row, dict) else priv_row[0]):
+                        violations.append(f"FORBIDDEN_SELECT:{sensitive_tbl}")
+
+            for ro_tbl in ("achievement", "demand"):
+                cur.execute("SELECT to_regclass(%s) AS rel", (ro_tbl,))
+                rel_row = cur.fetchone()
+                exists = bool(rel_row["rel"] if isinstance(rel_row, dict) else (rel_row[0] if rel_row else False))
+                if exists:
+                    cur.execute("SELECT has_table_privilege(current_user, %s, 'INSERT') AS allowed", (ro_tbl,))
+                    priv_row = cur.fetchone()
+                    if bool(priv_row["allowed"] if isinstance(priv_row, dict) else priv_row[0]):
+                        violations.append(f"FORBIDDEN_INSERT:{ro_tbl}")
+
+            for view_name in ("v_ai_public_achievement", "v_ai_public_demand", "v_ai_public_embedding", "v_ai_public_kg_edge"):
+                cur.execute("SELECT to_regclass(%s) AS rel", (view_name,))
+                rel_row = cur.fetchone()
+                exists = bool(rel_row["rel"] if isinstance(rel_row, dict) else (rel_row[0] if rel_row else False))
+                if exists:
+                    cur.execute("SELECT has_table_privilege(current_user, %s, 'SELECT') AS allowed", (view_name,))
+                    priv_row = cur.fetchone()
+                    if not bool(priv_row["allowed"] if isinstance(priv_row, dict) else priv_row[0]):
+                        violations.append(f"MISSING_SELECT:{view_name}")
+
+        ok = len(violations) == 0
+        if should_enforce and not ok:
+            raise RuntimeError(f"AI 数据库最小权限校验失败 (user={current_user}): {violations}")
+        return {"ok": ok, "currentUser": current_user, "isSuperuser": is_super, "violations": violations}
+
+    if conn is not None:
+        return _inspect(conn)
+    with get_db() as db_conn:
+        return _inspect(db_conn)

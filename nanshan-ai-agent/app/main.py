@@ -317,6 +317,12 @@ def _search(route, request, target_ids=None):
         pool_by_id = {int(item["id"]): dict(item) for item in base_items if item.get("id") is not None}
 
         if strategy.enable_vector_channel:
+            from app.services.retrieval_diagnostics import (
+                RetrievalPermissionError,
+                classify_db_error,
+                record_channel_event,
+            )
+
             try:
                 from app.database import get_db as _agent_db
                 from app.services.pgvector_retrieval import query_pgvector_nearest
@@ -352,11 +358,24 @@ def _search(route, request, target_ids=None):
                     for item in extra:
                         if item.get("id") is not None:
                             pool_by_id[int(item["id"])] = dict(item)
-            except Exception:
-                pass
+            except RetrievalPermissionError:
+                raise
+            except Exception as exc:
+                record_channel_event(
+                    "pgvector",
+                    status="degraded",
+                    error_code=classify_db_error(exc),
+                    detail=type(exc).__name__,
+                )
 
         graph_recall_hits: list[RecallHit] = []
         if getattr(strategy, "enable_graph_channel", False) and pool_by_id:
+            from app.services.retrieval_diagnostics import (
+                RetrievalPermissionError,
+                classify_db_error,
+                record_channel_event,
+            )
+
             try:
                 from app.database import get_db as _agent_db
                 from app.services.graph_retrieval import query_graph_augmented_recall
@@ -404,7 +423,15 @@ def _search(route, request, target_ids=None):
                                 reason=f"知识图谱{gr['minHop']}跳关联(分={gr['graphScore']})",
                             )
                         )
-            except Exception:
+            except RetrievalPermissionError:
+                raise
+            except Exception as exc:
+                record_channel_event(
+                    "graph",
+                    status="degraded",
+                    error_code=classify_db_error(exc),
+                    detail=type(exc).__name__,
+                )
                 graph_recall_hits = []
 
         engine = HybridRetrievalEngine(embedding_provider=provider)

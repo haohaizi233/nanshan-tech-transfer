@@ -360,7 +360,15 @@ class HybridRetrievalEngine:
                 )
                 for idx, (sim, item) in enumerate(sem_scored[:50])
             ]
-        except Exception:
+        except Exception as exc:
+            from app.services.retrieval_diagnostics import RetrievalErrorCode, record_channel_event
+
+            record_channel_event(
+                "semantic_vector",
+                status="degraded",
+                error_code=RetrievalErrorCode.EMBEDDING_PROVIDER_ERROR,
+                detail=type(exc).__name__,
+            )
             degraded_channels.append("semantic_vector")
 
         channel_hits = {
