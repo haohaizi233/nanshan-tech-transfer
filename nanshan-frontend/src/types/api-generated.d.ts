@@ -278,6 +278,15 @@ export interface EvaluationTaskRequest {
   achievementId: number;
 }
 
+export interface GraphAiAnalyzeRequest {
+  entityId?: number | null;
+  entityType?: string | null;
+  hops?: number;
+  query: string;
+  targetEntityId?: number | null;
+  targetEntityType?: string | null;
+}
+
 export interface GraphPathRequest {
   dstId: number;
   dstType: string;
@@ -695,6 +704,7 @@ export interface ApiEndpoints {
   "/api/tech-transfer/v1/admin/institutions/{institution_id}": "DELETE" | "GET" | "PATCH";
   "/api/tech-transfer/v1/admin/institutions/{institution_id}/offline": "POST";
   "/api/tech-transfer/v1/admin/institutions/{institution_id}/online": "POST";
+  "/api/tech-transfer/v1/admin/knowledge-graph/ai/analyze": "POST";
   "/api/tech-transfer/v1/admin/knowledge-graph/aliases": "POST";
   "/api/tech-transfer/v1/admin/knowledge-graph/build": "POST";
   "/api/tech-transfer/v1/admin/knowledge-graph/edges": "GET" | "POST";

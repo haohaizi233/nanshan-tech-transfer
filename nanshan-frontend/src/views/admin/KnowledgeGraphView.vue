@@ -7,10 +7,13 @@ import GraphLegend from '../../components/knowledge-graph/GraphLegend.vue'
 import GraphEntityPanel from '../../components/knowledge-graph/GraphEntityPanel.vue'
 import GraphEdgePanel from '../../components/knowledge-graph/GraphEdgePanel.vue'
 import GraphPathPanel from '../../components/knowledge-graph/GraphPathPanel.vue'
+import GraphAiAssistant from '../../components/knowledge-graph/GraphAiAssistant.vue'
 import GraphRelationReview from '../../components/knowledge-graph/GraphRelationReview.vue'
 import GraphIndustryAnalysis from '../../components/knowledge-graph/GraphIndustryAnalysis.vue'
 import {
+  analyzeKgWithAi,
   buildKgFromDb,
+  createKgEdge,
   fetchIndustryIntelligence,
   fetchKgEdges,
   fetchKgEntityDetail,
@@ -59,6 +62,10 @@ const pathEnd = ref(null)
 const pathMode = ref('bfs')
 const pathMaxHops = ref(3)
 const pathResult = ref(null)
+
+const aiResult = ref(null)
+const aiLoading = ref(false)
+let aiAbort = null
 
 const edges = ref([])
 const edgeStatusFilter = ref('pending')
@@ -244,6 +251,10 @@ function handleContextAction({ action, nodeId }) {
     pathEnd.value = node
     rightTab.value = 'path'
     sideCollapsed.value = false
+  } else if (action === 'ai') {
+    selectedNodeId.value = nodeId
+    rightTab.value = 'ai'
+    sideCollapsed.value = false
   } else if (action === 'hide') {
     const next = new Set(hiddenNodeIds.value)
     next.add(nodeId)
@@ -287,6 +298,70 @@ function clearPathHighlight() {
   pathResult.value = null
   highlightNodeIds.value = new Set()
   highlightEdgeIds.value = new Set()
+}
+
+async function runAiAnalyze(question) {
+  clearAlerts()
+  if (aiAbort) aiAbort.abort()
+  aiAbort = new AbortController()
+  aiLoading.value = true
+  try {
+    const focus = selectedNode.value
+    const res = await analyzeKgWithAi(
+      {
+        query: question,
+        entityType: focus?.entityType || entityType.value || null,
+        entityId: focus?.entityId ? Number(focus.entityId) : entityId.value ? Number(entityId.value) : null,
+        hops: hops.value,
+        targetEntityType: pathEnd.value?.entityType || null,
+        targetEntityId: pathEnd.value?.entityId ? Number(pathEnd.value.entityId) : null,
+      },
+      { signal: aiAbort.signal },
+    )
+    aiResult.value = res || null
+    if (res?.highlightNodeIds?.length || res?.highlightEdgeIds?.length) {
+      highlightNodeIds.value = new Set(res.highlightNodeIds || [])
+      highlightEdgeIds.value = new Set(res.highlightEdgeIds || [])
+    }
+  } catch (err) {
+    if (err?.name !== 'AbortError') {
+      errorMsg.value = err?.message || 'AI 图谱分析失败'
+    }
+  } finally {
+    aiLoading.value = false
+  }
+}
+
+function cancelAiAnalyze() {
+  if (aiAbort) aiAbort.abort()
+  aiLoading.value = false
+}
+
+function highlightSingleEvidence(ev) {
+  if (ev?.edgeId) {
+    highlightEdgeIds.value = new Set([ev.edgeId])
+  }
+}
+
+async function submitSuggestedEdge(sr) {
+  clearAlerts()
+  try {
+    await createKgEdge({
+      srcType: sr.srcType,
+      srcId: sr.srcId,
+      relationType: sr.relationType,
+      dstType: sr.dstType,
+      dstId: sr.dstId,
+      relationSource: 'ai_suggested',
+      confidence: sr.confidence,
+      reviewStatus: 'pending',
+      evidenceNote: sr.reason,
+    })
+    noticeMsg.value = 'AI 建议关系已提交至「关系治理」待审核队列'
+    await Promise.all([loadEdges(), loadStats()])
+  } catch (err) {
+    errorMsg.value = err?.message || '提交建议关系失败'
+  }
 }
 
 async function triggerBuild() {
@@ -398,6 +473,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   if (subgraphAbort) subgraphAbort.abort()
   if (detailAbort) detailAbort.abort()
+  if (aiAbort) aiAbort.abort()
   if (searchTimer) clearTimeout(searchTimer)
 })
 </script>
@@ -490,6 +566,7 @@ onBeforeUnmount(() => {
           <div class="kg-side-tabs">
             <button type="button" :class="{ active: rightTab === 'detail' }" @click="rightTab = 'detail'">节点详情</button>
             <button type="button" :class="{ active: rightTab === 'path' }" @click="rightTab = 'path'">路径分析</button>
+            <button type="button" :class="{ active: rightTab === 'ai' }" @click="rightTab = 'ai'">AI 分析</button>
           </div>
           <button type="button" class="kg-collapse-btn" title="收起侧栏" @click="sideCollapsed = true">×</button>
         </header>
@@ -511,6 +588,7 @@ onBeforeUnmount(() => {
               @focus-center="(n) => { entityType = n.entityType; entityId = String(n.entityId); querySubgraph() }"
               @set-path-start="(n) => { pathStart = n; rightTab = 'path' }"
               @set-path-end="(n) => { pathEnd = n; rightTab = 'path' }"
+              @open-ai-analyze="(n) => { selectedNodeId = n.id; rightTab = 'ai' }"
             />
           </template>
           <GraphPathPanel
@@ -526,6 +604,16 @@ onBeforeUnmount(() => {
             @run-path="runShortestPath"
             @clear-path="clearPathHighlight"
             @highlight-path="applyPathHighlight"
+          />
+          <GraphAiAssistant
+            v-else-if="rightTab === 'ai'"
+            :focus-entity="selectedNode"
+            :result="aiResult"
+            :loading="aiLoading"
+            @ask="runAiAnalyze"
+            @cancel="cancelAiAnalyze"
+            @highlight-evidence="highlightSingleEvidence"
+            @submit-suggested-edge="submitSuggestedEdge"
           />
         </div>
       </aside>

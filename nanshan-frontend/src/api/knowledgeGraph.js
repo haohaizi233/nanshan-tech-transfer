@@ -24,6 +24,10 @@ export function findKgPaths(body, { signal } = {}) {
   return api('/admin/knowledge-graph/paths', { method: 'POST', body, signal })
 }
 
+export function analyzeKgWithAi(body, { signal } = {}) {
+  return api('/admin/knowledge-graph/ai/analyze', { method: 'POST', body, signal })
+}
+
 export function buildKgFromDb() {
   return api('/admin/knowledge-graph/build', { method: 'POST' })
 }

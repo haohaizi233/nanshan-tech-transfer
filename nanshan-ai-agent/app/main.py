@@ -201,6 +201,31 @@ async def ai_chat(body: ChatRequest, http_request: Request):
             worker.cancel()
 
 
+@app.post("/api/ai/graph-analyze")
+def ai_graph_analyze(body: dict, http_request: Request):
+    """知识图谱 Graph RAG 分析端点（复用服务间鉴权、Trace ID 与 LLM Token 计量）。"""
+    authorize_service_call(
+        http_request.headers.get("X-AI-Service-Key"),
+        getattr(http_request.client, "host", None),
+    )
+    from app.services.graph_rag import analyze_graph_question
+
+    query = str(body.get("query") or "").strip()
+    if not query:
+        raise HTTPException(status_code=400, detail="query is required")
+    request_id = http_request.headers.get("X-Request-Id")
+    with request_trace(request_id), trace_stage("graph_analyze"):
+        result = analyze_graph_question(
+            query,
+            focus_entity=body.get("focusEntity"),
+            context=body.get("context"),
+        )
+        usages = get_llm_usages()
+        if usages:
+            result["llmUsages"] = usages
+        return result
+
+
 @app.post("/internal/ai/chat/stream")
 async def internal_ai_chat(body: InternalChatRequest, http_request: Request):
     return prepare_stream(

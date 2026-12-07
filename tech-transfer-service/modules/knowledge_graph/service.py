@@ -1352,6 +1352,128 @@ def find_relation_paths(
     }
 
 
+def analyze_kg_with_ai(
+    query: str,
+    *,
+    entity_type: str | None = None,
+    entity_id: int | None = None,
+    hops: int = 2,
+    target_entity_type: str | None = None,
+    target_entity_id: int | None = None,
+    request_id: str | None = None,
+) -> dict[str, Any]:
+    """构建授权图谱证据并调用现有 AI Agent `/api/ai/graph-analyze`，并对输出做白名单二次核验。"""
+    import json
+    import urllib.request
+    from urllib.parse import urlsplit
+
+    from config import settings
+
+    clean_q = str(query or "").strip()
+    if not clean_q:
+        raise bad_request("分析问题 query 不能为空")
+
+    nodes: list[dict[str, Any]] = []
+    edges: list[dict[str, Any]] = []
+    paths: list[dict[str, Any]] = []
+    focus_entity = None
+
+    if entity_type and entity_id:
+        if entity_type not in VALID_ENTITY_TYPES:
+            raise bad_request("不支持的实体类型")
+        sub = query_subgraph_db(entity_type, int(entity_id), max_hops=max(1, min(3, int(hops))))
+        nodes = sub.get("nodes") or []
+        edges = sub.get("edges") or []
+        focus_entity = {"entityType": entity_type, "entityId": int(entity_id)}
+        if target_entity_type and target_entity_id:
+            path_res = find_relation_paths(
+                entity_type,
+                int(entity_id),
+                target_entity_type,
+                int(target_entity_id),
+                max_hops=3,
+                mode="bfs",
+            )
+            if path_res.get("found"):
+                paths = path_res.get("paths") or []
+    else:
+        for et in ("achievement", "demand", "institution"):
+            hits = search_kg_entities(et, clean_q[:32], limit=5)
+            for h in hits:
+                nodes.append(
+                    {
+                        "id": f"{h['entityType']}:{h['entityId']}",
+                        "entityType": h["entityType"],
+                        "entityId": h["entityId"],
+                        "label": h["label"],
+                        "hop": 0,
+                    }
+                )
+        if nodes:
+            first = nodes[0]
+            sub = query_subgraph_db(first["entityType"], int(first["entityId"]), max_hops=1)
+            nodes = sub.get("nodes") or nodes
+            edges = sub.get("edges") or []
+            focus_entity = {"entityType": first["entityType"], "entityId": int(first["entityId"])}
+
+    auth_node_ids = {str(n["id"]) for n in nodes if n.get("id")}
+    auth_edge_ids = {str(e["id"]) for e in edges if e.get("id")}
+    agent_base = settings.AI_AGENT_URL.strip()
+    parsed = urlsplit(agent_base)
+    graph_url = f"{parsed.scheme}://{parsed.netloc}/api/ai/graph-analyze"
+
+    payload = json.dumps(
+        {
+            "query": clean_q,
+            "focusEntity": focus_entity,
+            "context": {"nodes": nodes, "edges": edges, "paths": paths},
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if getattr(settings, "AI_SERVICE_KEY", ""):
+        headers["X-AI-Service-Key"] = settings.AI_SERVICE_KEY
+    if request_id:
+        headers["X-Request-Id"] = request_id
+
+    result: dict[str, Any] | None = None
+    try:
+        req = urllib.request.Request(graph_url, data=payload, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=min(15, int(getattr(settings, "AI_AGENT_TIMEOUT", 15)))) as resp:
+            result = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        result = None
+
+    if not isinstance(result, dict):
+        return {
+            "intent": "GRAPH_PATH_FIND" if paths else "GRAPH_RELATION_EXPLORE",
+            "answer": (
+                f"AI Agent 暂不可用，已基于当前授权图谱输出确定性摘要：共 {len(nodes)} 个实体节点、{len(edges)} 条已核验关系边。"
+            ),
+            "focusEntities": [focus_entity] if focus_entity else [],
+            "highlightNodeIds": [n["id"] for n in nodes[:8]],
+            "highlightEdgeIds": [e["id"] for e in edges[:10]],
+            "paths": paths[:3],
+            "evidence": [
+                {
+                    "edgeId": e["id"],
+                    "sourceType": e.get("relationSource") or "confirmed_fact",
+                    "note": f"{e['source']} -[{e.get('relationLabel') or e.get('relationType')}]-> {e['target']}",
+                }
+                for e in edges[:8]
+            ],
+            "limitations": ["AI Agent 连接降级，未调用远程大模型。"],
+            "suggestedActions": [],
+            "suggestedRelations": [],
+            "degraded": True,
+        }
+
+    # 服务端二次白名单核验
+    result["highlightNodeIds"] = [x for x in (result.get("highlightNodeIds") or []) if x in auth_node_ids]
+    result["highlightEdgeIds"] = [x for x in (result.get("highlightEdgeIds") or []) if x in auth_edge_ids]
+    return result
+
+
 def graph_augmented_recall(
     edges: list[dict[str, Any]],
     seed_nodes: list[tuple[str, int]],

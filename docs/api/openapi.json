@@ -2393,6 +2393,74 @@
         "title": "EvaluationTaskRequest",
         "type": "object"
       },
+      "GraphAiAnalyzeRequest": {
+        "properties": {
+          "entityId": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entityid"
+          },
+          "entityType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entitytype"
+          },
+          "hops": {
+            "default": 2,
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Hops",
+            "type": "integer"
+          },
+          "query": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "targetEntityId": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targetentityid"
+          },
+          "targetEntityType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targetentitytype"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "GraphAiAnalyzeRequest",
+        "type": "object"
+      },
       "GraphPathRequest": {
         "properties": {
           "dstId": {
@@ -7982,6 +8050,45 @@
         "summary": "Admin Institutions Online",
         "tags": [
           "admin-institutions"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/knowledge-graph/ai/analyze": {
+      "post": {
+        "operationId": "route_ai_analyze_api_tech_transfer_v1_admin_knowledge_graph_ai_analyze_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphAiAnalyzeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Ai Analyze",
+        "tags": [
+          "knowledge-graph"
         ]
       }
     },

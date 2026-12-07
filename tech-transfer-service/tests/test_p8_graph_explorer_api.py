@@ -215,3 +215,70 @@ def test_p8_ui_a_industry_intelligence_honest_period_filter():
         resp_all = route_industry_intelligence(days=0, _={"userId": 1})
         assert resp_all["data"]["disclaimer"]["period"] == "全量已发布记录"
         assert "make_interval" not in executed[-1][0]
+
+
+def test_p8_ui_c_analyze_kg_with_ai_whitelist_and_degradation(monkeypatch):
+    import json
+
+    from modules.knowledge_graph import service as kg_service
+
+    fake_sub = {
+        "nodes": [
+            {"id": "achievement:1", "entityType": "achievement", "entityId": 1, "label": "机器视觉检测", "hop": 0},
+            {"id": "demand:2", "entityType": "demand", "entityId": 2, "label": "产线缺陷检测", "hop": 1},
+        ],
+        "edges": [
+            {
+                "id": "edge:11",
+                "source": "achievement:1",
+                "target": "demand:2",
+                "relationType": "matched_with",
+                "relationLabel": "匹配需求",
+                "relationSource": "confirmed_fact",
+                "confidence": 1.0,
+            }
+        ],
+    }
+    monkeypatch.setattr(kg_service, "query_subgraph_db", lambda *a, **kw: fake_sub)
+
+    class _FakeResp:
+        def __init__(self, payload: dict):
+            self._raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return self._raw
+
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *a, **kw: _FakeResp(
+            {
+                "intent": "GRAPH_RELATION_EXPLORE",
+                "answer": "成果#1与需求#2存在已核验匹配关系。",
+                "highlightNodeIds": ["achievement:1", "demand:99999"],
+                "highlightEdgeIds": ["edge:11", "edge:fake999"],
+                "evidence": [{"edgeId": "edge:11", "sourceType": "confirmed_fact", "note": "已核验"}],
+                "degraded": False,
+            }
+        ),
+    )
+    ok = kg_service.analyze_kg_with_ai("分析关联", entity_type="achievement", entity_id=1, hops=1)
+    assert ok["degraded"] is False
+    assert ok["highlightNodeIds"] == ["achievement:1"]
+    assert ok["highlightEdgeIds"] == ["edge:11"]
+
+    # When AI Agent is unreachable, backend returns honest degraded summary without raising 500
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("agent down")),
+    )
+    degraded = kg_service.analyze_kg_with_ai("分析关联", entity_type="achievement", entity_id=1, hops=1)
+    assert degraded["degraded"] is True
+    assert degraded["highlightNodeIds"] == ["achievement:1", "demand:2"]
+    assert degraded["highlightEdgeIds"] == ["edge:11"]
+    assert any("降级" in item for item in degraded["limitations"])

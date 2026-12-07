@@ -12,6 +12,7 @@ from core.middleware import backend_identity
 from core.response import get_request_id, success
 from db import get_cursor
 from modules.knowledge_graph.service import (
+    analyze_kg_with_ai,
     build_industry_intelligence,
     build_knowledge_graph_from_db,
     find_relation_paths,
@@ -36,6 +37,15 @@ class GraphPathRequest(BaseModel):
     maxHops: int = Field(3, ge=1, le=4)
     mode: str = Field("bfs", pattern="^(bfs|dijkstra)$")
     includeUnapproved: bool = False
+
+
+class GraphAiAnalyzeRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=500)
+    entityType: str | None = None
+    entityId: int | None = Field(None, ge=1)
+    hops: int = Field(2, ge=1, le=3)
+    targetEntityType: str | None = None
+    targetEntityId: int | None = Field(None, ge=1)
 
 
 router = APIRouter(prefix=f"{settings.API_PREFIX}/admin/knowledge-graph", tags=["knowledge-graph"])
@@ -145,6 +155,21 @@ def route_find_paths(body: GraphPathRequest, _: dict = Depends(backend_identity)
             max_hops=body.maxHops,
             mode=body.mode,
             include_unapproved=body.includeUnapproved,
+        )
+    )
+
+
+@router.post("/ai/analyze")
+def route_ai_analyze(body: GraphAiAnalyzeRequest, _: dict = Depends(backend_identity)):
+    return success(
+        analyze_kg_with_ai(
+            body.query,
+            entity_type=body.entityType,
+            entity_id=body.entityId,
+            hops=body.hops,
+            target_entity_type=body.targetEntityType,
+            target_entity_id=body.targetEntityId,
+            request_id=get_request_id(),
         )
     )
 
