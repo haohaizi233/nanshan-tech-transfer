@@ -1,0 +1,9 @@
+# 01. 缺陷复现与验证脚本
+
+| 缺陷域 | 复现/验证脚本或测试 | 证据文件 |
+| --- | --- | --- |
+| P0-A `MAX_INFLIGHT` 降级与取消共享请求竞态 | [admin-query-cache.test.mjs](file:///D:/Users/Administrator/Desktop/南山小程序/nanshan-frontend/tests/admin-query-cache.test.mjs) | `node --test tests/admin-query-cache.test.mjs` |
+| P0-B 跨 Tab 登录会话与 Token 刷新 | [admin-multitab-session-verify.mjs](file:///D:/Users/Administrator/Desktop/南山小程序/nanshan-frontend/scripts/admin-multitab-session-verify.mjs)、[session-refresh-security.test.mjs](file:///D:/Users/Administrator/Desktop/南山小程序/nanshan-frontend/tests/session-refresh-security.test.mjs) | [r3-multitab-session.json](file:///D:/Users/Administrator/Desktop/南山小程序/docs/engineering/phase-p9-admin-perf-r3/evidence/r3-multitab-session.json) |
+| P0-C 知识图谱 DOM 与内存泄漏 | [admin-kg-memory-profile.mjs](file:///D:/Users/Administrator/Desktop/南山小程序/nanshan-frontend/scripts/admin-kg-memory-profile.mjs) | [r3-kg-memory-baseline.json](file:///D:/Users/Administrator/Desktop/南山小程序/docs/engineering/phase-p9-admin-perf-r3/evidence/r3-kg-memory-baseline.json)、[r3-kg-memory-after.json](file:///D:/Users/Administrator/Desktop/南山小程序/docs/engineering/phase-p9-admin-perf-r3/evidence/r3-kg-memory-after.json) |
+| P1-A 知识图谱 80~1000 节点布局耗时 | [admin-perf-bench.mjs](file:///D:/Users/Administrator/Desktop/南山小程序/nanshan-frontend/scripts/admin-perf-bench.mjs) (`--mode kg-scale`) | [r3-kg-scale.json](file:///D:/Users/Administrator/Desktop/南山小程序/docs/engineering/phase-p9-admin-perf-r3/evidence/r3-kg-scale.json) |
+| P1-B 并发导航事务与过期 Chunk 副作用 | [admin-browser-race-verify.mjs](file:///D:/Users/Administrator/Desktop/南山小程序/nanshan-frontend/scripts/admin-browser-race-verify.mjs)、[navigation-state-machine.test.mjs](file:///D:/Users/Administrator/Desktop/南山小程序/nanshan-frontend/tests/navigation-state-machine.test.mjs) | [r3-browser-races.json](file:///D:/Users/Administrator/Desktop/南山小程序/docs/engineering/phase-p9-admin-perf-r3/evidence/r3-browser-races.json) |

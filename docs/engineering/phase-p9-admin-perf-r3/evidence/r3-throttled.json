@@ -1,0 +1,467 @@
+{
+  "commitSha": "1f56ef4",
+  "browserVersion": "159.0.8154.6",
+  "operatingSystem": "win32 10.0.19045 (x64)",
+  "cpuModel": "12th Gen Intel(R) Core(TM) i7-12700K",
+  "totalMemGB": 31.77,
+  "nodeVersion": "v26.13.0",
+  "generatedAt": "2026-12-07T16:49:04.928Z",
+  "mode": "bench",
+  "config": {
+    "apiLatencyMs": 300,
+    "cpuRate": 4,
+    "iterations": 10
+  },
+  "coldLoadMs": 2741.7,
+  "initialDomNodes": 485,
+  "finalDomNodes": 5923,
+  "initialHeapMB": 6.59,
+  "finalHeapMB": 15.6,
+  "initialForcedGcHeapMB": 5.83,
+  "finalForcedGcHeapMB": 14.47,
+  "appShellMounts": 1,
+  "activeGraphInstances": 0,
+  "pendingGraphRafs": 0,
+  "consoleErrors": [],
+  "pageErrors": [],
+  "apiCountsTotal": 68,
+  "permissionCallsTotal": 3,
+  "unmatchedPaths": [],
+  "scenarios": [
+    {
+      "scenario": "overview_to_achievements_and_back",
+      "durationMs": {
+        "count": 10,
+        "p50": 795.45,
+        "p95": 2789.13,
+        "max": 2789.13,
+        "mean": 940.58
+      },
+      "visualFeedbackMs": {
+        "count": 10,
+        "p50": 475.37,
+        "p95": 853.11,
+        "max": 853.11,
+        "mean": 533.23
+      },
+      "routeCommitMs": {
+        "count": 10,
+        "p50": 477.38,
+        "p95": 854.29,
+        "max": 854.29,
+        "mean": 534.58
+      },
+      "shellReadyMs": {
+        "count": 10,
+        "p50": 634,
+        "p95": 1028.38,
+        "max": 1028.38,
+        "mean": 647.92
+      },
+      "dataReadyMs": {
+        "count": 10,
+        "p50": 795.4,
+        "p95": 2789.07,
+        "max": 2789.07,
+        "mean": 940.53
+      },
+      "permissionCalls": {
+        "count": 10,
+        "p50": 0,
+        "p95": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "totalApiCalls": {
+        "count": 10,
+        "p50": 2,
+        "p95": 2,
+        "max": 2,
+        "mean": 1.2
+      },
+      "longTasks": {
+        "count": 10,
+        "p50": 3,
+        "p95": 4,
+        "max": 4,
+        "mean": 2.5
+      },
+      "maxBlockingMs": {
+        "count": 10,
+        "p50": 169,
+        "p95": 262,
+        "max": 262,
+        "mean": 182.8
+      },
+      "layoutCount": {
+        "count": 10,
+        "p50": 4,
+        "p95": 7,
+        "max": 7,
+        "mean": 4.3
+      },
+      "layoutDurationMs": {
+        "count": 10,
+        "p50": 30.74,
+        "p95": 225.71,
+        "max": 225.71,
+        "mean": 50.4
+      },
+      "recalcStyleMs": {
+        "count": 10,
+        "p50": 32.6,
+        "p95": 73.51,
+        "max": 73.51,
+        "mean": 40.46
+      }
+    },
+    {
+      "scenario": "achievements_requirements_institutions_users",
+      "durationMs": {
+        "count": 10,
+        "p50": 382.61,
+        "p95": 522.89,
+        "max": 522.89,
+        "mean": 373.58
+      },
+      "visualFeedbackMs": {
+        "count": 10,
+        "p50": 267.61,
+        "p95": 338.8,
+        "max": 338.8,
+        "mean": 266.77
+      },
+      "routeCommitMs": {
+        "count": 10,
+        "p50": 268.65,
+        "p95": 340,
+        "max": 340,
+        "mean": 267.63
+      },
+      "shellReadyMs": {
+        "count": 10,
+        "p50": 306.82,
+        "p95": 418.71,
+        "max": 418.71,
+        "mean": 309.91
+      },
+      "dataReadyMs": {
+        "count": 10,
+        "p50": 382.6,
+        "p95": 522.85,
+        "max": 522.85,
+        "mean": 373.55
+      },
+      "permissionCalls": {
+        "count": 10,
+        "p50": 0,
+        "p95": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "totalApiCalls": {
+        "count": 10,
+        "p50": 1,
+        "p95": 2,
+        "max": 2,
+        "mean": 0.8
+      },
+      "longTasks": {
+        "count": 10,
+        "p50": 1,
+        "p95": 1,
+        "max": 1,
+        "mean": 1
+      },
+      "maxBlockingMs": {
+        "count": 10,
+        "p50": 114,
+        "p95": 163,
+        "max": 163,
+        "mean": 112.6
+      },
+      "layoutCount": {
+        "count": 10,
+        "p50": 1,
+        "p95": 3,
+        "max": 3,
+        "mean": 1.6
+      },
+      "layoutDurationMs": {
+        "count": 10,
+        "p50": 23.76,
+        "p95": 73.97,
+        "max": 73.97,
+        "mean": 28.98
+      },
+      "recalcStyleMs": {
+        "count": 10,
+        "p50": 32.04,
+        "p95": 61.69,
+        "max": 61.69,
+        "mean": 35.83
+      }
+    },
+    {
+      "scenario": "ai_and_system_tabs",
+      "durationMs": {
+        "count": 10,
+        "p50": 370.34,
+        "p95": 975.12,
+        "max": 975.12,
+        "mean": 456.63
+      },
+      "visualFeedbackMs": {
+        "count": 10,
+        "p50": 274.3,
+        "p95": 586.67,
+        "max": 586.67,
+        "mean": 315.27
+      },
+      "routeCommitMs": {
+        "count": 10,
+        "p50": 274.58,
+        "p95": 587.95,
+        "max": 587.95,
+        "mean": 319.77
+      },
+      "shellReadyMs": {
+        "count": 10,
+        "p50": 340.6,
+        "p95": 953.67,
+        "max": 953.67,
+        "mean": 426.1
+      },
+      "dataReadyMs": {
+        "count": 10,
+        "p50": 370.31,
+        "p95": 975.1,
+        "max": 975.1,
+        "mean": 456.58
+      },
+      "permissionCalls": {
+        "count": 10,
+        "p50": 0,
+        "p95": 1,
+        "max": 1,
+        "mean": 0.1
+      },
+      "totalApiCalls": {
+        "count": 10,
+        "p50": 2,
+        "p95": 3,
+        "max": 3,
+        "mean": 1.7
+      },
+      "longTasks": {
+        "count": 10,
+        "p50": 1,
+        "p95": 2,
+        "max": 2,
+        "mean": 1.2
+      },
+      "maxBlockingMs": {
+        "count": 10,
+        "p50": 108,
+        "p95": 493,
+        "max": 493,
+        "mean": 154
+      },
+      "layoutCount": {
+        "count": 10,
+        "p50": 3,
+        "p95": 4,
+        "max": 4,
+        "mean": 2.6
+      },
+      "layoutDurationMs": {
+        "count": 10,
+        "p50": 11.83,
+        "p95": 231.54,
+        "max": 231.54,
+        "mean": 48.62
+      },
+      "recalcStyleMs": {
+        "count": 10,
+        "p50": 52.45,
+        "p95": 81.89,
+        "max": 81.89,
+        "mean": 53.15
+      }
+    },
+    {
+      "scenario": "knowledge_graph_enter_exit",
+      "durationMs": {
+        "count": 10,
+        "p50": 969.81,
+        "p95": 5358.99,
+        "max": 5358.99,
+        "mean": 2133.58
+      },
+      "visualFeedbackMs": {
+        "count": 10,
+        "p50": 207.11,
+        "p95": 850.2,
+        "max": 850.2,
+        "mean": 320.97
+      },
+      "routeCommitMs": {
+        "count": 10,
+        "p50": 238.01,
+        "p95": 850.95,
+        "max": 850.95,
+        "mean": 370.81
+      },
+      "shellReadyMs": {
+        "count": 10,
+        "p50": 258.08,
+        "p95": 992.91,
+        "max": 992.91,
+        "mean": 433.85
+      },
+      "dataReadyMs": {
+        "count": 10,
+        "p50": 969.79,
+        "p95": 5358.98,
+        "max": 5358.98,
+        "mean": 2133.57
+      },
+      "permissionCalls": {
+        "count": 10,
+        "p50": 0,
+        "p95": 1,
+        "max": 1,
+        "mean": 0.1
+      },
+      "totalApiCalls": {
+        "count": 10,
+        "p50": 2,
+        "p95": 5,
+        "max": 5,
+        "mean": 2.5
+      },
+      "longTasks": {
+        "count": 10,
+        "p50": 2,
+        "p95": 9,
+        "max": 9,
+        "mean": 4.1
+      },
+      "maxBlockingMs": {
+        "count": 10,
+        "p50": 294,
+        "p95": 2491,
+        "max": 2491,
+        "mean": 983.7
+      },
+      "layoutCount": {
+        "count": 10,
+        "p50": 1,
+        "p95": 8,
+        "max": 8,
+        "mean": 4.5
+      },
+      "layoutDurationMs": {
+        "count": 10,
+        "p50": 31.2,
+        "p95": 182.58,
+        "max": 182.58,
+        "mean": 44.99
+      },
+      "recalcStyleMs": {
+        "count": 10,
+        "p50": 35.96,
+        "p95": 92.59,
+        "max": 92.59,
+        "mean": 40.06
+      }
+    },
+    {
+      "scenario": "sidebar_toggle_on_table",
+      "durationMs": {
+        "count": 10,
+        "p50": 617.74,
+        "p95": 664.64,
+        "max": 664.64,
+        "mean": 565.48
+      },
+      "visualFeedbackMs": {
+        "count": 0,
+        "p50": 0,
+        "p95": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "routeCommitMs": {
+        "count": 0,
+        "p50": 0,
+        "p95": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "shellReadyMs": {
+        "count": 0,
+        "p50": 0,
+        "p95": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "dataReadyMs": {
+        "count": 0,
+        "p50": 0,
+        "p95": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "permissionCalls": {
+        "count": 10,
+        "p50": 0,
+        "p95": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "totalApiCalls": {
+        "count": 10,
+        "p50": 0,
+        "p95": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "longTasks": {
+        "count": 10,
+        "p50": 4,
+        "p95": 5,
+        "max": 5,
+        "mean": 3.6
+      },
+      "maxBlockingMs": {
+        "count": 10,
+        "p50": 106,
+        "p95": 157,
+        "max": 157,
+        "mean": 107.2
+      },
+      "layoutCount": {
+        "count": 10,
+        "p50": 7,
+        "p95": 9,
+        "max": 9,
+        "mean": 7
+      },
+      "layoutDurationMs": {
+        "count": 10,
+        "p50": 86.75,
+        "p95": 157.38,
+        "max": 157.38,
+        "mean": 96.21
+      },
+      "recalcStyleMs": {
+        "count": 10,
+        "p50": 18.62,
+        "p95": 30.63,
+        "max": 30.63,
+        "mean": 20.83
+      }
+    }
+  ]
+}
