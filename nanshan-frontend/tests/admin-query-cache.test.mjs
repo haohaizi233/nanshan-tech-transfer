@@ -34,6 +34,7 @@ const {
   invalidateQueryTags,
   clearQueryCache,
   getQueryCacheStats,
+  isStaleQueryError,
 } = await import('../src/api/adminQueryCache.js')
 const { saveSession } = await import('../src/api/client.js')
 
@@ -145,16 +146,171 @@ test('invalidation during inflight fetch prevents stale response from repopulati
     return new Response(JSON.stringify({ code: 0, data: { stale: false } }), { status: 200 })
   }
 
-  const p1 = fetchCachedQuery('/admin/achievements', { ttlMs: 60_000, tags: ['achievements'] })
+  const p1 = fetchCachedQuery('/admin/achievements', { ttlMs: 60_000, tags: ['achievements'] }).catch((e) => e)
   await new Promise((r) => setTimeout(r, 10))
   invalidateQueryTags(['achievements'])
   resolveFirst()
-  await p1
+  const err1 = await p1
+  assert.equal(isStaleQueryError(err1), true)
 
   // Cache must remain empty after post-invalidation resolve
   assert.equal(getQueryCacheStats().size, 0)
   const p2 = await fetchCachedQuery('/admin/achievements', { ttlMs: 60_000, tags: ['achievements'] })
   assert.equal(p2.stale, false)
   assert.equal(callCount, 2)
+  clearQueryCache()
+})
+
+test('P9-R2: request A -> invalidate -> request B -> A finishes last cannot overwrite B or delete B flight or reuse A promise', async () => {
+  clearQueryCache()
+  saveSession('tok-race', { id: 20, userNo: 'U20' }, 'ref-20')
+
+  let resolveA
+  let resolveB
+  let callCount = 0
+
+  globalThis.fetch = async () => {
+    callCount += 1
+    if (callCount === 1) {
+      return await new Promise((resolve) => {
+        resolveA = () => resolve(new Response(JSON.stringify({ code: 0, data: { ver: 'A' } }), { status: 200 }))
+      })
+    }
+    return await new Promise((resolve) => {
+      resolveB = () => resolve(new Response(JSON.stringify({ code: 0, data: { ver: 'B' } }), { status: 200 }))
+    })
+  }
+
+  const observer = createQueryObserver('/admin/demands', { ttlMs: 30_000, tags: ['demands'] })
+  const pA = observer.refetch().catch((e) => e)
+  await new Promise((r) => setTimeout(r, 10))
+
+  // Invalidate while A is in-flight
+  invalidateQueryTags(['demands'])
+
+  // Start B: must NOT reuse A's promise (callCount becomes 2)
+  const pB = observer.refetch()
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(callCount, 2, 'B must not reuse invalidated A flight')
+
+  // B finishes first, A finishes last
+  resolveB()
+  const resB = await pB
+  assert.equal(resB.ver, 'B')
+  assert.equal(observer.data.value.ver, 'B')
+
+  resolveA()
+  await pA
+  assert.equal(observer.data.value.ver, 'B', 'late A must not overwrite B in observer')
+  assert.equal(observer.error.value, null, 'stale A must not set observer error')
+
+  // Verify A finally did not delete B's flight when B is still in flight
+  callCount = 0
+  let resolveA2
+  let resolveB2
+  globalThis.fetch = async () => {
+    callCount += 1
+    if (callCount === 1) {
+      return await new Promise((resolve) => {
+        resolveA2 = () => resolve(new Response(JSON.stringify({ code: 0, data: { ver: 'A2' } }), { status: 200 }))
+      })
+    }
+    return await new Promise((resolve) => {
+      resolveB2 = () => resolve(new Response(JSON.stringify({ code: 0, data: { ver: 'B2' } }), { status: 200 }))
+    })
+  }
+
+  const pA2 = fetchCachedQuery('/admin/demands', { ttlMs: 30_000, tags: ['demands'], force: true }).catch((e) => e)
+  await new Promise((r) => setTimeout(r, 5))
+  invalidateQueryTags(['demands'])
+  const pB2 = fetchCachedQuery('/admin/demands', { ttlMs: 30_000, tags: ['demands'] })
+  await new Promise((r) => setTimeout(r, 5))
+  assert.equal(getQueryCacheStats().inflight, 1)
+  resolveA2()
+  await pA2
+  // B2's flight must STILL be in inflightQueries until B2 resolves!
+  assert.equal(getQueryCacheStats().inflight, 1)
+  resolveB2()
+  const resB2 = await pB2
+  assert.equal(resB2.ver, 'B2')
+  assert.equal(getQueryCacheStats().inflight, 0)
+
+  observer.unsubscribe()
+  clearQueryCache()
+})
+
+test('P9-R2: clearQueryCache, session/authz reset, shared consumer abort, MAX_INFLIGHT fallback, and disposed observer', async () => {
+  clearQueryCache()
+  saveSession('tok-shared', { id: 21, userNo: 'U21' }, 'ref-21')
+
+  // 1. Shared flight with 2 consumers: consumer 1 aborts, consumer 2 still gets data
+  let resolveShared
+  globalThis.fetch = async () =>
+    await new Promise((resolve) => {
+      resolveShared = () => resolve(new Response(JSON.stringify({ code: 0, data: { shared: true } }), { status: 200 }))
+    })
+
+  const ac1 = new AbortController()
+  const ac2 = new AbortController()
+  const c1 = fetchCachedQuery('/admin/institutions', { signal: ac1.signal, tags: ['institutions'] }).catch((e) => e)
+  const c2 = fetchCachedQuery('/admin/institutions', { signal: ac2.signal, tags: ['institutions'] })
+  await new Promise((r) => setTimeout(r, 5))
+  ac1.abort()
+  const err1 = await c1
+  assert.equal(err1.name, 'AbortError')
+  resolveShared()
+  const ok2 = await c2
+  assert.equal(ok2.shared, true)
+
+  // 2. Active observer resets on session clear and ignores late response
+  const obs = createQueryObserver('/admin/institutions', { ttlMs: 30_000, tags: ['institutions'] })
+  await obs.refetch()
+  assert.equal(obs.data.value.shared, true)
+
+  let resolveLate
+  globalThis.fetch = async () =>
+    await new Promise((resolve) => {
+      resolveLate = () => resolve(new Response(JSON.stringify({ code: 0, data: { leaked: true } }), { status: 200 }))
+    })
+  const lateP = obs.refetch({ force: true }).catch((e) => e)
+  await new Promise((r) => setTimeout(r, 5))
+  window.dispatchEvent(new CustomEvent('nanshan-admin-session-cleared'))
+  assert.equal(obs.data.value, null, 'active observer data must reset immediately on session clear')
+  resolveLate()
+  await lateP
+  assert.equal(obs.data.value, null, 'late response after session clear must not write back to observer')
+
+  // 3. Disposed observer ignores late response
+  saveSession('tok-shared-2', { id: 22, userNo: 'U22' }, 'ref-22')
+  const obs2 = createQueryObserver('/admin/users', { ttlMs: 30_000, tags: ['users'] })
+  let resolveObs2
+  globalThis.fetch = async () =>
+    await new Promise((resolve) => {
+      resolveObs2 = () => resolve(new Response(JSON.stringify({ code: 0, data: { afterDispose: true } }), { status: 200 }))
+    })
+  const pObs2 = obs2.refetch().catch((e) => e)
+  await new Promise((r) => setTimeout(r, 5))
+  obs2.unsubscribe()
+  resolveObs2()
+  await pObs2
+  assert.equal(obs2.data.value, null)
+
+  // 4. MAX_INFLIGHT fallback path still rejects stale response after invalidation
+  clearQueryCache()
+  const resolvers = []
+  globalThis.fetch = async () =>
+    await new Promise((resolve) => {
+      resolvers.push((val) => resolve(new Response(JSON.stringify({ code: 0, data: { val } }), { status: 200 })))
+    })
+  const fillers = []
+  for (let i = 0; i < 25; i += 1) {
+    fillers.push(fetchCachedQuery(`/admin/fill-${i}`, { tags: ['fill'] }).catch((e) => e))
+  }
+  await new Promise((r) => setTimeout(r, 10))
+  // 25th request used MAX_INFLIGHT fallback; now invalidate all
+  invalidateQueryTags(['fill', '/admin/fill-24'])
+  resolvers.forEach((r, idx) => r(idx))
+  const results = await Promise.all(fillers)
+  assert.equal(isStaleQueryError(results[24]), true, 'MAX_INFLIGHT fallback must also reject stale response')
   clearQueryCache()
 })

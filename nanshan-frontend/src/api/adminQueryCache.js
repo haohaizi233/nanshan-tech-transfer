@@ -14,7 +14,21 @@ const subscribers = new Map()
 const tagGenerations = new Map()
 
 let cacheGeneration = 1
+let nextFlightId = 0
 let totalBytes = 0
+
+export class StaleQueryError extends Error {
+  constructor(message = '查询结果已过期') {
+    super(message)
+    this.name = 'StaleQueryError'
+    this.code = 'STALE_QUERY'
+    this.isStaleQuery = true
+  }
+}
+
+export function isStaleQueryError(err) {
+  return Boolean(err && (err.isStaleQuery || err.code === 'STALE_QUERY' || err.name === 'StaleQueryError'))
+}
 
 function stableSerializeParams(params) {
   if (!params || typeof params !== 'object') return ''
@@ -84,6 +98,29 @@ function areTagGenerationsValid(snapshot) {
   return true
 }
 
+function captureValidityMeta(tags) {
+  return {
+    startCacheGen: cacheGeneration,
+    startSessionGen: getSessionGeneration(),
+    startAuthzEpoch: authorizationEpoch.value,
+    startIdentity: getSessionIdentity() || 'anon',
+    startTagGens: captureTagGenerations(tags),
+  }
+}
+
+function isFlightStillValid(meta) {
+  if (!meta) return false
+  const currentIdentity = getSessionIdentity() || 'anon'
+  return (
+    meta.startCacheGen === cacheGeneration &&
+    meta.startSessionGen === getSessionGeneration() &&
+    meta.startAuthzEpoch === authorizationEpoch.value &&
+    meta.startIdentity === currentIdentity &&
+    Boolean(getToken() || meta.startIdentity === 'anon') &&
+    areTagGenerationsValid(meta.startTagGens)
+  )
+}
+
 function notifySubscribers(key, event) {
   const subs = subscribers.get(key)
   if (!subs || subs.size === 0) return
@@ -94,6 +131,69 @@ function notifySubscribers(key, event) {
       // 订阅回调异常不影响其他订阅者
     }
   }
+}
+
+function notifyAllSubscribers(event) {
+  for (const subs of subscribers.values()) {
+    for (const fn of [...subs]) {
+      try {
+        fn(event)
+      } catch {
+        // ignore subscriber errors
+      }
+    }
+  }
+}
+
+function makeAbortError() {
+  const err = new Error('The operation was aborted.')
+  err.name = 'AbortError'
+  return err
+}
+
+function attachConsumerSignal(flight, consumerSignal) {
+  flight.consumers += 1
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    flight.consumers = Math.max(0, flight.consumers - 1)
+    if (flight.consumers === 0 && flight.abortController) {
+      flight.abortController.abort()
+    }
+  }
+
+  if (!consumerSignal) {
+    return flight.promise.finally(release)
+  }
+  if (consumerSignal.aborted) {
+    release()
+    return Promise.reject(makeAbortError())
+  }
+
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      cleanup()
+      release()
+      reject(makeAbortError())
+    }
+    const cleanup = () => {
+      consumerSignal.removeEventListener('abort', onAbort)
+    }
+    consumerSignal.addEventListener('abort', onAbort, { once: true })
+    flight.promise.then(
+      (res) => {
+        cleanup()
+        release()
+        resolve(res)
+      },
+      (err) => {
+        cleanup()
+        release()
+        reject(err)
+      }
+    )
+  })
 }
 
 export async function fetchCachedQuery(
@@ -117,55 +217,74 @@ export async function fetchCachedQuery(
   const effectiveHardTtl = hardTtlMs ?? Math.max(ttlMs * 5, 120_000)
 
   const revalidate = () => {
-    const flight = inflightQueries.get(key)
-    if (flight) return flight
-    if (inflightQueries.size >= MAX_INFLIGHT) {
-      return api(path, { params, signal, skipErrorToast })
+    if (signal?.aborted) {
+      return Promise.reject(makeAbortError())
     }
-    const startCacheGen = cacheGeneration
-    const startSessionGen = getSessionGeneration()
-    const startAuthzEpoch = authorizationEpoch.value
-    const startIdentity = getSessionIdentity()
-    const startTagGens = captureTagGenerations(normalizedTags)
+    const existingFlight = inflightQueries.get(key)
+    if (existingFlight) {
+      if (isFlightStillValid(existingFlight.meta)) {
+        return attachConsumerSignal(existingFlight, signal)
+      }
+      inflightQueries.delete(key)
+    }
 
-    const promise = api(path, { params, signal, skipErrorToast })
-      .then((data) => {
-        const stillValid =
-          startCacheGen === cacheGeneration &&
-          startSessionGen === getSessionGeneration() &&
-          startAuthzEpoch === authorizationEpoch.value &&
-          startIdentity === getSessionIdentity() &&
-          Boolean(getToken() || startIdentity === 'anon') &&
-          areTagGenerationsValid(startTagGens)
-
-        if (stillValid) {
-          const doneAt = Date.now()
-          const entry = {
-            data,
-            tags: normalizedTags,
-            fetchedAt: doneAt,
-            expiresAt: doneAt + Math.max(0, ttlMs),
-            hardExpiresAt: doneAt + Math.max(ttlMs, effectiveHardTtl),
-            path,
-          }
-          touchEntry(key, entry)
-          notifySubscribers(key, { type: 'data', data, updatedAt: doneAt })
+    const meta = captureValidityMeta(normalizedTags)
+    if (inflightQueries.size >= MAX_INFLIGHT) {
+      return api(path, { params, signal, skipErrorToast }).then((data) => {
+        if (!isFlightStillValid(meta)) {
+          throw new StaleQueryError('exceeded max inflight and invalidated')
         }
         return data
       })
+    }
+
+    const flightId = ++nextFlightId
+    const ac = typeof AbortController === 'function' ? new AbortController() : null
+    const flightRecord = {
+      flightId,
+      key,
+      tags: normalizedTags,
+      path,
+      meta,
+      consumers: 0,
+      abortController: ac,
+      promise: null,
+    }
+
+    const promise = api(path, { params, signal: ac?.signal, skipErrorToast })
+      .then((data) => {
+        if (!isFlightStillValid(meta)) {
+          throw new StaleQueryError('query invalidated before completion')
+        }
+        const doneAt = Date.now()
+        const entry = {
+          data,
+          tags: normalizedTags,
+          fetchedAt: doneAt,
+          expiresAt: doneAt + Math.max(0, ttlMs),
+          hardExpiresAt: doneAt + Math.max(ttlMs, effectiveHardTtl),
+          path,
+        }
+        touchEntry(key, entry)
+        notifySubscribers(key, { type: 'data', data, updatedAt: doneAt })
+        return data
+      })
       .catch((err) => {
-        if (err?.name !== 'AbortError' && startCacheGen === cacheGeneration && startSessionGen === getSessionGeneration()) {
+        if (err?.name !== 'AbortError' && !isStaleQueryError(err) && isFlightStillValid(meta)) {
           notifySubscribers(key, { type: 'error', error: err })
         }
         throw err
       })
       .finally(() => {
-        if (inflightQueries.get(key) === promise) {
+        const cur = inflightQueries.get(key)
+        if (cur && cur.flightId === flightId) {
           inflightQueries.delete(key)
         }
       })
-    inflightQueries.set(key, promise)
-    return promise
+
+    flightRecord.promise = promise
+    inflightQueries.set(key, flightRecord)
+    return attachConsumerSignal(flightRecord, signal)
   }
 
   if (!force && existing) {
@@ -214,7 +333,15 @@ export function createQueryObserver(
     if (!subscribers.has(currentKey)) subscribers.set(currentKey, new Set())
     const handler = (evt) => {
       if (disposed) return
-      if (evt.type === 'data') {
+      if (evt.type === 'reset') {
+        fetchSeq += 1
+        data.value = null
+        error.value = null
+        loading.value = false
+        refreshing.value = false
+        updatedAt.value = 0
+        isStale.value = true
+      } else if (evt.type === 'data') {
         data.value = evt.data
         updatedAt.value = evt.updatedAt || Date.now()
         isStale.value = false
@@ -248,6 +375,7 @@ export function createQueryObserver(
     const key = buildQueryCacheKey(path, activeParams, extra)
     if (key !== currentKey) bindKey(key)
 
+    const validitySnap = captureValidityMeta(normalizedTags)
     const existing = queryCache.get(key)
     const now = Date.now()
     const hasUsableStale = !force && existing && now < existing.hardExpiresAt
@@ -276,13 +404,18 @@ export function createQueryObserver(
         skipErrorToast,
         extra,
       })
-      if (disposed || seq !== fetchSeq) return res
+      if (disposed || seq !== fetchSeq || !isFlightStillValid(validitySnap)) {
+        return null
+      }
       data.value = res
       updatedAt.value = Date.now()
       isStale.value = false
       return res
     } catch (err) {
-      if (!disposed && seq === fetchSeq) {
+      if (isStaleQueryError(err) || err?.name === 'AbortError') {
+        return null
+      }
+      if (!disposed && seq === fetchSeq && isFlightStillValid(validitySnap)) {
         error.value = err
         if (!hasUsableStale) {
           data.value = null
@@ -303,6 +436,7 @@ export function createQueryObserver(
 
   function unsubscribe() {
     disposed = true
+    fetchSeq += 1
     if (currentUnsub) {
       currentUnsub()
       currentUnsub = null
@@ -340,14 +474,23 @@ export function invalidateQueryTags(tags) {
       notifySubscribers(key, { type: 'invalidated' })
     }
   }
+  // 隔离匹配的在途请求，避免后续请求加入已失效的 Promise
+  for (const [key, flight] of inflightQueries.entries()) {
+    if (flight.tags.some((t) => tagSet.has(t)) || tagSet.has(flight.path)) {
+      inflightQueries.delete(key)
+    }
+  }
   dispatchCacheInvalidated([...tagSet])
 }
 
-export function clearQueryCache() {
+export function clearQueryCache({ resetObservers = false } = {}) {
   cacheGeneration += 1
   queryCache.clear()
   inflightQueries.clear()
   totalBytes = 0
+  if (resetObservers) {
+    notifyAllSubscribers({ type: 'reset' })
+  }
 }
 
 export function getQueryCacheStats() {
@@ -361,8 +504,9 @@ export function getQueryCacheStats() {
 }
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('nanshan-admin-session-cleared', clearQueryCache)
-  window.addEventListener('nanshan-admin-session-changed', clearQueryCache)
-  window.addEventListener('nanshan-admin-authz-changed', clearQueryCache)
-  window.addEventListener('nanshan-admin-permissions-denied', clearQueryCache)
+  const resetCacheAndObservers = () => clearQueryCache({ resetObservers: true })
+  window.addEventListener('nanshan-admin-session-cleared', resetCacheAndObservers)
+  window.addEventListener('nanshan-admin-session-changed', resetCacheAndObservers)
+  window.addEventListener('nanshan-admin-authz-changed', resetCacheAndObservers)
+  window.addEventListener('nanshan-admin-permissions-denied', resetCacheAndObservers)
 }

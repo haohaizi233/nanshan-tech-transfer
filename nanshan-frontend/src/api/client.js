@@ -270,7 +270,15 @@ let lastToastMessage = ''
 let lastToastAt = 0
 function notifyError(error) {
   if (!error) return
-  if (error.name === 'AbortError' || error.name === 'TimeoutError') return
+  if (
+    error.name === 'AbortError' ||
+    error.name === 'TimeoutError' ||
+    error.name === 'StaleQueryError' ||
+    error.code === 'STALE_QUERY' ||
+    error.code === 'STALE_SESSION'
+  ) {
+    return
+  }
   const message = friendlyMessageForStatus(error.status, error)
   if (!message) return
   const now = Date.now()
