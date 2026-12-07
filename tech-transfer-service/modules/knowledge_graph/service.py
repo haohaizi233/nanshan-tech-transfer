@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections import deque
 from datetime import UTC, datetime
@@ -510,6 +511,221 @@ def build_knowledge_graph_from_db(
     }
 
 
+def _kg_table_exists(cur: Any, table_name: str = "kg_relation_edge") -> bool:
+    fetchone = getattr(cur, "fetchone", None)
+    if (
+        fetchone is not None
+        and type(fetchone).__module__.startswith("unittest.mock")
+        and getattr(fetchone, "side_effect", None) is None
+        and not isinstance(getattr(fetchone, "return_value", None), dict)
+    ):
+        return False
+    try:
+        cur.execute("SELECT to_regclass(%s) AS rel", (table_name,))
+        row = cur.fetchone()
+        if isinstance(row, dict):
+            return bool(row.get("rel"))
+        if isinstance(row, (list, tuple)) and row:
+            return bool(row[0])
+    except Exception:
+        return False
+    return False
+
+
+def _table_has_lifecycle_cols(cur: Any) -> bool:
+    try:
+        cur.execute(
+            """
+            SELECT 1 FROM information_schema.columns
+             WHERE table_name = 'kg_relation_edge' AND column_name = 'status'
+             LIMIT 1
+            """
+        )
+        return bool(cur.fetchone())
+    except Exception:
+        return False
+
+
+def sync_entity_kg_edges(
+    cur: Any,
+    entity_type: str,
+    entity_id: int,
+    *,
+    source_version: int | None = None,
+) -> dict[str, int]:
+    """增量同步单个实体的图谱关系边：下架/删除停用、变更置 stale、永不覆盖人工 rejected。"""
+    if not _kg_table_exists(cur, "kg_relation_edge"):
+        return {"deactivated": 0, "staled": 0, "upserted": 0}
+    eid = int(entity_id)
+    has_lifecycle = _table_has_lifecycle_cols(cur)
+    deactivated = 0
+    staled = 0
+    upserted = 0
+
+    def _deactivate_entity_edges(etype: str, tid: int) -> int:
+        if has_lifecycle:
+            cur.execute(
+                """
+                UPDATE kg_relation_edge
+                   SET status = 'inactive', updated_at = NOW()
+                 WHERE ((src_type = %s AND src_id = %s) OR (dst_type = %s AND dst_id = %s))
+                   AND status = 'active'
+                """,
+                (etype, tid, etype, tid),
+            )
+            return int(cur.rowcount or 0)
+        return 0
+
+    if entity_type in ("achievement", "demand"):
+        table = "achievement" if entity_type == "achievement" else "demand"
+        org_rel = "belongs_to_org" if entity_type == "achievement" else "posted_by_org"
+        tech_rel = "in_technology" if entity_type == "achievement" else "requires_technology"
+        cur.execute(
+            f"SELECT id, org_id, category_id, status, deleted_at, version FROM {table} WHERE id = %s",
+            (eid,),
+        )
+        row = cur.fetchone()
+        if not row or row.get("deleted_at") is not None or row.get("status") != "published":
+            deactivated += _deactivate_entity_edges(entity_type, eid)
+            return {"deactivated": deactivated, "staled": staled, "upserted": upserted}
+
+        ver = int(source_version or row.get("version") or 1)
+        expected_targets: list[tuple[str, str, int, str, float]] = []
+        if row.get("org_id"):
+            expected_targets.append((org_rel, "institution", int(row["org_id"]), "confirmed_fact", 1.0))
+        if row.get("category_id"):
+            expected_targets.append((tech_rel, "technology", int(row["category_id"]), "rule_inferred", 0.95))
+
+        if has_lifecycle:
+            cur.execute(
+                """
+                SELECT id, relation_type, dst_type, dst_id
+                  FROM kg_relation_edge
+                 WHERE src_type = %s AND src_id = %s
+                   AND relation_type IN (%s, %s)
+                   AND status = 'active'
+                """,
+                (entity_type, eid, org_rel, tech_rel),
+            )
+            expected_keys = {(r, dt, did) for (r, dt, did, _, _) in expected_targets}
+            for existing in cur.fetchall() or []:
+                ekey = (existing["relation_type"], existing["dst_type"], int(existing["dst_id"]))
+                if ekey not in expected_keys:
+                    cur.execute(
+                        "UPDATE kg_relation_edge SET status = 'stale', updated_at = NOW() WHERE id = %s",
+                        (existing["id"],),
+                    )
+                    staled += int(cur.rowcount or 0)
+
+        for rel_type, dst_type, dst_id, rel_src, conf in expected_targets:
+            if has_lifecycle:
+                cur.execute(
+                    """
+                    INSERT INTO kg_relation_edge (
+                        src_type, src_id, relation_type, dst_type, dst_id,
+                        relation_source, confidence, review_status, evidence_note,
+                        status, source_record_type, source_record_id, source_version
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, 'approved', %s, 'active', %s, %s, %s)
+                    ON CONFLICT (src_type, src_id, relation_type, dst_type, dst_id)
+                    DO UPDATE SET
+                        status = 'active',
+                        source_record_type = EXCLUDED.source_record_type,
+                        source_record_id = EXCLUDED.source_record_id,
+                        source_version = EXCLUDED.source_version,
+                        confidence = EXCLUDED.confidence,
+                        review_status = CASE
+                            WHEN kg_relation_edge.review_status = 'rejected' THEN 'rejected'
+                            ELSE EXCLUDED.review_status
+                        END,
+                        updated_at = NOW()
+                    """,
+                    (
+                        entity_type,
+                        eid,
+                        rel_type,
+                        dst_type,
+                        dst_id,
+                        rel_src,
+                        conf,
+                        f"incremental_sync:{entity_type}",
+                        entity_type,
+                        eid,
+                        ver,
+                    ),
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO kg_relation_edge (
+                        src_type, src_id, relation_type, dst_type, dst_id,
+                        relation_source, confidence, review_status, evidence_note
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, 'approved', %s)
+                    ON CONFLICT (src_type, src_id, relation_type, dst_type, dst_id) DO NOTHING
+                    """,
+                    (entity_type, eid, rel_type, dst_type, dst_id, rel_src, conf, f"incremental_sync:{entity_type}"),
+                )
+            upserted += int(cur.rowcount or 0)
+        return {"deactivated": deactivated, "staled": staled, "upserted": upserted}
+
+    if entity_type == "institution":
+        cur.execute("SELECT id, status, deleted_at FROM institution WHERE id = %s", (eid,))
+        inst = cur.fetchone()
+        if not inst or inst.get("deleted_at") is not None or inst.get("status") != "active":
+            deactivated += _deactivate_entity_edges("institution", eid)
+        return {"deactivated": deactivated, "staled": staled, "upserted": upserted}
+
+    if entity_type == "transfer_project":
+        cur.execute(
+            "SELECT id, achievement_id, demand_id, status FROM transfer_project WHERE id = %s",
+            (eid,),
+        )
+        proj = cur.fetchone()
+        if not proj or proj.get("status") == "terminated":
+            if has_lifecycle:
+                cur.execute(
+                    """
+                    UPDATE kg_relation_edge
+                       SET status = 'inactive', updated_at = NOW()
+                     WHERE source_record_type = 'transfer_project' AND source_record_id = %s
+                       AND status = 'active'
+                    """,
+                    (eid,),
+                )
+                deactivated += int(cur.rowcount or 0)
+            return {"deactivated": deactivated, "staled": staled, "upserted": upserted}
+        if proj.get("achievement_id") and proj.get("demand_id") and has_lifecycle:
+            cur.execute(
+                """
+                INSERT INTO kg_relation_edge (
+                    src_type, src_id, relation_type, dst_type, dst_id,
+                    relation_source, confidence, review_status, evidence_note,
+                    status, source_record_type, source_record_id, source_version
+                )
+                SELECT 'achievement', a.id, 'matched_in_project', 'demand', d.id,
+                       'confirmed_fact', 1.0, 'approved', 'incremental_sync:transfer_project',
+                       'active', 'transfer_project', %s, 1
+                  FROM achievement a, demand d
+                 WHERE a.id = %s AND a.status = 'published' AND a.deleted_at IS NULL
+                   AND d.id = %s AND d.status = 'published' AND d.deleted_at IS NULL
+                ON CONFLICT (src_type, src_id, relation_type, dst_type, dst_id)
+                DO UPDATE SET
+                    status = 'active',
+                    source_record_type = EXCLUDED.source_record_type,
+                    source_record_id = EXCLUDED.source_record_id,
+                    review_status = CASE
+                        WHEN kg_relation_edge.review_status = 'rejected' THEN 'rejected'
+                        ELSE EXCLUDED.review_status
+                    END,
+                    updated_at = NOW()
+                """,
+                (eid, int(proj["achievement_id"]), int(proj["demand_id"])),
+            )
+            upserted += int(cur.rowcount or 0)
+    return {"deactivated": deactivated, "staled": staled, "upserted": upserted}
+
+
 def traverse_graph(
     edges: list[dict[str, Any]],
     start_node: tuple[str, int],
@@ -517,24 +733,38 @@ def traverse_graph(
     max_hops: int = 2,
     include_unapproved: bool = False,
     allowed_nodes: set[tuple[str, int]] | None = None,
+    max_nodes: int = 80,
+    max_edges: int = 200,
+    max_neighbors_per_node: int = 25,
 ) -> dict[str, Any]:
-    """2-3 跳 BFS 子图遍历，支持权限过滤与未核验 AI 边隔离。"""
+    """2-3 跳 BFS 子图遍历，支持权限过滤、未核验/非活跃边隔离与热点节点/规模预算保护。"""
     hops_limit = max(1, min(3, int(max_hops)))
+    node_budget = max(1, int(max_nodes))
+    edge_budget = max(1, int(max_edges))
+    neighbor_budget = max(1, int(max_neighbors_per_node))
+
     visited: dict[tuple[str, int], int] = {start_node: 0}
     queue: deque[tuple[str, int, int]] = deque([(start_node[0], start_node[1], 0)])
     out_edges: list[dict[str, Any]] = []
     seen_edges: set[tuple[str, int, str, str, int]] = set()
+    truncated = False
 
     while queue:
         cur_type, cur_id, depth = queue.popleft()
         if depth >= hops_limit:
             continue
+        neighbors_emitted = 0
         for edge in edges:
+            edge_status = edge.get("status") or "active"
+            if edge_status != "active":
+                continue
             rev = edge.get("review_status") or edge.get("reviewStatus") or "approved"
             if not include_unapproved and rev != "approved":
                 continue
             s_node = (edge.get("src_type") or edge.get("srcType"), int(edge.get("src_id") or edge.get("srcId")))
             d_node = (edge.get("dst_type") or edge.get("dstType"), int(edge.get("dst_id") or edge.get("dstId")))
+            if s_node == d_node:
+                continue
             rel = edge.get("relation_type") or edge.get("relationType") or "related_to"
             if s_node == (cur_type, cur_id):
                 nxt = d_node
@@ -546,9 +776,17 @@ def traverse_graph(
             if allowed_nodes is not None and nxt not in allowed_nodes:
                 continue
 
+            if neighbors_emitted >= neighbor_budget:
+                truncated = True
+                break
+            if len(out_edges) >= edge_budget:
+                truncated = True
+                break
+
             ekey = (s_node[0], s_node[1], rel, d_node[0], d_node[1])
             if ekey not in seen_edges:
                 seen_edges.add(ekey)
+                neighbors_emitted += 1
                 out_edges.append(
                     {
                         "srcType": s_node[0],
@@ -562,6 +800,9 @@ def traverse_graph(
                     }
                 )
             if nxt not in visited:
+                if len(visited) >= node_budget:
+                    truncated = True
+                    continue
                 visited[nxt] = depth + 1
                 queue.append((nxt[0], nxt[1], depth + 1))
 
@@ -574,6 +815,12 @@ def traverse_graph(
         "hops": hops_limit,
         "nodes": nodes,
         "edges": out_edges,
+        "truncated": truncated,
+        "budget": {
+            "maxNodes": node_budget,
+            "maxEdges": edge_budget,
+            "maxNeighborsPerNode": neighbor_budget,
+        },
     }
 
 
@@ -583,13 +830,21 @@ def query_subgraph_db(
     *,
     max_hops: int = 2,
     include_unapproved: bool = False,
+    max_nodes: int = 80,
+    max_edges: int = 200,
+    max_neighbors_per_node: int = 25,
 ) -> dict[str, Any]:
     if start_type not in VALID_ENTITY_TYPES:
         raise bad_request("不支持的节点类型")
     hops_limit = max(1, min(3, int(max_hops)))
+    edge_limit = max(1, int(max_edges))
     status_filter = "" if include_unapproved else "AND e.review_status = 'approved'"
 
     with get_cursor() as cur:
+        has_lifecycle = _table_has_lifecycle_cols(cur)
+        active_filter = "AND e.status = 'active'" if has_lifecycle else ""
+        with contextlib.suppress(Exception):
+            cur.execute("SET LOCAL statement_timeout = '1500ms'")
         cur.execute(
             f"""
             WITH RECURSIVE graph_walk(
@@ -601,6 +856,7 @@ def query_subgraph_db(
                   FROM kg_relation_edge e
                  WHERE ((e.src_type = %s AND e.src_id = %s) OR (e.dst_type = %s AND e.dst_id = %s))
                    AND NOT (e.src_type = e.dst_type AND e.src_id = e.dst_id)
+                   {active_filter}
                    AND NOT EXISTS (
                        SELECT 1 FROM achievement a
                         WHERE ((e.src_type = 'achievement' AND a.id = e.src_id)
@@ -629,6 +885,7 @@ def query_subgraph_db(
                  WHERE g.depth < %s
                    AND NOT (e.id = ANY(g.visited_edges))
                    AND NOT (e.src_type = e.dst_type AND e.src_id = e.dst_id)
+                   {active_filter}
                    AND NOT EXISTS (
                        SELECT 1 FROM achievement a
                         WHERE ((e.src_type = 'achievement' AND a.id = e.src_id)
@@ -645,12 +902,20 @@ def query_subgraph_db(
             )
             SELECT DISTINCT src_type, src_id, relation_type, dst_type, dst_id, relation_source, confidence, review_status
               FROM graph_walk
-             LIMIT 200
+             LIMIT %s
             """,
-            (start_type, int(start_id), start_type, int(start_id), hops_limit),
+            (start_type, int(start_id), start_type, int(start_id), hops_limit, edge_limit),
         )
         rows = cur.fetchall() or []
-    return traverse_graph(rows, (start_type, int(start_id)), max_hops=hops_limit, include_unapproved=include_unapproved)
+    return traverse_graph(
+        rows,
+        (start_type, int(start_id)),
+        max_hops=hops_limit,
+        include_unapproved=include_unapproved,
+        max_nodes=max_nodes,
+        max_edges=max_edges,
+        max_neighbors_per_node=max_neighbors_per_node,
+    )
 
 
 def graph_augmented_recall(

@@ -1057,6 +1057,9 @@ def update_project_status(
                 target_path="/admin/transfer-workbench",
                 event_key=f"transfer_project.status:{project_id}:{to_status}",
             )
+        from modules.knowledge_graph.service import sync_entity_kg_edges
+
+        sync_entity_kg_edges(cur, "transfer_project", int(project_id))
     return _format_project(updated)
 
 

@@ -332,6 +332,9 @@ def review_achievement(admin_user: dict, ach_id: int, body: dict, request_id=Non
                 org_id=row.get("org_id"),
                 actor_user_id=row.get("owner_user_id") or admin_user.get("userId"),
             )
+            from modules.knowledge_graph.service import sync_entity_kg_edges
+
+            sync_entity_kg_edges(cur, "achievement", ach_id)
 
     return {"status": to_status}
 
@@ -417,6 +420,9 @@ def review_demand(admin_user: dict, demand_id: int, body: dict, request_id=None)
                 org_id=row.get("org_id"),
                 actor_user_id=row.get("owner_user_id") or admin_user.get("userId"),
             )
+            from modules.knowledge_graph.service import sync_entity_kg_edges
+
+            sync_entity_kg_edges(cur, "demand", demand_id)
 
     return {"status": to_status}
 
@@ -502,6 +508,9 @@ def offline_achievement_admin(scope: dict, ach_id: int, body: dict, request_id=N
             request_id=request_id,
             cur=cur,
         )
+        from modules.knowledge_graph.service import sync_entity_kg_edges
+
+        sync_entity_kg_edges(cur, "achievement", ach_id)
 
     return {"status": "offline"}
 
@@ -569,6 +578,9 @@ def close_demand_admin(scope: dict, demand_id: int, body: dict, request_id=None)
             request_id=request_id,
             cur=cur,
         )
+        from modules.knowledge_graph.service import sync_entity_kg_edges
+
+        sync_entity_kg_edges(cur, "demand", demand_id)
 
     return {"status": "closed"}
 
@@ -605,6 +617,9 @@ def soft_delete_achievement_admin(scope: dict, ach_id: int, request_id=None) -> 
             request_id=request_id,
             cur=cur,
         )
+        from modules.knowledge_graph.service import sync_entity_kg_edges
+
+        sync_entity_kg_edges(cur, "achievement", ach_id)
     return {"id": ach_id, "deleted": True}
 
 
@@ -634,6 +649,9 @@ def soft_delete_demand_admin(scope: dict, demand_id: int, request_id=None) -> di
             request_id=request_id,
             cur=cur,
         )
+        from modules.knowledge_graph.service import sync_entity_kg_edges
+
+        sync_entity_kg_edges(cur, "demand", demand_id)
     return {"id": demand_id, "deleted": True}
 
 

@@ -742,6 +742,9 @@ def update_demand(user_id: int, user_no: str, demand_id: int, body: dict, reques
             request_id=request_id,
             cur=cur,
         )
+        from modules.knowledge_graph.service import sync_entity_kg_edges
+
+        sync_entity_kg_edges(cur, "demand", demand_id)
 
     return get_demand_detail(demand_id, user_id)
 
@@ -805,6 +808,9 @@ def _transition(
             request_id=request_id,
             cur=cur,
         )
+        from modules.knowledge_graph.service import sync_entity_kg_edges
+
+        sync_entity_kg_edges(cur, "demand", demand_id)
 
     return {"status": rule["to"]}
 

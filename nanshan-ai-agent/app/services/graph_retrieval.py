@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 from app.services.retrieval_diagnostics import (
@@ -19,6 +20,9 @@ def query_graph_augmented_recall(
     seed_ids: list[int],
     max_hops: int = 2,
     limit: int = 10,
+    max_edges: int = 200,
+    max_neighbors_per_node: int = 25,
+    statement_timeout_ms: int = 1500,
 ) -> tuple[list[dict[str, Any]], bool]:
     """沿 v_ai_public_kg_edge（或 review_status='approved' 边表）做有界多跳召回；权限异常必须显式抛出。"""
     clean_seeds = sorted({int(x) for x in (seed_ids or []) if int(x) > 0})[:20]
@@ -49,10 +53,15 @@ def query_graph_augmented_recall(
         return [], False
 
     edge_source = "v_ai_public_kg_edge" if has_view else "kg_relation_edge"
+    active_filter = "" if has_view else "AND e.status = 'active'"
     hops = max(1, min(3, int(max_hops)))
+    edge_budget = max(1, min(500, int(max_edges)))
+    result_limit = max(1, min(int(limit) * 2, int(max_neighbors_per_node) * 2, edge_budget))
     seed_set = set(clean_seeds)
 
     try:
+        with contextlib.suppress(Exception):
+            cur.execute(f"SET LOCAL statement_timeout = '{max(100, int(statement_timeout_ms))}ms'")
         cur.execute(
             f"""
             WITH RECURSIVE seeds AS (
@@ -80,8 +89,10 @@ def query_graph_augmented_recall(
                     )
                  WHERE g.depth < %s
                    AND e.review_status = 'approved'
+                   {active_filter}
                    AND NOT (e.src_type = e.dst_type AND e.src_id = e.dst_id)
                    AND NOT (e.id = ANY(g.visited_edges))
+                   AND cardinality(g.visited_edges) < %s
             )
             SELECT node_id AS entity_id, MIN(depth) AS min_hop, COUNT(*) AS path_count
               FROM graph_walk
@@ -91,7 +102,7 @@ def query_graph_augmented_recall(
              ORDER BY MIN(depth) ASC, COUNT(*) DESC, node_id ASC
              LIMIT %s
             """,
-            (clean_seeds, entity_type, hops, entity_type, max(1, int(limit) * 2)),
+            (clean_seeds, entity_type, hops, edge_budget, entity_type, result_limit),
         )
     except Exception as exc:
         code = classify_db_error(exc)

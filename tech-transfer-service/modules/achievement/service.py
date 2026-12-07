@@ -939,6 +939,9 @@ def update_achievement(user_id: int, user_no: str, ach_id: int, body: dict, requ
             request_id=request_id,
             cur=cur,
         )
+        from modules.knowledge_graph.service import sync_entity_kg_edges
+
+        sync_entity_kg_edges(cur, "achievement", ach_id)
 
     return _owner_detail_public(ach_id, user_id)
 
@@ -994,6 +997,9 @@ def _transition(
             request_id=request_id,
             cur=cur,
         )
+        from modules.knowledge_graph.service import sync_entity_kg_edges
+
+        sync_entity_kg_edges(cur, "achievement", ach_id)
 
     return {"status": rule["to"]}
 
