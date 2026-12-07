@@ -1,6 +1,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import AdminPageHeading from '../../components/layout/AdminPageHeading.vue'
+import { api } from '../../api/client'
+import { createTransferLead as createTransferLeadApi } from '../../api/typedContracts'
 import GraphCanvas from '../../components/knowledge-graph/GraphCanvas.vue'
 import GraphToolbar from '../../components/knowledge-graph/GraphToolbar.vue'
 import GraphLegend from '../../components/knowledge-graph/GraphLegend.vue'
@@ -29,6 +32,7 @@ import { adaptSubgraphToG6, mergeSubgraphs } from '../../utils/knowledge-graph/g
 import { getRelationLabel } from '../../utils/knowledge-graph/graphConstants'
 
 const activeTab = ref('explore')
+const router = useRouter()
 const rightTab = ref('detail')
 const sideCollapsed = ref(false)
 const isFullscreen = ref(false)
@@ -364,6 +368,55 @@ async function submitSuggestedEdge(sr) {
   }
 }
 
+function handleOpenBusinessDetail(node) {
+  if (!node?.entityType) return
+  const routeMap = {
+    achievement: '/admin/achievements',
+    demand: '/admin/requirements',
+    institution: '/admin/institutions',
+  }
+  const path = routeMap[node.entityType]
+  if (path) {
+    router.push({ path, query: { keyword: node.label || String(node.entityId || '') } })
+  }
+}
+
+async function handleTriggerBidirectionalMatch(node) {
+  if (!node?.entityType || !node?.entityId) return
+  clearAlerts()
+  try {
+    const res = await api('/admin/transfer-ops/matches/tasks', {
+      method: 'POST',
+      body: {
+        sourceType: node.entityType,
+        sourceId: Number(node.entityId),
+        idempotencyKey: `kg-${node.entityType}-${node.entityId}-${Date.now()}`,
+      },
+    })
+    noticeMsg.value = `已发起双向匹配任务 #${res?.id || ''}`
+  } catch (err) {
+    errorMsg.value = err?.message || '发起双向匹配失败'
+  }
+}
+
+async function handleCreateTransferLead(node) {
+  if (!node?.entityType || !node?.entityId) return
+  clearAlerts()
+  try {
+    const body = {
+      sourceType: 'manual',
+      priority: 'normal',
+      summary: `来自知识图谱探索：${node.label || `${node.entityType}#${node.entityId}`}`,
+    }
+    if (node.entityType === 'achievement') body.achievementId = Number(node.entityId)
+    if (node.entityType === 'demand') body.demandId = Number(node.entityId)
+    const res = await createTransferLeadApi(body)
+    noticeMsg.value = `已创建转化线索 #${res?.id || ''}`
+  } catch (err) {
+    errorMsg.value = err?.message || '创建转化线索失败'
+  }
+}
+
 async function triggerBuild() {
   clearAlerts()
   loading.value = true
@@ -589,6 +642,9 @@ onBeforeUnmount(() => {
               @set-path-start="(n) => { pathStart = n; rightTab = 'path' }"
               @set-path-end="(n) => { pathEnd = n; rightTab = 'path' }"
               @open-ai-analyze="(n) => { selectedNodeId = n.id; rightTab = 'ai' }"
+              @open-business-detail="handleOpenBusinessDetail"
+              @trigger-bidirectional-match="handleTriggerBidirectionalMatch"
+              @create-transfer-lead="handleCreateTransferLead"
             />
           </template>
           <GraphPathPanel

@@ -8,7 +8,16 @@ const props = defineProps({
   loading: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['expandNeighbors', 'focusCenter', 'setPathStart', 'setPathEnd', 'openAiAnalyze'])
+const emit = defineEmits([
+  'expandNeighbors',
+  'focusCenter',
+  'setPathStart',
+  'setPathEnd',
+  'openAiAnalyze',
+  'openBusinessDetail',
+  'triggerBidirectionalMatch',
+  'createTransferLead',
+])
 
 const meta = computed(() => getEntityMeta(props.entity?.entityType))
 const neighborCountTotal = computed(() => {
@@ -77,6 +86,30 @@ const neighborCountTotal = computed(() => {
         <button type="button" class="default-btn" @click="emit('setPathStart', entity)">设为路径起点</button>
         <button type="button" class="default-btn" @click="emit('setPathEnd', entity)">设为路径终点</button>
         <button type="button" class="default-btn" @click="emit('openAiAnalyze', entity)">AI 关联分析</button>
+        <button
+          v-if="['achievement', 'demand', 'institution'].includes(entity.entityType)"
+          type="button"
+          class="default-btn"
+          @click="emit('openBusinessDetail', entity)"
+        >
+          查看业务档案
+        </button>
+        <button
+          v-if="['achievement', 'demand'].includes(entity.entityType)"
+          type="button"
+          class="default-btn"
+          @click="emit('triggerBidirectionalMatch', entity)"
+        >
+          发起双向匹配
+        </button>
+        <button
+          v-if="['achievement', 'demand'].includes(entity.entityType)"
+          type="button"
+          class="default-btn"
+          @click="emit('createTransferLead', entity)"
+        >
+          创建转化线索
+        </button>
       </div>
     </template>
     <p v-else class="kg-panel-empty">点击画布中的任意节点，查看真实业务详情与关联分布。</p>
