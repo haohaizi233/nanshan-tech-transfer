@@ -308,3 +308,33 @@ test('P9-R2: cross-tab dual refresh — Tab A fails after Tab B already rotated 
   assert.equal(getLoginSessionIdentity(), loginId)
   assert.equal(getSessionGeneration(), genBefore, 'cross-tab rotation of same login session must not bump sessionGeneration')
 })
+
+test('P9-R3 P0-B: atomic session record keeps token/refresh consistent and transient 503 refresh does not clear valid session', async () => {
+  localStorage.clear()
+  saveSession('acc-atomic-1', { id: 99, userNo: 'U99' }, 'ref-atomic-1')
+  const rawRec = JSON.parse(localStorage.getItem('nanshan_admin_session_record'))
+  assert.equal(rawRec.accessToken, 'acc-atomic-1')
+  assert.equal(rawRec.refreshToken, 'ref-atomic-1')
+  assert.equal(rawRec.credentialRevision, 1)
+  assert.ok(rawRec.loginSessionId)
+
+  globalThis.fetch = async (url) => {
+    const u = String(url)
+    if (u.endsWith('/auth/refresh')) {
+      return new Response(JSON.stringify({ code: 503, message: 'upstream busy' }), { status: 503 })
+    }
+    return new Response(JSON.stringify({ code: 40100, message: 'expired' }), { status: 401 })
+  }
+
+  let caught = null
+  try {
+    await api('/admin/transient-check', { skipErrorToast: true })
+  } catch (err) {
+    caught = err
+  }
+  assert.ok(caught)
+  assert.equal(caught.code, 'NETWORK_ERROR')
+  // 503 临时故障不得清空有效会话
+  assert.equal(getToken(), 'acc-atomic-1')
+  assert.ok(localStorage.getItem('nanshan_admin_session_record'))
+})

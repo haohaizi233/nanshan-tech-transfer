@@ -11,6 +11,7 @@ const REFRESH_KEY = 'nanshan_admin_refresh_token'
 const AUTHZ_VER_KEY = 'nanshan_admin_authz_version'
 const LOGIN_SESSION_KEY = 'nanshan_admin_login_session_id'
 const CRED_REV_KEY = 'nanshan_admin_cred_rev'
+const SESSION_RECORD_KEY = 'nanshan_admin_session_record'
 
 let sessionGeneration = 1
 let lastObservedToken = typeof localStorage !== 'undefined' ? (localStorage.getItem(TOKEN_KEY) || '') : ''
@@ -18,6 +19,90 @@ let lastObservedUserIdentity = ''
 let currentLoginSessionId = typeof localStorage !== 'undefined' ? (localStorage.getItem(LOGIN_SESSION_KEY) || '') : ''
 let lastObservedCredRev = typeof localStorage !== 'undefined' ? Number(localStorage.getItem(CRED_REV_KEY) || 0) : 0
 let currentSessionIdentity = ''
+
+const sessionChannel =
+  typeof BroadcastChannel === 'function' ? new BroadcastChannel('nanshan_admin_session') : null
+if (sessionChannel && typeof sessionChannel.unref === 'function') {
+  sessionChannel.unref()
+}
+
+function readAtomicSessionRecord() {
+  if (typeof localStorage === 'undefined') return null
+  const legacyToken = localStorage.getItem(TOKEN_KEY) || ''
+  try {
+    const raw = localStorage.getItem(SESSION_RECORD_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object') {
+        // 如果外部/旧代码清除了 TOKEN_KEY，则以空会话为准
+        if (!legacyToken && parsed.accessToken) return null
+        // 如果外部/旧测试直接覆盖了 TOKEN_KEY 且与 record 不一致，则回退到 legacy keys
+        if (legacyToken && parsed.accessToken && legacyToken !== parsed.accessToken) {
+          // fall through to legacy reconstruction
+        } else {
+          return parsed
+        }
+      }
+    }
+  } catch {
+    // ignore malformed JSON
+  }
+  if (!legacyToken) return null
+  let user = null
+  try {
+    user = JSON.parse(localStorage.getItem(USER_KEY) || 'null')
+  } catch {
+    user = null
+  }
+  return {
+    version: 1,
+    userIdentity: computeUserIdentity(user),
+    loginSessionId: localStorage.getItem(LOGIN_SESSION_KEY) || '',
+    credentialRevision: Number(localStorage.getItem(CRED_REV_KEY) || 1),
+    accessToken: legacyToken,
+    refreshToken: localStorage.getItem(REFRESH_KEY) || '',
+    user: user || {},
+    authzVersion: localStorage.getItem(AUTHZ_VER_KEY) || '',
+    updatedAt: Date.now(),
+  }
+}
+
+function writeAtomicSessionRecord(record) {
+  if (typeof localStorage === 'undefined') return
+  const payload = {
+    version: 1,
+    userIdentity: record.userIdentity || '',
+    loginSessionId: record.loginSessionId || '',
+    credentialRevision: Number(record.credentialRevision || 1),
+    accessToken: record.accessToken || '',
+    refreshToken: record.refreshToken || '',
+    user: record.user || {},
+    authzVersion: record.authzVersion ?? (localStorage.getItem(AUTHZ_VER_KEY) || ''),
+    updatedAt: Date.now(),
+  }
+  localStorage.setItem(SESSION_RECORD_KEY, JSON.stringify(payload))
+  localStorage.setItem(TOKEN_KEY, payload.accessToken)
+  localStorage.setItem(USER_KEY, JSON.stringify(payload.user))
+  if (payload.refreshToken) {
+    localStorage.setItem(REFRESH_KEY, payload.refreshToken)
+  } else {
+    localStorage.removeItem(REFRESH_KEY)
+  }
+  if (payload.loginSessionId) {
+    localStorage.setItem(LOGIN_SESSION_KEY, payload.loginSessionId)
+  } else {
+    localStorage.removeItem(LOGIN_SESSION_KEY)
+  }
+  localStorage.setItem(CRED_REV_KEY, String(payload.credentialRevision))
+}
+
+function broadcastSessionMessage(type, detail = {}) {
+  try {
+    sessionChannel?.postMessage({ type, ...detail })
+  } catch {
+    // ignore closed channel
+  }
+}
 
 function hashIdentityFallback(str) {
   let h = 2166136261
@@ -76,16 +161,12 @@ function dispatchSessionEvent(name, detail) {
 
 function syncSessionStateFromStorage() {
   if (typeof localStorage === 'undefined') return
-  const token = localStorage.getItem(TOKEN_KEY) || ''
-  let user = null
-  try {
-    user = JSON.parse(localStorage.getItem(USER_KEY) || 'null')
-  } catch {
-    user = null
-  }
-  const storedLoginId = localStorage.getItem(LOGIN_SESSION_KEY) || ''
-  const storedCredRev = Number(localStorage.getItem(CRED_REV_KEY) || 0)
-  const nextUserId = computeUserIdentity(user)
+  const rec = readAtomicSessionRecord()
+  const token = rec?.accessToken || ''
+  const user = rec?.user || null
+  const storedLoginId = rec?.loginSessionId || ''
+  const storedCredRev = Number(rec?.credentialRevision || 0)
+  const nextUserId = rec?.userIdentity || computeUserIdentity(user)
   const nextIdentity = computeSessionIdentity(user, token, storedLoginId)
 
   if (!token && (lastObservedToken || currentLoginSessionId || currentSessionIdentity)) {
@@ -165,14 +246,18 @@ export function getSessionIdentity() {
 }
 
 export function getToken() {
-  return localStorage.getItem(TOKEN_KEY) || ''
+  const rec = readAtomicSessionRecord()
+  return rec?.accessToken || ''
 }
 
 export function getRefreshToken() {
-  return localStorage.getItem(REFRESH_KEY) || ''
+  const rec = readAtomicSessionRecord()
+  return rec?.refreshToken || ''
 }
 
 export function getSavedUser() {
+  const rec = readAtomicSessionRecord()
+  if (rec?.user) return rec.user
   try {
     return JSON.parse(localStorage.getItem(USER_KEY) || 'null')
   } catch {
@@ -184,19 +269,18 @@ export function saveSession(token, user, refreshToken, { isTokenRotation = false
   const nextToken = token || ''
   const nextUserId = computeUserIdentity(user)
 
-  localStorage.setItem(TOKEN_KEY, nextToken)
-  localStorage.setItem(USER_KEY, JSON.stringify(user || {}))
-  if (refreshToken) {
-    localStorage.setItem(REFRESH_KEY, refreshToken)
-  } else {
-    localStorage.removeItem(REFRESH_KEY)
-  }
-
   if (isTokenRotation) {
-    const activeLoginId = currentLoginSessionId || localStorage.getItem(LOGIN_SESSION_KEY) || generateLoginSessionId()
-    localStorage.setItem(LOGIN_SESSION_KEY, activeLoginId)
-    const nextRev = getCredentialRevision() + 1
-    localStorage.setItem(CRED_REV_KEY, String(nextRev))
+    const prevRec = readAtomicSessionRecord()
+    const activeLoginId = currentLoginSessionId || prevRec?.loginSessionId || localStorage.getItem(LOGIN_SESSION_KEY) || generateLoginSessionId()
+    const nextRev = Math.max(getCredentialRevision(), Number(prevRec?.credentialRevision || 0)) + 1
+    writeAtomicSessionRecord({
+      userIdentity: nextUserId,
+      loginSessionId: activeLoginId,
+      credentialRevision: nextRev,
+      accessToken: nextToken,
+      refreshToken: refreshToken || '',
+      user: user || {},
+    })
     lastObservedToken = nextToken
     lastObservedUserIdentity = nextUserId
     currentLoginSessionId = activeLoginId
@@ -207,17 +291,23 @@ export function saveSession(token, user, refreshToken, { isTokenRotation = false
       sessionIdentity: currentSessionIdentity,
       credentialRevision: nextRev,
     })
+    broadcastSessionMessage('session-rotated', {
+      loginSessionId: activeLoginId,
+      credentialRevision: nextRev,
+    })
     return
   }
 
   // 每一次真实登录（包括同一账号退出后重新登录或切换登录）都创建全新的 loginSessionIdentity
   const nextLoginId = loginSessionId || (nextToken ? generateLoginSessionId() : '')
-  if (nextLoginId) {
-    localStorage.setItem(LOGIN_SESSION_KEY, nextLoginId)
-  } else {
-    localStorage.removeItem(LOGIN_SESSION_KEY)
-  }
-  localStorage.setItem(CRED_REV_KEY, '1')
+  writeAtomicSessionRecord({
+    userIdentity: nextUserId,
+    loginSessionId: nextLoginId,
+    credentialRevision: 1,
+    accessToken: nextToken,
+    refreshToken: refreshToken || '',
+    user: user || {},
+  })
 
   const nextIdentity = computeSessionIdentity(user, nextToken, nextLoginId)
   lastObservedToken = nextToken
@@ -234,9 +324,22 @@ export function saveSession(token, user, refreshToken, { isTokenRotation = false
     sessionIdentity: currentSessionIdentity,
     loginSessionId: currentLoginSessionId,
   })
+  broadcastSessionMessage('session-changed', {
+    loginSessionId: currentLoginIdSafe(),
+    credentialRevision: 1,
+  })
 }
 
-export function clearSession() {
+function currentLoginIdSafe() {
+  return currentLoginSessionId || ''
+}
+
+export function clearSession(expectedLoginSessionId) {
+  syncSessionStateFromStorage()
+  if (expectedLoginSessionId && currentLoginSessionId && expectedLoginSessionId !== currentLoginSessionId) {
+    return false
+  }
+  localStorage.removeItem(SESSION_RECORD_KEY)
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
   localStorage.removeItem(REFRESH_KEY)
@@ -252,6 +355,8 @@ export function clearSession() {
   inflightGets.clear()
   refreshFlight = null
   dispatchSessionEvent('nanshan-admin-session-cleared', { sessionGeneration })
+  broadcastSessionMessage('session-cleared', { sessionGeneration })
+  return true
 }
 
 let refreshFlight = null
@@ -291,60 +396,93 @@ async function refreshAccessToken() {
     return refreshFlight.promise
   }
 
-  const promise = (async () => {
-    try {
-      const resp = await fetch(`${BASE}/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken: startRefreshToken })
-      })
-      const payload = await resp.json().catch(() => ({}))
-      if (!resp.ok || payload.code !== 0 || !payload?.data?.accessToken) {
+  const runLockedRefresh = async () => {
+    const executeRefresh = async () => {
+      // 在锁内再次检查：若其他 Tab 已完成轮转，直接采纳新凭证，不再重复调用 /auth/refresh
+      const preAdopted = checkSiblingTabRotated(startLoginSessionId, startRefreshToken, startCredRev)
+      if (preAdopted) {
+        return { ok: true, stale: false, adoptedFromSiblingTab: true, accessToken: preAdopted }
+      }
+      syncSessionStateFromStorage()
+      if (
+        sessionGeneration !== startGen ||
+        currentLoginSessionId !== startLoginSessionId ||
+        !getToken()
+      ) {
+        return { ok: false, stale: true, accessToken: null }
+      }
+
+      try {
+        const resp = await fetch(`${BASE}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken: startRefreshToken })
+        })
+        const payload = await resp.json().catch(() => ({}))
+        if (!resp.ok || payload.code !== 0 || !payload?.data?.accessToken) {
+          const adoptedToken = checkSiblingTabRotated(startLoginSessionId, startRefreshToken, startCredRev)
+          if (adoptedToken) {
+            return { ok: true, stale: false, adoptedFromSiblingTab: true, accessToken: adoptedToken }
+          }
+          syncSessionStateFromStorage()
+          const isStale = sessionGeneration !== startGen || currentLoginSessionId !== startLoginSessionId
+          const isTransient = resp.status >= 500 || resp.status === 429 || resp.status === 408
+          return { ok: false, stale: isStale, transient: isTransient, accessToken: null }
+        }
+        // 双重校验：写入 atomic session record 前验证会话代次、登录会话 ID 与 refreshToken 未发生切换或注销
+        syncSessionStateFromStorage()
+        if (
+          sessionGeneration !== startGen ||
+          currentLoginSessionId !== startLoginSessionId ||
+          currentSessionIdentity !== startIdentity ||
+          getRefreshToken() !== startRefreshToken ||
+          !getToken()
+        ) {
+          return { ok: false, stale: true, accessToken: null }
+        }
+        const nextAccess = payload.data.accessToken
+        const nextRefresh = payload.data.refreshToken || startRefreshToken
+        const savedUser = getSavedUser()
+        const nextRev = getCredentialRevision() + 1
+        writeAtomicSessionRecord({
+          userIdentity: computeUserIdentity(savedUser),
+          loginSessionId: currentLoginSessionId,
+          credentialRevision: nextRev,
+          accessToken: nextAccess,
+          refreshToken: nextRefresh,
+          user: savedUser || {},
+        })
+        lastObservedToken = nextAccess
+        lastObservedCredRev = nextRev
+        currentSessionIdentity = computeSessionIdentity(savedUser, nextAccess, currentLoginSessionId)
+        dispatchSessionEvent('nanshan-admin-token-rotated', {
+          sessionGeneration,
+          sessionIdentity: currentSessionIdentity,
+          credentialRevision: nextRev,
+        })
+        broadcastSessionMessage('session-rotated', {
+          loginSessionId: currentLoginSessionId,
+          credentialRevision: nextRev,
+        })
+        return { ok: true, stale: false, accessToken: nextAccess }
+      } catch {
         const adoptedToken = checkSiblingTabRotated(startLoginSessionId, startRefreshToken, startCredRev)
         if (adoptedToken) {
           return { ok: true, stale: false, adoptedFromSiblingTab: true, accessToken: adoptedToken }
         }
         syncSessionStateFromStorage()
         const isStale = sessionGeneration !== startGen || currentLoginSessionId !== startLoginSessionId
-        return { ok: false, stale: isStale, accessToken: null }
+        return { ok: false, stale: isStale, transient: true, accessToken: null }
       }
-      // 双重校验：写入 localStorage 前验证会话代次、登录会话 ID 与 refreshToken 未发生切换或注销
-      syncSessionStateFromStorage()
-      if (
-        sessionGeneration !== startGen ||
-        currentLoginSessionId !== startLoginSessionId ||
-        currentSessionIdentity !== startIdentity ||
-        getRefreshToken() !== startRefreshToken ||
-        !getToken()
-      ) {
-        return { ok: false, stale: true, accessToken: null }
-      }
-      const nextAccess = payload.data.accessToken
-      const nextRefresh = payload.data.refreshToken || startRefreshToken
-      const nextRev = getCredentialRevision() + 1
-      localStorage.setItem(TOKEN_KEY, nextAccess)
-      localStorage.setItem(REFRESH_KEY, nextRefresh)
-      localStorage.setItem(CRED_REV_KEY, String(nextRev))
-      lastObservedToken = nextAccess
-      lastObservedCredRev = nextRev
-      const savedUser = getSavedUser()
-      currentSessionIdentity = computeSessionIdentity(savedUser, nextAccess, currentLoginSessionId)
-      dispatchSessionEvent('nanshan-admin-token-rotated', {
-        sessionGeneration,
-        sessionIdentity: currentSessionIdentity,
-        credentialRevision: nextRev,
-      })
-      return { ok: true, stale: false, accessToken: nextAccess }
-    } catch {
-      const adoptedToken = checkSiblingTabRotated(startLoginSessionId, startRefreshToken, startCredRev)
-      if (adoptedToken) {
-        return { ok: true, stale: false, adoptedFromSiblingTab: true, accessToken: adoptedToken }
-      }
-      syncSessionStateFromStorage()
-      const isStale = sessionGeneration !== startGen || currentLoginSessionId !== startLoginSessionId
-      return { ok: false, stale: isStale, accessToken: null }
     }
-  })()
+
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+      return navigator.locks.request('nanshan_admin_auth_refresh', executeRefresh)
+    }
+    return executeRefresh()
+  }
+
+  const promise = runLockedRefresh()
 
   const flightRecord = {
     sessionGeneration: startGen,
@@ -367,6 +505,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('storage', (event) => {
     if (
       event.key &&
+      event.key !== SESSION_RECORD_KEY &&
       event.key !== TOKEN_KEY &&
       event.key !== USER_KEY &&
       event.key !== REFRESH_KEY &&
@@ -377,6 +516,12 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     }
     syncSessionStateFromStorage()
   })
+}
+
+if (sessionChannel) {
+  sessionChannel.onmessage = () => {
+    syncSessionStateFromStorage()
+  }
 }
 
 // 按状态码映射友好的中文提示，避免在每个调用方重复翻译。
@@ -569,13 +714,25 @@ async function doRequest(url, { method, body, extraHeaders, skipAuthRefresh, sig
     } else if (refreshResult?.stale || sessionGeneration !== reqSessionGen || currentLoginSessionId !== reqLoginSessionId) {
       // 旧会话的 401 不得清除新会话
       throw makeStaleSessionError()
+    } else if (refreshResult?.transient) {
+      // 临时网络/网关故障不得错误注销有效会话
+      const netErr = new Error('会话续期网络异常，请稍后重试')
+      netErr.code = 'NETWORK_ERROR'
+      netErr.status = 0
+      if (!skipErrorToast) notifyError(netErr)
+      throw netErr
     } else {
-      // 会话彻底失效（refresh 也无效/缺失）
+      // 最终校验：若在此期间其他 Tab 已轮转凭证或会话已切换，禁止清除会话
+      syncSessionStateFromStorage()
+      if (sessionGeneration !== reqSessionGen || currentLoginSessionId !== reqLoginSessionId) {
+        throw makeStaleSessionError()
+      }
+      // 会话彻底失效（refresh 明确失效/缺失）
       if (guestOn401) {
         // 公共列表/详情页：静默降级为游客视图，不强制跳登录。
         return null
       }
-      clearSession()
+      clearSession(reqLoginSessionId)
       if (typeof window !== 'undefined' && window.location?.pathname && !window.location.pathname.startsWith('/login') && typeof window.location.assign === 'function') {
         window.location.assign('/login')
       }
