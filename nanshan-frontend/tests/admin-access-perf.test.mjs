@@ -128,3 +128,50 @@ test('ensureAdminAccess reuses hot snapshot across 10 navigations with 1 API cal
   assert.equal(canAccessAdminPath('/admin/achievements', adminPermissionContext.value), false)
   assert.equal(getAdminAccessMeta().sessionToken, '')
 })
+
+test('P9-R2: explicit permission revocation and invalidateAdminAccess({ revoke: true }) bump authorizationEpoch', async () => {
+  localStorage.clear()
+  localStorage.setItem('nanshan_admin_token', 'tok-rbac-1')
+  localStorage.setItem('nanshan_admin_user', JSON.stringify({ id: 5, roles: ['admin'] }))
+
+  let mode = 'ready'
+  globalThis.fetch = async () => {
+    if (mode === '403') {
+      return new Response(JSON.stringify({ code: 40300, message: 'revoked' }), { status: 403 })
+    }
+    return new Response(
+      JSON.stringify({
+        code: 0,
+        data: {
+          userId: 5,
+          userNo: 'A005',
+          roleCode: 'operator',
+          dataScope: 'all',
+          organizationIds: [],
+          isSuperAdmin: false,
+          isPlatformAdmin: true,
+          authorizationVersion: 1,
+          permissions: ['business.read'],
+        },
+      }),
+      { status: 200 }
+    )
+  }
+
+  invalidateAdminAccess()
+  await ensureAdminAccess()
+  const epochReady = authorizationEpoch.value
+
+  // Explicit 403 revocation must bump authorizationEpoch and fail closed
+  mode = '403'
+  const revoked = await refreshAdminAccess({ force: true })
+  assert.equal(revoked.loadState, PERMISSION_STATES.FAILED)
+  assert.ok(authorizationEpoch.value > epochReady)
+
+  // Restore ready, then verify invalidateAdminAccess({ revoke: true }) bumps epoch immediately
+  mode = 'ready'
+  await refreshAdminAccess({ force: true })
+  const epochBeforeRevoke = authorizationEpoch.value
+  invalidateAdminAccess({ revoke: true })
+  assert.equal(authorizationEpoch.value, epochBeforeRevoke + 1)
+})

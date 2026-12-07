@@ -74,7 +74,10 @@ function dispatchAuthzChanged(reason) {
 function applyPermissionContext(nextContext, reason = 'update') {
   const prevReady = Boolean(lastScopeSignature)
   const nextSig = computeAuthzScopeSignature(nextContext)
-  if (nextContext?.loadState === PERMISSION_STATES.EXPIRED) {
+  if (
+    nextContext?.loadState === PERMISSION_STATES.EXPIRED ||
+    (nextContext?.loadState === PERMISSION_STATES.FAILED && !nextContext?.legacyOrganization)
+  ) {
     if (prevReady) {
       authorizationEpoch.value += 1
       lastScopeSignature = ''
@@ -165,7 +168,7 @@ export function clearAdminAccess() {
   applyPermissionContext({ loadState: PERMISSION_STATES.EXPIRED, permissions: [] }, 'cleared')
 }
 
-export function invalidateAdminAccess() {
+export function invalidateAdminAccess({ revoke = false } = {}) {
   revision += 1
   flight = undefined
   isRefreshingPermissions.value = false
@@ -178,6 +181,11 @@ export function invalidateAdminAccess() {
     softExpiresAt: 0,
     hardExpiresAt: 0,
     lastStatus: PERMISSION_STATES.LOADING,
+  }
+  if (revoke && lastScopeSignature) {
+    authorizationEpoch.value += 1
+    lastScopeSignature = ''
+    dispatchAuthzChanged('revoked')
   }
   adminPermissionContext.value = { loadState: PERMISSION_STATES.LOADING, permissions: [] }
 }
@@ -306,6 +314,12 @@ export async function ensureAdminAccess() {
       void refreshAdminAccess({ background: true })
     }
     return adminPermissionContext.value
+  }
+  // 若之前存在有效授权快照但已超过硬过期时间（hardExpiresAt），立即隔离旧作用域数据
+  if (lastScopeSignature && meta.hardExpiresAt && now >= meta.hardExpiresAt) {
+    authorizationEpoch.value += 1
+    lastScopeSignature = ''
+    dispatchAuthzChanged('hard_expired')
   }
   return refreshAdminAccess({ force: true })
 }

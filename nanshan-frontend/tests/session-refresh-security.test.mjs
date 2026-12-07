@@ -38,6 +38,8 @@ const {
   getToken,
   getRefreshToken,
   getSessionGeneration,
+  getLoginSessionIdentity,
+  getCredentialRevision,
 } = client
 
 test('concurrent 401 triggers only one refresh and replays safely', async () => {
@@ -211,4 +213,98 @@ test('old session 401 response cannot clear newly logged-in session', async () =
   assert.equal(err.code, 'STALE_SESSION')
   assert.equal(getToken(), 'access-new')
   assert.equal(access.authorizationEpoch.value >= 0, true)
+})
+
+test('P9-R2: same user logout & re-login creates new loginSessionIdentity and isolates old 403/retry/200 responses', async () => {
+  localStorage.clear()
+  saveSession('acc-user1-s1', { id: 10, userNo: 'U10' }, 'ref-s1')
+  const loginId1 = getLoginSessionIdentity()
+  const gen1 = getSessionGeneration()
+
+  let deniedEvents = 0
+  const onDenied = () => { deniedEvents += 1 }
+  window.addEventListener('nanshan-admin-permissions-denied', onDenied)
+
+  let resolveSlow403
+  let rejectRetry
+  let retryAttemptedWith = []
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = String(url)
+    if (u.includes('/slow-403')) {
+      return await new Promise((resolve) => {
+        resolveSlow403 = () => resolve(new Response(JSON.stringify({ code: 40300, message: 'forbidden' }), { status: 403 }))
+      })
+    }
+    if (u.includes('/retry-net')) {
+      retryAttemptedWith.push(opts.headers?.Authorization)
+      return await new Promise((_, reject) => {
+        rejectRetry = () => reject(new Error('ECONNRESET'))
+      })
+    }
+    return new Response(JSON.stringify({ code: 0, data: { ok: true } }), { status: 200 })
+  }
+
+  const p403 = api('/admin/slow-403', { skipErrorToast: true }).catch((e) => e)
+  const pRetry = api('/admin/retry-net', { skipErrorToast: true }).catch((e) => e)
+  await new Promise((r) => setTimeout(r, 10))
+
+  // Same user logs out and logs back in -> MUST create a brand-new loginSessionIdentity & bump sessionGeneration
+  clearSession()
+  saveSession('acc-user1-s2', { id: 10, userNo: 'U10' }, 'ref-s2')
+  const loginId2 = getLoginSessionIdentity()
+  assert.notEqual(loginId2, loginId1)
+  assert.ok(getSessionGeneration() > gen1)
+
+  resolveSlow403()
+  rejectRetry()
+  const err403 = await p403
+  const errRetry = await pRetry
+  assert.equal(err403.code, 'STALE_SESSION')
+  assert.equal(errRetry.code, 'STALE_SESSION')
+  assert.equal(deniedEvents, 0, 'old session 403 must not emit nanshan-admin-permissions-denied for new session')
+  assert.deepEqual(retryAttemptedWith, ['Bearer acc-user1-s1'], 'old GET must not retry with new session token')
+
+  window.removeEventListener('nanshan-admin-permissions-denied', onDenied)
+})
+
+test('P9-R2: cross-tab dual refresh — Tab A fails after Tab B already rotated token adopts Tab B token without clearing session', async () => {
+  localStorage.clear()
+  saveSession('acc-tab-1', { id: 88, userNo: 'U88' }, 'ref-tab-1')
+  const loginId = getLoginSessionIdentity()
+  const genBefore = getSessionGeneration()
+  const revBefore = getCredentialRevision()
+
+  let resolveTabARefresh
+  let replayAuth = ''
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = String(url)
+    if (u.endsWith('/auth/refresh')) {
+      return await new Promise((resolve) => {
+        resolveTabARefresh = () =>
+          resolve(new Response(JSON.stringify({ code: 40100, message: 'refresh token already rotated' }), { status: 401 }))
+      })
+    }
+    if (opts.headers?.Authorization === 'Bearer acc-tab-1') {
+      return new Response(JSON.stringify({ code: 40100 }), { status: 401 })
+    }
+    replayAuth = opts.headers?.Authorization
+    return new Response(JSON.stringify({ code: 0, data: { ok: true } }), { status: 200 })
+  }
+
+  const reqA = api('/admin/cross-tab', { skipErrorToast: true })
+  await new Promise((r) => setTimeout(r, 15))
+
+  // Simulate Tab B succeeding in rotating the token for the SAME login session
+  localStorage.setItem('nanshan_admin_token', 'acc-tab-2-from-B')
+  localStorage.setItem('nanshan_admin_refresh_token', 'ref-tab-2-from-B')
+  localStorage.setItem('nanshan_admin_cred_rev', String(revBefore + 1))
+
+  // Now Tab A's refresh fails (because single-use refresh token was consumed by Tab B)
+  resolveTabARefresh()
+  const res = await reqA
+  assert.equal(res.ok, true)
+  assert.equal(replayAuth, 'Bearer acc-tab-2-from-B')
+  assert.equal(getToken(), 'acc-tab-2-from-B')
+  assert.equal(getLoginSessionIdentity(), loginId)
+  assert.equal(getSessionGeneration(), genBefore, 'cross-tab rotation of same login session must not bump sessionGeneration')
 })

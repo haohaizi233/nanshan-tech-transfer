@@ -9,9 +9,14 @@ const TOKEN_KEY = 'nanshan_admin_token'
 const USER_KEY = 'nanshan_admin_user'
 const REFRESH_KEY = 'nanshan_admin_refresh_token'
 const AUTHZ_VER_KEY = 'nanshan_admin_authz_version'
+const LOGIN_SESSION_KEY = 'nanshan_admin_login_session_id'
+const CRED_REV_KEY = 'nanshan_admin_cred_rev'
 
 let sessionGeneration = 1
 let lastObservedToken = typeof localStorage !== 'undefined' ? (localStorage.getItem(TOKEN_KEY) || '') : ''
+let lastObservedUserIdentity = ''
+let currentLoginSessionId = typeof localStorage !== 'undefined' ? (localStorage.getItem(LOGIN_SESSION_KEY) || '') : ''
+let lastObservedCredRev = typeof localStorage !== 'undefined' ? Number(localStorage.getItem(CRED_REV_KEY) || 0) : 0
 let currentSessionIdentity = ''
 
 function hashIdentityFallback(str) {
@@ -23,14 +28,43 @@ function hashIdentityFallback(str) {
   return (h >>> 0).toString(36)
 }
 
-export function computeSessionIdentity(user, token) {
+function generateLoginSessionId() {
+  const rand = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID().slice(0, 12)
+    : Math.random().toString(36).slice(2, 10)
+  return `ls_${Date.now().toString(36)}_${rand}`
+}
+
+export function computeUserIdentity(user) {
   if (user && (user.id != null || user.userId != null || user.userNo)) {
     return `u:${user.id ?? user.userId ?? user.userNo}`
   }
+  return ''
+}
+
+export function computeSessionIdentity(user, token, loginSessionId = '') {
+  if (loginSessionId) return loginSessionId
+  const userId = computeUserIdentity(user)
+  if (userId) return userId
   if (token) {
     return `t:${hashIdentityFallback(String(token))}`
   }
   return ''
+}
+
+export function getUserIdentity() {
+  syncSessionStateFromStorage()
+  return lastObservedUserIdentity
+}
+
+export function getLoginSessionIdentity() {
+  syncSessionStateFromStorage()
+  return currentLoginSessionId
+}
+
+export function getCredentialRevision() {
+  if (typeof localStorage === 'undefined') return lastObservedCredRev
+  return Number(localStorage.getItem(CRED_REV_KEY) || 0)
 }
 
 function dispatchSessionEvent(name, detail) {
@@ -49,9 +83,16 @@ function syncSessionStateFromStorage() {
   } catch {
     user = null
   }
-  const nextIdentity = computeSessionIdentity(user, token)
-  if (!token && lastObservedToken) {
+  const storedLoginId = localStorage.getItem(LOGIN_SESSION_KEY) || ''
+  const storedCredRev = Number(localStorage.getItem(CRED_REV_KEY) || 0)
+  const nextUserId = computeUserIdentity(user)
+  const nextIdentity = computeSessionIdentity(user, token, storedLoginId)
+
+  if (!token && (lastObservedToken || currentLoginSessionId || currentSessionIdentity)) {
     lastObservedToken = ''
+    lastObservedUserIdentity = ''
+    currentLoginSessionId = ''
+    lastObservedCredRev = 0
     currentSessionIdentity = ''
     sessionGeneration += 1
     inflightGets.clear()
@@ -59,8 +100,15 @@ function syncSessionStateFromStorage() {
     dispatchSessionEvent('nanshan-admin-session-cleared', { sessionGeneration })
     return
   }
-  if (token && nextIdentity !== currentSessionIdentity) {
+
+  const loginChanged = Boolean(storedLoginId && currentLoginSessionId && storedLoginId !== currentLoginSessionId)
+  const identityChanged = Boolean(token && (loginChanged || nextIdentity !== currentSessionIdentity || (nextUserId && lastObservedUserIdentity && nextUserId !== lastObservedUserIdentity)))
+
+  if (identityChanged) {
     lastObservedToken = token
+    lastObservedUserIdentity = nextUserId
+    currentLoginSessionId = storedLoginId
+    lastObservedCredRev = storedCredRev
     currentSessionIdentity = nextIdentity
     sessionGeneration += 1
     inflightGets.clear()
@@ -68,19 +116,41 @@ function syncSessionStateFromStorage() {
     dispatchSessionEvent('nanshan-admin-session-changed', {
       sessionGeneration,
       sessionIdentity: currentSessionIdentity,
+      loginSessionId: currentLoginSessionId,
     })
     return
   }
+
+  const rotated = Boolean(
+    token &&
+    lastObservedToken &&
+    (token !== lastObservedToken || storedCredRev > lastObservedCredRev)
+  )
   lastObservedToken = token
+  lastObservedUserIdentity = nextUserId
+  if (storedLoginId) currentLoginSessionId = storedLoginId
+  lastObservedCredRev = storedCredRev
   currentSessionIdentity = nextIdentity
+  if (rotated) {
+    dispatchSessionEvent('nanshan-admin-token-rotated', {
+      sessionGeneration,
+      sessionIdentity: currentSessionIdentity,
+      credentialRevision: storedCredRev,
+    })
+  }
 }
 
 if (typeof localStorage !== 'undefined') {
   try {
     const initUser = JSON.parse(localStorage.getItem(USER_KEY) || 'null')
-    currentSessionIdentity = computeSessionIdentity(initUser, lastObservedToken)
+    lastObservedUserIdentity = computeUserIdentity(initUser)
+    if (lastObservedToken && !currentLoginSessionId) {
+      currentLoginSessionId = generateLoginSessionId()
+      localStorage.setItem(LOGIN_SESSION_KEY, currentLoginSessionId)
+    }
+    currentSessionIdentity = computeSessionIdentity(initUser, lastObservedToken, currentLoginSessionId)
   } catch {
-    currentSessionIdentity = computeSessionIdentity(null, lastObservedToken)
+    currentSessionIdentity = computeSessionIdentity(null, lastObservedToken, currentLoginSessionId)
   }
 }
 
@@ -110,10 +180,9 @@ export function getSavedUser() {
   }
 }
 
-export function saveSession(token, user, refreshToken, { isTokenRotation = false } = {}) {
-  const prevIdentity = currentSessionIdentity
+export function saveSession(token, user, refreshToken, { isTokenRotation = false, loginSessionId } = {}) {
   const nextToken = token || ''
-  const nextIdentity = computeSessionIdentity(user, nextToken)
+  const nextUserId = computeUserIdentity(user)
 
   localStorage.setItem(TOKEN_KEY, nextToken)
   localStorage.setItem(USER_KEY, JSON.stringify(user || {}))
@@ -123,26 +192,48 @@ export function saveSession(token, user, refreshToken, { isTokenRotation = false
     localStorage.removeItem(REFRESH_KEY)
   }
 
-  lastObservedToken = nextToken
-  currentSessionIdentity = nextIdentity
-
   if (isTokenRotation) {
+    const activeLoginId = currentLoginSessionId || localStorage.getItem(LOGIN_SESSION_KEY) || generateLoginSessionId()
+    localStorage.setItem(LOGIN_SESSION_KEY, activeLoginId)
+    const nextRev = getCredentialRevision() + 1
+    localStorage.setItem(CRED_REV_KEY, String(nextRev))
+    lastObservedToken = nextToken
+    lastObservedUserIdentity = nextUserId
+    currentLoginSessionId = activeLoginId
+    lastObservedCredRev = nextRev
+    currentSessionIdentity = computeSessionIdentity(user, nextToken, activeLoginId)
     dispatchSessionEvent('nanshan-admin-token-rotated', {
       sessionGeneration,
       sessionIdentity: currentSessionIdentity,
+      credentialRevision: nextRev,
     })
     return
   }
 
-  if (!prevIdentity || prevIdentity !== nextIdentity) {
-    sessionGeneration += 1
-    inflightGets.clear()
-    refreshFlight = null
-    dispatchSessionEvent('nanshan-admin-session-changed', {
-      sessionGeneration,
-      sessionIdentity: currentSessionIdentity,
-    })
+  // 每一次真实登录（包括同一账号退出后重新登录或切换登录）都创建全新的 loginSessionIdentity
+  const nextLoginId = loginSessionId || (nextToken ? generateLoginSessionId() : '')
+  if (nextLoginId) {
+    localStorage.setItem(LOGIN_SESSION_KEY, nextLoginId)
+  } else {
+    localStorage.removeItem(LOGIN_SESSION_KEY)
   }
+  localStorage.setItem(CRED_REV_KEY, '1')
+
+  const nextIdentity = computeSessionIdentity(user, nextToken, nextLoginId)
+  lastObservedToken = nextToken
+  lastObservedUserIdentity = nextUserId
+  currentLoginSessionId = nextLoginId
+  lastObservedCredRev = 1
+  currentSessionIdentity = nextIdentity
+
+  sessionGeneration += 1
+  inflightGets.clear()
+  refreshFlight = null
+  dispatchSessionEvent('nanshan-admin-session-changed', {
+    sessionGeneration,
+    sessionIdentity: currentSessionIdentity,
+    loginSessionId: currentLoginSessionId,
+  })
 }
 
 export function clearSession() {
@@ -150,7 +241,12 @@ export function clearSession() {
   localStorage.removeItem(USER_KEY)
   localStorage.removeItem(REFRESH_KEY)
   localStorage.removeItem(AUTHZ_VER_KEY)
+  localStorage.removeItem(LOGIN_SESSION_KEY)
+  localStorage.removeItem(CRED_REV_KEY)
   lastObservedToken = ''
+  lastObservedUserIdentity = ''
+  currentLoginSessionId = ''
+  lastObservedCredRev = 0
   currentSessionIdentity = ''
   sessionGeneration += 1
   inflightGets.clear()
@@ -160,18 +256,36 @@ export function clearSession() {
 
 let refreshFlight = null
 
-// 用 refreshToken 换新的 access/refresh token（按会话代次隔离 single-flight）
+function checkSiblingTabRotated(startLoginSessionId, startRefreshToken, startCredRev) {
+  syncSessionStateFromStorage()
+  const liveToken = getToken()
+  const liveRefresh = getRefreshToken()
+  const liveCredRev = getCredentialRevision()
+  if (
+    liveToken &&
+    currentLoginSessionId === startLoginSessionId &&
+    (liveRefresh !== startRefreshToken || liveCredRev > startCredRev)
+  ) {
+    return liveToken
+  }
+  return null
+}
+
+// 用 refreshToken 换新的 access/refresh token（按登录会话隔离 single-flight，支持跨 Tab 刷新竞态恢复）
 async function refreshAccessToken() {
   syncSessionStateFromStorage()
   const startGen = sessionGeneration
+  const startLoginSessionId = currentLoginSessionId
   const startIdentity = currentSessionIdentity
   const startRefreshToken = getRefreshToken()
+  const startCredRev = getCredentialRevision()
   if (!startRefreshToken || !getToken()) {
     return { ok: false, stale: false, accessToken: null }
   }
   if (
     refreshFlight &&
     refreshFlight.sessionGeneration === startGen &&
+    refreshFlight.loginSessionId === startLoginSessionId &&
     refreshFlight.refreshToken === startRefreshToken
   ) {
     return refreshFlight.promise
@@ -186,12 +300,19 @@ async function refreshAccessToken() {
       })
       const payload = await resp.json().catch(() => ({}))
       if (!resp.ok || payload.code !== 0 || !payload?.data?.accessToken) {
-        return { ok: false, stale: sessionGeneration !== startGen, accessToken: null }
+        const adoptedToken = checkSiblingTabRotated(startLoginSessionId, startRefreshToken, startCredRev)
+        if (adoptedToken) {
+          return { ok: true, stale: false, adoptedFromSiblingTab: true, accessToken: adoptedToken }
+        }
+        syncSessionStateFromStorage()
+        const isStale = sessionGeneration !== startGen || currentLoginSessionId !== startLoginSessionId
+        return { ok: false, stale: isStale, accessToken: null }
       }
-      // 双重校验：写入 localStorage 前验证会话代次、身份与 refreshToken 未发生切换或注销
+      // 双重校验：写入 localStorage 前验证会话代次、登录会话 ID 与 refreshToken 未发生切换或注销
       syncSessionStateFromStorage()
       if (
         sessionGeneration !== startGen ||
+        currentLoginSessionId !== startLoginSessionId ||
         currentSessionIdentity !== startIdentity ||
         getRefreshToken() !== startRefreshToken ||
         !getToken()
@@ -200,23 +321,34 @@ async function refreshAccessToken() {
       }
       const nextAccess = payload.data.accessToken
       const nextRefresh = payload.data.refreshToken || startRefreshToken
+      const nextRev = getCredentialRevision() + 1
       localStorage.setItem(TOKEN_KEY, nextAccess)
       localStorage.setItem(REFRESH_KEY, nextRefresh)
+      localStorage.setItem(CRED_REV_KEY, String(nextRev))
       lastObservedToken = nextAccess
+      lastObservedCredRev = nextRev
       const savedUser = getSavedUser()
-      currentSessionIdentity = computeSessionIdentity(savedUser, nextAccess)
+      currentSessionIdentity = computeSessionIdentity(savedUser, nextAccess, currentLoginSessionId)
       dispatchSessionEvent('nanshan-admin-token-rotated', {
         sessionGeneration,
         sessionIdentity: currentSessionIdentity,
+        credentialRevision: nextRev,
       })
       return { ok: true, stale: false, accessToken: nextAccess }
     } catch {
-      return { ok: false, stale: sessionGeneration !== startGen, accessToken: null }
+      const adoptedToken = checkSiblingTabRotated(startLoginSessionId, startRefreshToken, startCredRev)
+      if (adoptedToken) {
+        return { ok: true, stale: false, adoptedFromSiblingTab: true, accessToken: adoptedToken }
+      }
+      syncSessionStateFromStorage()
+      const isStale = sessionGeneration !== startGen || currentLoginSessionId !== startLoginSessionId
+      return { ok: false, stale: isStale, accessToken: null }
     }
   })()
 
   const flightRecord = {
     sessionGeneration: startGen,
+    loginSessionId: startLoginSessionId,
     sessionIdentity: startIdentity,
     refreshToken: startRefreshToken,
     promise,
@@ -237,19 +369,13 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
       event.key &&
       event.key !== TOKEN_KEY &&
       event.key !== USER_KEY &&
-      event.key !== REFRESH_KEY
+      event.key !== REFRESH_KEY &&
+      event.key !== LOGIN_SESSION_KEY &&
+      event.key !== CRED_REV_KEY
     ) {
       return
     }
-    const prevToken = lastObservedToken
-    const prevIdentity = currentSessionIdentity
     syncSessionStateFromStorage()
-    if (prevToken && lastObservedToken && prevToken !== lastObservedToken && prevIdentity === currentSessionIdentity) {
-      dispatchSessionEvent('nanshan-admin-token-rotated', {
-        sessionGeneration,
-        sessionIdentity: currentSessionIdentity,
-      })
-    }
   })
 }
 
@@ -345,6 +471,26 @@ export async function api(path, {
 async function doRequest(url, { method, body, extraHeaders, skipAuthRefresh, signal, guestOn401, skipErrorToast, isGet }) {
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData
   const reqSessionGen = getSessionGeneration()
+  const reqLoginSessionId = currentLoginSessionId
+  const startedAuthenticated = Boolean(getToken())
+
+  const makeStaleSessionError = () => {
+    const staleErr = new Error('会话已切换')
+    staleErr.status = 401
+    staleErr.code = 'STALE_SESSION'
+    return staleErr
+  }
+
+  const assertSessionActive = () => {
+    syncSessionStateFromStorage()
+    if (sessionGeneration !== reqSessionGen || currentLoginSessionId !== reqLoginSessionId) {
+      throw makeStaleSessionError()
+    }
+    if (startedAuthenticated && !getToken()) {
+      throw makeStaleSessionError()
+    }
+  }
+
   const buildHeaders = () => {
     const headers = {}
     if (extraHeaders && typeof extraHeaders === 'object') {
@@ -375,17 +521,21 @@ async function doRequest(url, { method, body, extraHeaders, skipAuthRefresh, sig
       signal: attemptSignal || signal,
     })
 
+  assertSessionActive()
+
   let resp
   try {
     resp = await request(buildHeaders())
   } catch (err) {
     if (err && (err.name === 'AbortError' || err.name === 'TimeoutError')) throw err
-    // 网络失败：GET 重试一次（非取消/超时），其余直接抛。
+    assertSessionActive()
+    // 网络失败：GET 重试一次（非取消/超时且会话未切换），其余直接抛。
     if (isGet && !signal?.aborted) {
       try {
         resp = await request(buildHeaders())
       } catch (retryErr) {
         if (retryErr && (retryErr.name === 'AbortError' || retryErr.name === 'TimeoutError')) throw retryErr
+        assertSessionActive()
         const error = new Error('网络连接失败')
         error.code = 'NETWORK_ERROR'
         error.status = 0
@@ -401,14 +551,11 @@ async function doRequest(url, { method, body, extraHeaders, skipAuthRefresh, sig
     }
   }
 
+  assertSessionActive()
+
   // access token 过期：静默续期一次并重放原请求
   if (resp.status === 401 && !skipAuthRefresh && getToken()) {
-    if (reqSessionGen !== getSessionGeneration()) {
-      const staleErr = new Error('会话已切换')
-      staleErr.status = 401
-      staleErr.code = 'STALE_SESSION'
-      throw staleErr
-    }
+    assertSessionActive()
     const refreshResult = await refreshAccessToken()
     if (refreshResult?.ok) {
       if (signal?.aborted) {
@@ -416,19 +563,12 @@ async function doRequest(url, { method, body, extraHeaders, skipAuthRefresh, sig
         abortErr.name = 'AbortError'
         throw abortErr
       }
-      if (reqSessionGen !== getSessionGeneration()) {
-        const staleErr = new Error('会话已切换')
-        staleErr.status = 401
-        staleErr.code = 'STALE_SESSION'
-        throw staleErr
-      }
+      assertSessionActive()
       resp = await request(buildHeaders())
-    } else if (refreshResult?.stale || reqSessionGen !== getSessionGeneration()) {
+      assertSessionActive()
+    } else if (refreshResult?.stale || sessionGeneration !== reqSessionGen || currentLoginSessionId !== reqLoginSessionId) {
       // 旧会话的 401 不得清除新会话
-      const staleErr = new Error('会话已切换')
-      staleErr.status = 401
-      staleErr.code = 'STALE_SESSION'
-      throw staleErr
+      throw makeStaleSessionError()
     } else {
       // 会话彻底失效（refresh 也无效/缺失）
       if (guestOn401) {
@@ -446,6 +586,7 @@ async function doRequest(url, { method, body, extraHeaders, skipAuthRefresh, sig
     if (error?.name === 'AbortError') throw error
     return {}
   })
+  assertSessionActive()
   if (!resp.ok || payload.code !== 0) {
     if (resp.status === 403 && url.pathname.startsWith(`${BASE}/admin/`) && !url.pathname.endsWith('/me/permissions')) {
       window.dispatchEvent(new Event('nanshan-admin-permissions-denied'))
