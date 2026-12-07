@@ -70,13 +70,14 @@ test('admin transfer workbench and knowledge graph end-to-end flows', async ({ p
 
   // 2. 科技知识图谱：自动构建同步 + 产业供需情报展示
   await page.goto('/admin/knowledge-graph')
-  await expect(page.getByRole('heading', { name: '科技知识图谱与多跳关系查询' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '科技知识图谱' })).toBeVisible()
   const buildResp = page.waitForResponse(
     r => new URL(r.url()).pathname === `${api}/admin/knowledge-graph/build` && r.request().method() === 'POST',
   )
-  await page.getByRole('button', { name: '自动构建 / 同步图谱' }).click()
+  await page.getByRole('button', { name: '自动构建' }).click()
   expect((await buildResp).status()).toBe(200)
   await expect(page.getByText(/本次同步：/)).toBeVisible()
+  await page.getByRole('button', { name: '产业供需分析' }).click()
   await expect(page.getByRole('heading', { name: '产业供需缺口分析' })).toBeVisible()
 
   expect(errors).toEqual([])

@@ -53,14 +53,14 @@ test('knowledge graph explorer workbench renders canvas, side tabs, governance a
   await expect(page.getByRole('button', { name: '查找路径' })).toBeVisible()
 
   await page.getByRole('button', { name: 'AI 分析' }).click()
-  await expect(page.getByPlaceholder(/输入问题/)).toBeVisible()
+  await expect(page.getByPlaceholder(/输入自然语言问题/)).toBeVisible()
 
   // 关系治理与产业供需分析标签页
   await page.getByRole('button', { name: '关系治理' }).click()
-  await expect(page.getByRole('heading', { name: /关系治理/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /关系边治理/ })).toBeVisible()
 
   await page.getByRole('button', { name: '产业供需分析' }).click()
-  await expect(page.getByRole('button', { name: '近90天' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '产业供需缺口分析' })).toBeVisible()
 
   expect(errors, `Unexpected runtime errors: ${errors.join('; ')}`).toEqual([])
 })
