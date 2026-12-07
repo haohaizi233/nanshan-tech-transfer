@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { adminPermissionContext } from '../../utils/adminAccess'
+import { adminNavigationState, beginNavigation } from '../../utils/adminNavigation'
 import { filterMenuByPermissions } from '../../utils/adminPermissions'
 import AdminMenuIcon from './AdminMenuIcon.vue'
 
@@ -127,11 +128,25 @@ const badgeCounts = computed(() => {
 })
 
 const goPage = (path) => {
+  const cur = route.path.replace(/\/+$/, '')
+  const target = path.replace(/\/+$/, '')
+  if (cur === target || cur.startsWith(`${target}/`)) return
+  beginNavigation(path)
   router.push(path)
 }
 
 const isActive = (path) => {
-  return route.path.startsWith(path)
+  const cur = route.path.replace(/\/+$/, '')
+  const target = path.replace(/\/+$/, '')
+  return cur === target || cur.startsWith(`${target}/`)
+}
+
+const isPending = (path) => {
+  const nav = adminNavigationState.value
+  if (nav.navigationStatus !== 'pending' || !nav.pendingRoute) return false
+  const pending = nav.pendingRoute.replace(/\/+$/, '')
+  const target = path.replace(/\/+$/, '')
+  return pending === target || pending.startsWith(`${target}/`)
 }
 </script>
 
@@ -166,7 +181,7 @@ const isActive = (path) => {
         :key="item.path"
         type="button"
         class="menu-item"
-        :class="{ active: isActive(item.path) }"
+        :class="{ active: isActive(item.path), pending: isPending(item.path) && !isActive(item.path) }"
         :title="collapsed ? item.name : ''"
         @click="goPage(item.path)"
       >
@@ -223,7 +238,7 @@ const isActive = (path) => {
   display: flex;
   flex-direction: column;
 
-  width: 244px;
+  width: var(--sidebar-width, 239px);
 
   padding: 20px 10px 18px;
 
@@ -236,14 +251,14 @@ const isActive = (path) => {
 
   color: #ffffff;
 
-  transition: width 0.25s ease;
+  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 
   box-shadow:
     2px 0 8px rgba(0, 20, 50, 0.08);
 }
 
 .sidebar.collapsed {
-  width: 78px;
+  width: var(--sidebar-collapsed-width, 78px);
 }
 
 .brand {
@@ -459,7 +474,13 @@ const isActive = (path) => {
 }
 
 :global(.admin-layout .sidebar:not(.collapsed)) {
-  width: 239px;
+  width: var(--sidebar-width, 239px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar {
+    transition: none;
+  }
 }
 
 :global(.admin-layout .brand) {
@@ -531,6 +552,10 @@ const isActive = (path) => {
   background: linear-gradient(135deg, #1a9bff, #0353ee);
   box-shadow: 0 5px 14px #006bff40;
   font-weight: 700;
+}
+
+:global(.admin-layout .menu-item.pending) {
+  background: rgba(26, 155, 255, 0.22);
 }
 
 :global(.admin-layout .menu-icon) {

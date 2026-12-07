@@ -4,7 +4,8 @@ import {
 } from 'vue-router'
 
 import { getToken } from '../api/client'
-import { refreshAdminAccess } from '../utils/adminAccess'
+import { ensureAdminAccess } from '../utils/adminAccess'
+import { beginNavigation, commitNavigation, failNavigation } from '../utils/adminNavigation'
 import { PERMISSION_STATES, canAccessAdminPath, firstAccessibleAdminPath, firstAccessibleChild } from '../utils/adminPermissions'
 import LoginView from '../views/auth/LoginView.vue'
 import RegisterView from '../views/auth/RegisterView.vue'
@@ -336,7 +337,7 @@ const router = createRouter({
   routes
 })
 
-router.beforeEach(async to => {
+router.beforeEach(async (to) => {
   const isAdminPath = to.path === '/admin' || to.path.startsWith('/admin/')
   if (!isAdminPath) {
     if (getToken() && ['/login', '/register', '/forgot-password', '/reset-password'].includes(to.path)) {
@@ -344,15 +345,41 @@ router.beforeEach(async to => {
     }
     return
   }
-  if (!getToken()) return { path: '/login', query: { redirect: to.fullPath } }
-  const context = await refreshAdminAccess()
-  if (context.loadState === PERMISSION_STATES.EXPIRED) return { path: '/login', query: { redirect: to.fullPath } }
-  if (to.path.replace(/\/+$/, '') === '/admin') return { path: firstAccessibleAdminPath(context) }
-  const group = to.path.replace(/\/+$/, '')
-  if (group === '/admin/ai' || group === '/admin/system') {
-    return { path: firstAccessibleChild(group, context) || firstAccessibleAdminPath(context) }
+  if (!getToken()) {
+    failNavigation('未登录')
+    return { path: '/login', query: { redirect: to.fullPath } }
   }
-  if (!canAccessAdminPath(to.path, context)) return { path: firstAccessibleAdminPath(context) }
+
+  const navId = beginNavigation(to.path)
+  const context = await ensureAdminAccess()
+  if (context.loadState === PERMISSION_STATES.EXPIRED) {
+    failNavigation('登录已过期', navId)
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+
+  const normalized = to.path.replace(/\/+$/, '')
+  if (normalized === '/admin') {
+    const target = firstAccessibleAdminPath(context)
+    if (target && target !== normalized) return { path: target }
+    return
+  }
+  if (normalized === '/admin/ai' || normalized === '/admin/system') {
+    const target = firstAccessibleChild(normalized, context) || firstAccessibleAdminPath(context)
+    if (target && target !== normalized) return { path: target }
+    return
+  }
+  if (!canAccessAdminPath(to.path, context)) {
+    const fallback = firstAccessibleAdminPath(context)
+    if (fallback && fallback !== normalized) return { path: fallback }
+  }
+})
+
+router.afterEach((to) => {
+  commitNavigation(to.path)
+})
+
+router.onError((error) => {
+  failNavigation(error?.message || '页面加载失败')
 })
 
 export default router

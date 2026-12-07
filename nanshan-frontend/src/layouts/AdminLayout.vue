@@ -2,7 +2,7 @@
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client'
-import { adminPermissionContext, canAdmin, invalidateAdminAccess, refreshAdminAccess } from '../utils/adminAccess'
+import { adminPermissionContext, canAdmin, clearAdminAccess, invalidateAdminAccess, refreshAdminAccess } from '../utils/adminAccess'
 import { PERMISSION_STATES, canAccessAdminPath, firstAccessibleAdminPath } from '../utils/adminPermissions'
 
 import AdminSidebar from '../components/layout/AdminSidebar.vue'
@@ -49,11 +49,15 @@ const handleVisibility = () => {
 
 const refreshPermissions = () => {
   invalidateAdminAccess()
-  refreshAdminAccess()
+  refreshAdminAccess({ force: true })
 }
 const onAuthorizationStorage = (event) => {
   if (!event.key || event.key === 'nanshan_admin_token' || event.key === 'nanshan_admin_authz_version') {
-    refreshPermissions()
+    if (!localStorage.getItem('nanshan_admin_token')) {
+      clearAdminAccess()
+    } else {
+      refreshPermissions()
+    }
   }
 }
 watch(adminPermissionContext, (context) => {
@@ -78,10 +82,33 @@ onUnmounted(() => {
   window.removeEventListener('nanshan-admin-permissions-denied', refreshPermissions)
   window.removeEventListener('storage', onAuthorizationStorage)
   clearInterval(permissionsTimer)
+  if (sidebarSettleTimer) {
+    clearTimeout(sidebarSettleTimer)
+    sidebarSettleTimer = null
+  }
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.sidebarAnimating = '0'
+  }
 })
 
+let sidebarSettleTimer = null
 const toggleSidebar = () => {
+  const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.sidebarAnimating = reducedMotion ? '0' : '1'
+  }
   collapsed.value = !collapsed.value
+  if (sidebarSettleTimer) clearTimeout(sidebarSettleTimer)
+  const settleMs = reducedMotion ? 0 : 220
+  sidebarSettleTimer = setTimeout(() => {
+    sidebarSettleTimer = null
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.sidebarAnimating = '0'
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('nanshan-sidebar-settled'))
+    }
+  }, settleMs)
 }
 </script>
 
@@ -114,6 +141,8 @@ const toggleSidebar = () => {
 
 <style scoped>
 .admin-layout {
+  --sidebar-width: 239px;
+  --sidebar-collapsed-width: 78px;
   width: 100%;
   min-height: 100vh;
   background: #f5f7fb;
@@ -121,12 +150,18 @@ const toggleSidebar = () => {
 
 .admin-main {
   min-height: 100vh;
-  margin-left: 239px;
-  transition: margin-left 0.25s ease;
+  margin-left: var(--sidebar-width, 239px);
+  transition: margin-left 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .admin-main.collapsed {
-  margin-left: 78px;
+  margin-left: var(--sidebar-collapsed-width, 78px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-main {
+    transition: none;
+  }
 }
 
 .admin-content {

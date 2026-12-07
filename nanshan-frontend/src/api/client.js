@@ -39,6 +39,9 @@ export function clearSession() {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
   localStorage.removeItem(REFRESH_KEY)
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('nanshan-admin-session-cleared'))
+  }
 }
 
 let refreshing = null

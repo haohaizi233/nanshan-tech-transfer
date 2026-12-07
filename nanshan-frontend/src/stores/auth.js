@@ -9,7 +9,7 @@ import {
   getToken,
   saveSession
 } from '../api/client'
-import { invalidateAdminAccess, refreshAdminAccess } from '../utils/adminAccess'
+import { clearAdminAccess, invalidateAdminAccess, refreshAdminAccess } from '../utils/adminAccess'
 import { PERMISSION_STATES } from '../utils/adminPermissions'
 
 // 多标签会话同步：监听 storage 事件，当其他标签更新/清除 token/user 时
@@ -58,7 +58,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     saveSession(data.accessToken, data.user, data.refreshToken)
     invalidateAdminAccess()
-    const access = await refreshAdminAccess()
+    const access = await refreshAdminAccess({ force: true })
     if (access.loadState !== PERMISSION_STATES.READY && !access.legacyOrganization) {
       clearSession()
       invalidateAdminAccess()
@@ -87,7 +87,7 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = ''
     user.value = null
     clearSession()
-    invalidateAdminAccess()
+    clearAdminAccess()
   }
 
   function setUser(nextUser) {

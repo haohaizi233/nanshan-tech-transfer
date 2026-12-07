@@ -1,6 +1,8 @@
 export const PERMISSION_STATES = {
+  UNINITIALIZED: 'uninitialized',
   LOADING: 'loading',
   READY: 'ready',
+  STALE: 'stale',
   FAILED: 'failed',
   EXPIRED: 'expired',
 }
@@ -68,7 +70,9 @@ export function hasAdminPerm(ctx, permission) {
   if (!permission || permission === '__deny__') return false
   if (permission === '__admin_self__') return true
   if (!ctx) return false
-  if (ctx.loadState && ctx.loadState !== PERMISSION_STATES.READY) return false
+  if (ctx.loadState && ctx.loadState !== PERMISSION_STATES.READY && ctx.loadState !== PERMISSION_STATES.STALE) {
+    return false
+  }
   if (ctx.isSuperAdmin || (Array.isArray(ctx.permissions) && ctx.permissions.includes('*'))) {
     return true
   }

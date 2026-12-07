@@ -1,0 +1,277 @@
+{
+  "generatedAt": "2026-12-07T07:47:30.117Z",
+  "config": {
+    "apiLatencyMs": 100,
+    "cpuRate": 4,
+    "iterations": 10
+  },
+  "coldLoadMs": 1814.65,
+  "initialDomNodes": 623,
+  "finalDomNodes": 4190,
+  "initialHeapMB": 2.47,
+  "finalHeapMB": 13.92,
+  "apiCountsTotal": 199,
+  "permissionCallsTotal": 51,
+  "scenarios": [
+    {
+      "scenario": "overview_to_achievements_and_back",
+      "durationMs": {
+        "count": 10,
+        "p50": 462.9,
+        "p95": 1386.71,
+        "max": 1386.71,
+        "mean": 573.21
+      },
+      "permissionCalls": {
+        "count": 10,
+        "p50": 1,
+        "p95": 1,
+        "max": 1,
+        "mean": 1
+      },
+      "totalApiCalls": {
+        "count": 10,
+        "p50": 5,
+        "p95": 6,
+        "max": 6,
+        "mean": 5.1
+      },
+      "longTasks": {
+        "count": 10,
+        "p50": 1,
+        "p95": 4,
+        "max": 4,
+        "mean": 1.6
+      },
+      "layoutCount": {
+        "count": 10,
+        "p50": 2,
+        "p95": 6,
+        "max": 6,
+        "mean": 2.7
+      },
+      "layoutDurationMs": {
+        "count": 10,
+        "p50": 19.48,
+        "p95": 293.98,
+        "max": 293.98,
+        "mean": 60.84
+      },
+      "recalcStyleMs": {
+        "count": 10,
+        "p50": 35.91,
+        "p95": 71.26,
+        "max": 71.26,
+        "mean": 41.7
+      }
+    },
+    {
+      "scenario": "achievements_requirements_institutions_users",
+      "durationMs": {
+        "count": 10,
+        "p50": 733,
+        "p95": 1175.13,
+        "max": 1175.13,
+        "mean": 783.69
+      },
+      "permissionCalls": {
+        "count": 10,
+        "p50": 1,
+        "p95": 1,
+        "max": 1,
+        "mean": 1
+      },
+      "totalApiCalls": {
+        "count": 10,
+        "p50": 5,
+        "p95": 6,
+        "max": 6,
+        "mean": 4.3
+      },
+      "longTasks": {
+        "count": 10,
+        "p50": 3,
+        "p95": 4,
+        "max": 4,
+        "mean": 2.9
+      },
+      "layoutCount": {
+        "count": 10,
+        "p50": 4,
+        "p95": 6,
+        "max": 6,
+        "mean": 4
+      },
+      "layoutDurationMs": {
+        "count": 10,
+        "p50": 107.52,
+        "p95": 203.63,
+        "max": 203.63,
+        "mean": 106.77
+      },
+      "recalcStyleMs": {
+        "count": 10,
+        "p50": 65.9,
+        "p95": 116.05,
+        "max": 116.05,
+        "mean": 72.54
+      }
+    },
+    {
+      "scenario": "ai_and_system_tabs",
+      "durationMs": {
+        "count": 10,
+        "p50": 470.63,
+        "p95": 782.61,
+        "max": 782.61,
+        "mean": 520.44
+      },
+      "permissionCalls": {
+        "count": 10,
+        "p50": 2,
+        "p95": 2,
+        "max": 2,
+        "mean": 2
+      },
+      "totalApiCalls": {
+        "count": 10,
+        "p50": 3,
+        "p95": 5,
+        "max": 5,
+        "mean": 3.6
+      },
+      "longTasks": {
+        "count": 10,
+        "p50": 0,
+        "p95": 1,
+        "max": 1,
+        "mean": 0.2
+      },
+      "layoutCount": {
+        "count": 10,
+        "p50": 3,
+        "p95": 5,
+        "max": 5,
+        "mean": 3.3
+      },
+      "layoutDurationMs": {
+        "count": 10,
+        "p50": 9.35,
+        "p95": 134.3,
+        "max": 134.3,
+        "mean": 31.38
+      },
+      "recalcStyleMs": {
+        "count": 10,
+        "p50": 23.91,
+        "p95": 57.61,
+        "max": 57.61,
+        "mean": 28.7
+      }
+    },
+    {
+      "scenario": "knowledge_graph_enter_exit",
+      "durationMs": {
+        "count": 10,
+        "p50": 841.95,
+        "p95": 4546.67,
+        "max": 4546.67,
+        "mean": 1278.66
+      },
+      "permissionCalls": {
+        "count": 10,
+        "p50": 1,
+        "p95": 1,
+        "max": 1,
+        "mean": 1
+      },
+      "totalApiCalls": {
+        "count": 10,
+        "p50": 6,
+        "p95": 7,
+        "max": 7,
+        "mean": 6.1
+      },
+      "longTasks": {
+        "count": 10,
+        "p50": 2,
+        "p95": 10,
+        "max": 10,
+        "mean": 2.8
+      },
+      "layoutCount": {
+        "count": 10,
+        "p50": 4,
+        "p95": 6,
+        "max": 6,
+        "mean": 3.9
+      },
+      "layoutDurationMs": {
+        "count": 10,
+        "p50": 27.87,
+        "p95": 81.59,
+        "max": 81.59,
+        "mean": 38.82
+      },
+      "recalcStyleMs": {
+        "count": 10,
+        "p50": 32.65,
+        "p95": 78.82,
+        "max": 78.82,
+        "mean": 36.5
+      }
+    },
+    {
+      "scenario": "sidebar_toggle_on_table",
+      "durationMs": {
+        "count": 10,
+        "p50": 455.27,
+        "p95": 681.64,
+        "max": 681.64,
+        "mean": 487.29
+      },
+      "permissionCalls": {
+        "count": 10,
+        "p50": 0,
+        "p95": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "totalApiCalls": {
+        "count": 10,
+        "p50": 0,
+        "p95": 1,
+        "max": 1,
+        "mean": 0.2
+      },
+      "longTasks": {
+        "count": 10,
+        "p50": 3,
+        "p95": 4,
+        "max": 4,
+        "mean": 2.9
+      },
+      "layoutCount": {
+        "count": 10,
+        "p50": 8,
+        "p95": 11,
+        "max": 11,
+        "mean": 8
+      },
+      "layoutDurationMs": {
+        "count": 10,
+        "p50": 133.5,
+        "p95": 210.82,
+        "max": 210.82,
+        "mean": 141.01
+      },
+      "recalcStyleMs": {
+        "count": 10,
+        "p50": 13.92,
+        "p95": 20.3,
+        "max": 20.3,
+        "mean": 14.75
+      }
+    }
+  ]
+}

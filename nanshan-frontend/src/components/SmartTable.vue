@@ -1,6 +1,11 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
 import { computeSmartColumnWidths } from '../utils/smartTableLayout.js'
+
+const props = defineProps({
+  mode: { type: String, default: 'auto' }, // 'auto' | 'fixed'
+  sampleRows: { type: Number, default: 15 },
+})
 
 const wrapRef = ref(null)
 const tooltipRef = ref(null)
@@ -16,8 +21,13 @@ let resizeObserver = null
 let mutationObserver = null
 let rafId = 0
 let isApplying = false
+let isActive = true
 let canvasCtx = null
 let activeCell = null
+let lastContainerWidth = 0
+let lastAppliedWidths = []
+let lastRowSignature = ''
+const textWidthCache = new Map()
 
 const getCanvasContext = (font) => {
   if (!canvasCtx && typeof document !== 'undefined') {
@@ -33,9 +43,16 @@ const getCanvasContext = (font) => {
 const measureTextWidth = (text, font) => {
   const clean = String(text || '').replace(/\s+/g, ' ').trim()
   if (!clean) return 0
+  const key = `${font || ''}|${clean}`
+  const cached = textWidthCache.get(key)
+  if (cached !== undefined) return cached
   const ctx = getCanvasContext(font)
-  if (!ctx) return clean.length * 13
-  return Math.ceil(ctx.measureText(clean).width)
+  const w = !ctx ? clean.length * 13 : Math.ceil(ctx.measureText(clean).width)
+  if (textWidthCache.size >= 2000) {
+    textWidthCache.clear()
+  }
+  textWidthCache.set(key, w)
+  return w
 }
 
 const getCellFont = (el, fallbackFont) => {
@@ -44,39 +61,47 @@ const getCellFont = (el, fallbackFont) => {
   return `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
 }
 
-const measureCellIntrinsicWidth = (cell, bodyFont) => {
+const measureCellIntrinsicWidth = (cell, bodyFont, padCache) => {
   const buttons = cell.querySelectorAll('button, a')
   if (buttons.length > 0) {
     let total = 0
     buttons.forEach((btn, i) => {
-      const btnFont = getCellFont(btn, bodyFont)
-      const labelW = measureTextWidth(btn.innerText || btn.textContent, btnFont)
-      const cs = window.getComputedStyle(btn)
-      const pad =
-        (parseFloat(cs.paddingLeft) || 0) +
-        (parseFloat(cs.paddingRight) || 0) +
-        (parseFloat(cs.borderLeftWidth) || 0) +
-        (parseFloat(cs.borderRightWidth) || 0)
-      total += Math.max(btn.offsetWidth || 0, labelW + pad)
+      const btnKey = btn.className || 'btn'
+      let cachedStyle = padCache.get(btnKey)
+      if (!cachedStyle) {
+        const btnFont = getCellFont(btn, bodyFont)
+        const cs = window.getComputedStyle(btn)
+        const pad =
+          (parseFloat(cs.paddingLeft) || 0) +
+          (parseFloat(cs.paddingRight) || 0) +
+          (parseFloat(cs.borderLeftWidth) || 0) +
+          (parseFloat(cs.borderRightWidth) || 0)
+        cachedStyle = { btnFont, pad }
+        padCache.set(btnKey, cachedStyle)
+      }
+      const labelW = measureTextWidth(btn.textContent, cachedStyle.btnFont)
+      total += Math.max(btn.offsetWidth || 0, labelW + cachedStyle.pad)
       if (i > 0) total += 14
     })
     return total + 6
   }
 
-  const text = (cell.innerText || cell.textContent || '').replace(/\s+/g, ' ').trim()
+  const text = (cell.textContent || '').replace(/\s+/g, ' ').trim()
   const textW = measureTextWidth(text, bodyFont)
   // 若单元格内包含状态徽章/圆点/标签等装饰元素，预留少量额外内边距
   const hasBadge = Boolean(cell.querySelector('span, i, svg'))
   return textW + (hasBadge ? 22 : 0)
 }
 
-const applyLayout = () => {
-  if (isApplying) return
+const applyLayout = (force = false) => {
+  if (isApplying || !isActive) return
+  if (typeof document !== 'undefined' && document.documentElement.dataset.sidebarAnimating === '1') return
   const wrap = wrapRef.value
   if (!wrap) return
   const table = wrap.querySelector('table')
   if (!table) return
 
+  // Phase 1: DOM Reads
   const wrapCs = window.getComputedStyle(wrap)
   const containerWidth = Math.floor(
     wrap.clientWidth - (parseFloat(wrapCs.paddingLeft) || 0) - (parseFloat(wrapCs.paddingRight) || 0)
@@ -86,32 +111,40 @@ const applyLayout = () => {
   const headerCells = Array.from(table.querySelectorAll('thead tr:first-child th'))
   if (!headerCells.length) return
 
+  const allBodyRows = Array.from(table.querySelectorAll('tbody tr')).filter((tr) => {
+    const cells = tr.querySelectorAll('td')
+    if (!cells.length) return false
+    if (cells.length === 1 && Number(cells[0].getAttribute('colspan') || 1) > 1) return false
+    return true
+  })
+  const firstRowText = allBodyRows[0]?.textContent?.slice(0, 48) || ''
+  const rowSignature = `${headerCells.length}:${allBodyRows.length}:${firstRowText}`
+  if (!force && props.mode === 'fixed' && lastContainerWidth === containerWidth && lastRowSignature === rowSignature) {
+    return
+  }
+
   isApplying = true
   try {
-    const sampleCell = table.querySelector('tbody td') || headerCells[0]
+    const sampleLimit = Math.max(5, Number(props.sampleRows) || 15)
+    const sampledRows = allBodyRows.slice(0, sampleLimit)
+    const sampleCell = sampledRows[0]?.querySelector('td') || headerCells[0]
     const bodyFont = getCellFont(sampleCell, '13px "Microsoft YaHei", sans-serif')
     const headerFont = getCellFont(headerCells[0], '600 13px "Microsoft YaHei", sans-serif')
-
-    const bodyRows = Array.from(table.querySelectorAll('tbody tr')).filter((tr) => {
-      const cells = tr.querySelectorAll('td')
-      if (!cells.length) return false
-      if (cells.length === 1 && Number(cells[0].getAttribute('colspan') || 1) > 1) return false
-      return true
-    })
+    const padCache = new Map()
 
     const colSpecs = headerCells.map((th, colIdx) => {
-      const headerText = (th.innerText || th.textContent || '').replace(/\s+/g, ' ').trim()
+      const headerText = (th.textContent || '').replace(/\s+/g, ' ').trim()
       const headerWidth = measureTextWidth(headerText, headerFont)
 
       const contentWidths = []
       let hasButtons = false
-      for (const tr of bodyRows) {
+      for (const tr of sampledRows) {
         const td = tr.children[colIdx]
         if (!td) continue
         if (td.querySelector('button, a')) {
           hasButtons = true
         }
-        contentWidths.push(measureCellIntrinsicWidth(td, bodyFont))
+        contentWidths.push(measureCellIntrinsicWidth(td, bodyFont, padCache))
       }
 
       const cs = window.getComputedStyle(th)
@@ -132,6 +165,19 @@ const applyLayout = () => {
       containerWidth
     )
 
+    const widthsUnchanged =
+      !force &&
+      lastContainerWidth === containerWidth &&
+      lastRowSignature === rowSignature &&
+      widths.length === lastAppliedWidths.length &&
+      widths.every((w, i) => w === lastAppliedWidths[i])
+
+    lastContainerWidth = containerWidth
+    lastRowSignature = rowSignature
+    if (widthsUnchanged) return
+    lastAppliedWidths = [...widths]
+
+    // Phase 2: DOM Writes
     let colgroup = table.querySelector(':scope > colgroup[data-smart-colgroup]')
     if (!colgroup) {
       colgroup = document.createElement('colgroup')
@@ -148,36 +194,37 @@ const applyLayout = () => {
         col = document.createElement('col')
         colgroup.appendChild(col)
       }
-      col.style.width = `${w}px`
+      const nextW = `${w}px`
+      if (col.style.width !== nextW) col.style.width = nextW
 
       const th = headerCells[idx]
       if (th) {
-        th.style.width = `${w}px`
-        th.style.minWidth = '0'
-        th.style.maxWidth = 'none'
+        if (th.style.width !== nextW) th.style.width = nextW
+        if (th.style.minWidth !== '0') th.style.minWidth = '0'
+        if (th.style.maxWidth !== 'none') th.style.maxWidth = 'none'
       }
     })
 
-    table.style.tableLayout = 'fixed'
-    table.style.width = '100%'
-    table.style.minWidth = '0'
-    table.style.maxWidth = '100%'
+    if (table.style.tableLayout !== 'fixed') table.style.tableLayout = 'fixed'
+    if (table.style.width !== '100%') table.style.width = '100%'
+    if (table.style.minWidth !== '0') table.style.minWidth = '0'
+    if (table.style.maxWidth !== '100%') table.style.maxWidth = '100%'
 
     headerCells.forEach((th) => {
-      th.setAttribute('data-smart-ellipsis', 'true')
+      if (!th.hasAttribute('data-smart-ellipsis')) th.setAttribute('data-smart-ellipsis', 'true')
     })
 
-    for (const tr of table.querySelectorAll('tbody tr')) {
+    for (const tr of allBodyRows) {
       const cells = Array.from(tr.children)
       cells.forEach((td, idx) => {
         const isSpanRow = Number(td.getAttribute('colspan') || 1) > 1
         const noEllipsis = isSpanRow || (specs[idx] && specs[idx].noEllipsis)
         if (noEllipsis) {
-          td.removeAttribute('data-smart-ellipsis')
-          td.setAttribute('data-smart-no-ellipsis', 'true')
+          if (td.hasAttribute('data-smart-ellipsis')) td.removeAttribute('data-smart-ellipsis')
+          if (!td.hasAttribute('data-smart-no-ellipsis')) td.setAttribute('data-smart-no-ellipsis', 'true')
         } else {
-          td.removeAttribute('data-smart-no-ellipsis')
-          td.setAttribute('data-smart-ellipsis', 'true')
+          if (td.hasAttribute('data-smart-no-ellipsis')) td.removeAttribute('data-smart-no-ellipsis')
+          if (!td.hasAttribute('data-smart-ellipsis')) td.setAttribute('data-smart-ellipsis', 'true')
         }
       })
     }
@@ -186,12 +233,13 @@ const applyLayout = () => {
   }
 }
 
-const scheduleLayout = () => {
-  if (isApplying) return
+const scheduleLayout = (force = false) => {
+  if (isApplying || !isActive) return
+  if (typeof document !== 'undefined' && document.documentElement.dataset.sidebarAnimating === '1') return
   if (rafId) cancelAnimationFrame(rafId)
   rafId = requestAnimationFrame(() => {
     rafId = 0
-    applyLayout()
+    applyLayout(force)
   })
 }
 
@@ -285,20 +333,32 @@ const handleMouseOut = (event) => {
   hideTooltip()
 }
 
-onMounted(() => {
-  scheduleLayout()
+const onSidebarSettled = () => {
+  if (isActive) scheduleLayout(true)
+}
 
-  if (typeof ResizeObserver !== 'undefined' && wrapRef.value) {
-    resizeObserver = new ResizeObserver(() => {
+const startObservers = () => {
+  if (typeof ResizeObserver !== 'undefined' && wrapRef.value && !resizeObserver) {
+    resizeObserver = new ResizeObserver((entries) => {
+      if (!isActive) return
+      if (document.documentElement.dataset.sidebarAnimating === '1') return
+      const width = Math.floor(entries?.[0]?.contentRect?.width || 0)
+      if (width <= 0 || Math.abs(width - lastContainerWidth) < 2) return
       hideTooltip()
       scheduleLayout()
     })
     resizeObserver.observe(wrapRef.value)
   }
 
-  if (typeof MutationObserver !== 'undefined' && wrapRef.value) {
-    mutationObserver = new MutationObserver(() => {
-      if (!isApplying) {
+  if (typeof MutationObserver !== 'undefined' && wrapRef.value && !mutationObserver) {
+    mutationObserver = new MutationObserver((mutations) => {
+      if (isApplying || !isActive) return
+      const hasRelevant = mutations.some((m) => {
+        const target = m.target
+        if (target?.closest?.('colgroup[data-smart-colgroup]')) return false
+        return m.type === 'childList' || m.type === 'characterData'
+      })
+      if (hasRelevant) {
         scheduleLayout()
       }
     })
@@ -308,14 +368,44 @@ onMounted(() => {
       characterData: true
     })
   }
+}
 
+const stopObservers = () => {
+  if (rafId) {
+    cancelAnimationFrame(rafId)
+    rafId = 0
+  }
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  mutationObserver?.disconnect()
+  mutationObserver = null
+}
+
+onMounted(() => {
+  isActive = true
+  scheduleLayout()
+  startObservers()
+  window.addEventListener('nanshan-sidebar-settled', onSidebarSettled)
   window.addEventListener('scroll', hideTooltip, true)
 })
 
+onActivated(() => {
+  isActive = true
+  startObservers()
+  scheduleLayout()
+})
+
+onDeactivated(() => {
+  isActive = false
+  hideTooltip()
+  stopObservers()
+})
+
 onBeforeUnmount(() => {
-  if (rafId) cancelAnimationFrame(rafId)
-  resizeObserver?.disconnect()
-  mutationObserver?.disconnect()
+  isActive = false
+  hideTooltip()
+  stopObservers()
+  window.removeEventListener('nanshan-sidebar-settled', onSidebarSettled)
   window.removeEventListener('scroll', hideTooltip, true)
 })
 </script>
