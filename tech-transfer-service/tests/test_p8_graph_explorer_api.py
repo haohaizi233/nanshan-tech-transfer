@@ -282,3 +282,19 @@ def test_p8_ui_c_analyze_kg_with_ai_whitelist_and_degradation(monkeypatch):
     assert degraded["highlightNodeIds"] == ["achievement:1", "demand:2"]
     assert degraded["highlightEdgeIds"] == ["edge:11"]
     assert any("降级" in item for item in degraded["limitations"])
+
+
+def test_p8_ui_kg_routes_declared_in_rbac_enforcer():
+    from config import settings
+    from core.rbac_enforcer import ADMIN_ROUTE_PERMISSIONS
+
+    prefix = settings.API_PREFIX
+    expected = [
+        ("GET", f"{prefix}/admin/knowledge-graph/entities/{{entity_type}}/{{entity_id}}"),
+        ("GET", f"{prefix}/admin/knowledge-graph/neighbors"),
+        ("GET", f"{prefix}/admin/knowledge-graph/stats"),
+        ("POST", f"{prefix}/admin/knowledge-graph/paths"),
+        ("POST", f"{prefix}/admin/knowledge-graph/ai/analyze"),
+    ]
+    for key in expected:
+        assert key in ADMIN_ROUTE_PERMISSIONS, f"Missing RBAC rule for {key}"

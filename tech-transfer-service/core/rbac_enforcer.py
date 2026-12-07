@@ -466,6 +466,13 @@ ADMIN_ROUTE_PERMISSIONS: dict[tuple[str, str], PermissionRule] = {
         "business.review", "knowledge_graph", DataPolicy.PLATFORM_ONLY
     ),
     ("GET", f"{P}/admin/knowledge-graph/subgraph"): _r("business.read", "knowledge_graph", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/knowledge-graph/entities/{{entity_type}}/{{entity_id}}"): _r(
+        "business.read", "knowledge_graph", DataPolicy.PLATFORM_ONLY
+    ),
+    ("GET", f"{P}/admin/knowledge-graph/neighbors"): _r("business.read", "knowledge_graph", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/knowledge-graph/stats"): _r("business.read", "knowledge_graph", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/knowledge-graph/paths"): _r("business.read", "knowledge_graph", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/knowledge-graph/ai/analyze"): _r("business.read", "knowledge_graph", DataPolicy.PLATFORM_ONLY),
     ("GET", f"{P}/admin/knowledge-graph/industry-intelligence"): _r(
         "business.read", "knowledge_graph", DataPolicy.PLATFORM_ONLY
     ),
