@@ -82,7 +82,8 @@ class DeterministicHashEmbeddingProvider:
         if len(cleaned) >= 3:
             tokens.extend(cleaned[i : i + 3] for i in range(len(cleaned) - 2))
         for tok in tokens:
-            digest = hashlib.blake2b(tok.encode("utf-8"), digest_size=8).digest()
+            salted = f"{self.model_version}:{tok}"
+            digest = hashlib.blake2b(salted.encode("utf-8"), digest_size=8).digest()
             idx = int.from_bytes(digest[:4], "little") % self.dims
             sign = 1.0 if (digest[4] & 1) == 0 else -1.0
             vec[idx] += sign

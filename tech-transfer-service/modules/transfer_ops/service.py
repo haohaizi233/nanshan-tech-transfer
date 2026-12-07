@@ -333,6 +333,35 @@ def _tokenize_zh_en(text: str) -> set[str]:
     return words
 
 
+def _price_budget_compatible(
+    source_type: str,
+    source_item: dict[str, Any],
+    cand: dict[str, Any],
+) -> tuple[bool, float, str | None]:
+    ach = source_item if source_type == "achievement" else cand
+    dem = cand if source_type == "achievement" else source_item
+    p_min = ach.get("price_min_wan")
+    p_max = ach.get("price_max_wan")
+    b_min = dem.get("budget_min_wan")
+    b_max = dem.get("budget_max_wan")
+    try:
+        p_lo = float(p_min) if p_min is not None else None
+        p_hi = float(p_max) if p_max is not None else p_lo
+        b_lo = float(b_min) if b_min is not None else None
+        b_hi = float(b_max) if b_max is not None else b_lo
+    except (TypeError, ValueError):
+        return True, 0.0, None
+    if p_lo is None or b_hi is None:
+        return True, 0.0, None
+    if p_lo > 0 and b_hi > 0 and p_lo > b_hi * 1.5:
+        return False, 0.0, "price_exceeds_budget"
+    if b_lo is not None and p_hi is not None and b_lo > 0 and p_hi > 0 and p_hi < b_lo * 0.4:
+        return False, 0.0, "price_far_below_budget"
+    if (p_hi is None or b_lo is None or p_hi >= b_lo) and p_lo <= b_hi:
+        return True, 0.15, "报价与预算区间匹配"
+    return True, 0.05, "报价与预算区间接近"
+
+
 def compute_bidirectional_matches(
     source_type: str,
     source_item: dict[str, Any],
@@ -341,12 +370,20 @@ def compute_bidirectional_matches(
     min_score: float = 0.15,
     limit: int = 10,
 ) -> list[dict[str, Any]]:
-    """成果→需求 / 需求→成果 双向匹配（内置未发布/同主过滤与可解释依据）。"""
+    """成果→需求 / 需求→成果 双向匹配（内置硬约束过滤、多信号融合评分与可解释依据）。"""
     if source_type not in {"achievement", "demand"}:
         raise bad_request("source_type 必须为 achievement 或 demand")
 
     source_owner = source_item.get("owner_user_id")
-    src_text = " ".join(str(source_item.get(k) or "") for k in ("title", "tech_intro", "description", "region"))
+    src_fields = [
+        str(source_item.get(k) or "")
+        for k in ("title", "tech_intro", "description", "region")
+    ]
+    for list_key in ("application_fields", "innovation_points", "coop_mode"):
+        val = source_item.get(list_key)
+        if isinstance(val, (list, tuple)):
+            src_fields.append(" ".join(str(x) for x in val if x))
+    src_text = " ".join(src_fields)
     src_tokens = _tokenize_zh_en(src_text)
     if not src_tokens:
         return []
@@ -357,15 +394,39 @@ def compute_bidirectional_matches(
             continue
         if source_owner is not None and cand.get("owner_user_id") == source_owner:
             continue
-        cand_text = " ".join(str(cand.get(k) or "") for k in ("title", "tech_intro", "description", "region"))
+        budget_ok, budget_bonus, budget_reason = _price_budget_compatible(source_type, source_item, cand)
+        if not budget_ok:
+            continue
+
+        cand_fields = [
+            str(cand.get(k) or "")
+            for k in ("title", "tech_intro", "description", "region")
+        ]
+        for list_key in ("application_fields", "innovation_points", "coop_mode"):
+            val = cand.get(list_key)
+            if isinstance(val, (list, tuple)):
+                cand_fields.append(" ".join(str(x) for x in val if x))
+        cand_text = " ".join(cand_fields)
         cand_tokens = _tokenize_zh_en(cand_text)
         overlap = src_tokens & cand_tokens
-        if not overlap:
+        vec_sim = float(cand.get("_vector_similarity") or 0.0)
+        if not overlap and vec_sim < 0.25:
             continue
-        score = len(overlap) / max(1, min(len(src_tokens), len(cand_tokens)))
-        score = round(min(1.0, score), 4)
+
+        text_score = len(overlap) / max(1, min(len(src_tokens), len(cand_tokens))) if overlap else 0.0
+        combined = text_score * 0.75 + max(0.0, vec_sim) * 0.25 + budget_bonus
+        score = round(min(1.0, combined), 4)
         if score < min_score:
             continue
+
+        reasons: list[str] = []
+        if overlap:
+            reasons.append(f"关键词重合({len(overlap)}项)")
+        if vec_sim >= 0.25:
+            reasons.append(f"语义向量相似度({vec_sim:.2f})")
+        if budget_reason:
+            reasons.append(budget_reason)
+
         matches.append(
             {
                 "targetType": "demand" if source_type == "achievement" else "achievement",
@@ -373,6 +434,12 @@ def compute_bidirectional_matches(
                 "title": cand.get("title") or "",
                 "score": score,
                 "matchedTerms": sorted(overlap)[:8],
+                "reasons": reasons,
+                "matchSignals": {
+                    "textScore": round(text_score, 4),
+                    "vectorSimilarity": round(vec_sim, 4),
+                    "budgetBonus": round(budget_bonus, 4),
+                },
             }
         )
     matches.sort(key=lambda x: (-x["score"], x["targetId"]))

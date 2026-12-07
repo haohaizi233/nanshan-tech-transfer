@@ -75,7 +75,8 @@ def search_achievements(
     taxonomy_overrides: dict[str, list[str]] | None = None,
 ) -> list[dict]:
 
-    limit = min(max(limit, 1), 30)
+    max_limit = 100 if target_ids is not None else 30
+    limit = min(max(limit, 1), max_limit)
     cfg = strategy or retrieval.StrategyConfig()
     expansions = retrieval.merge_expansions(KEYWORD_EXPANSIONS, taxonomy_overrides)
     plan = retrieval.build_term_plan(keywords, expansions, max_expanded_terms=cfg.max_expanded_terms)
@@ -91,10 +92,11 @@ def search_achievements(
     if region:
         raise ValueError("成果未披露地域字段，无法核实该地域条件")
     if target_ids is not None:
-        if not target_ids:
+        dedup_ids = list(dict.fromkeys(int(x) for x in target_ids if int(x) > 0))[:100]
+        if not dedup_ids:
             return []
         base_conditions.append("id = ANY(%s)")
-        base_params.append(target_ids[:10])
+        base_params.append(dedup_ids)
 
     # 不把用户自己的成果推荐给自己（owner_user_id 可空：未绑定归属人的成果仍可被检索到）
     if exclude_owner_user_id is not None:
@@ -104,13 +106,14 @@ def search_achievements(
     # =========================
     # 关键词（原词 + 同义扩展，OR 关系）
     # =========================
-    # 关键词条件依赖物化后的检索列，只能留在 CTE 外层。
-
-    keyword_sql, keyword_params = retrieval.keyword_condition("achievement", plan)
+    # 关键词条件依赖物化后的检索列，只能留在 CTE 外层；
+    # 当按 target_ids 水合向量/图谱召回池时，跳过关键词 LIKE 过滤，仅保留硬约束。
     outer_conditions: list[str] = []
-    if keyword_sql:
-        outer_conditions.append(keyword_sql)
-        params.extend(keyword_params)
+    if target_ids is None:
+        keyword_sql, keyword_params = retrieval.keyword_condition("achievement", plan)
+        if keyword_sql:
+            outer_conditions.append(keyword_sql)
+            params.extend(keyword_params)
 
     # =========================
     # 机构
@@ -179,7 +182,8 @@ def search_achievements(
     #   3) 外层 WHERE 里的关键词参数
     #   4) LIMIT
     params = base_params + relevance_params + params
-    params.append(max(5, min(50, cfg.candidate_limit)))
+    sql_limit = max(limit, 100) if target_ids is not None else max(5, min(50, cfg.candidate_limit))
+    params.append(sql_limit)
 
     sql = f"""
         {taxonomy.searchable_cte("achievement", "achievement", projection, base_where)}

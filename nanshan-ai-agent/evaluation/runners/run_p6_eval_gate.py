@@ -40,6 +40,8 @@ def run_eval_gate(
 
     case_reports: list[dict[str, Any]] = []
     ir_cases: list[dict[str, Any]] = []
+    channel_contributions: dict[str, int] = {}
+    private_leak_count = 0
 
     raw_cases = dataset.get("cases") or []
     if split:
@@ -67,10 +69,15 @@ def run_eval_gate(
         forbidden_hits = [rid for rid in returned_ids if rid in set(case.get("forbidden_ids") or [])]
         constraint_violations = 0
         for rid in returned_ids:
-            ok, _ = verify_hard_constraints(entity_type, by_id[rid], constraints)
+            row = by_id[rid]
+            ok, _ = verify_hard_constraints(entity_type, row, constraints)
             if not ok:
                 constraint_violations += 1
+            if row.get("status") != "published" or row.get("deleted_at") is not None:
+                private_leak_count += 1
         constraint_violations += len(forbidden_hits)
+        for ch, cnt in (out["diagnostics"].get("channelCounts") or {}).items():
+            channel_contributions[ch] = channel_contributions.get(ch, 0) + int(cnt)
 
         relevant_ids = [int(x) for x in (case.get("relevant_ids") or [])]
         rel_set = set(relevant_ids)
@@ -119,8 +126,11 @@ def run_eval_gate(
         )
 
     agg = aggregate_metrics(ir_cases)
+    agg["privateLeakCount"] = private_leak_count
+    agg["channelContributions"] = channel_contributions
     gate_checks = {
         "hardConstraintViolationRateZero": agg.get("hardConstraintViolationRate", 1.0) == 0.0,
+        "privateLeakCountZero": private_leak_count == 0,
         "zeroResultAccuracy": agg.get("zeroResultAccuracy", 0.0) >= 0.90,
         "recallAt10Min": agg.get("recallAt10", 0.0) >= 0.85,
         "mrrMin": agg.get("mrr", 0.0) >= 0.70,

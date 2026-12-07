@@ -259,7 +259,13 @@ class HybridRetrievalEngine:
         constraints: dict[str, Any] | None = None,
         top_k: int = 10,
         precomputed_embeddings: dict[int, list[float]] | None = None,
+        vector_hits: list[RecallHit] | None = None,
         graph_hits: list[RecallHit] | None = None,
+        enable_vector_channel: bool = True,
+        enable_trigram_channel: bool = True,
+        rrf_k: int = 60,
+        rerank_limit: int = 20,
+        score_threshold: float = 0.0,
     ) -> dict[str, Any]:
         clean_query = str(query or "").strip()
         kw_list = list(keywords or ([clean_query] if clean_query else []))
@@ -292,28 +298,30 @@ class HybridRetrievalEngine:
         ]
 
         # 2. Trigram fuzzy channel
-        q_grams = _trigrams(clean_query or " ".join(kw_list))
-        tri_scored: list[tuple[float, dict[str, Any]]] = []
-        if q_grams:
-            for item in corpus:
-                text_blob = " ".join(_item_text_fields(entity_type, item).values())
-                d_grams = _trigrams(text_blob)
-                if not d_grams:
-                    continue
-                overlap = len(q_grams & d_grams) / max(1, len(q_grams))
-                if overlap >= 0.18:
-                    tri_scored.append((overlap, item))
-        tri_scored.sort(key=lambda x: x[0], reverse=True)
-        trigram_hits = [
-            RecallHit(
-                item_id=int(item["id"]),
-                channel="trigram",
-                raw_score=sc,
-                rank=idx + 1,
-                reason=f"字形相似度({sc:.2f})",
-            )
-            for idx, (sc, item) in enumerate(tri_scored[:50])
-        ]
+        trigram_hits: list[RecallHit] = []
+        if enable_trigram_channel:
+            q_grams = _trigrams(clean_query or " ".join(kw_list))
+            tri_scored: list[tuple[float, dict[str, Any]]] = []
+            if q_grams:
+                for item in corpus:
+                    text_blob = " ".join(_item_text_fields(entity_type, item).values())
+                    d_grams = _trigrams(text_blob)
+                    if not d_grams:
+                        continue
+                    overlap = len(q_grams & d_grams) / max(1, len(q_grams))
+                    if overlap >= 0.18:
+                        tri_scored.append((overlap, item))
+            tri_scored.sort(key=lambda x: x[0], reverse=True)
+            trigram_hits = [
+                RecallHit(
+                    item_id=int(item["id"]),
+                    channel="trigram",
+                    raw_score=sc,
+                    rank=idx + 1,
+                    reason=f"字形相似度({sc:.2f})",
+                )
+                for idx, (sc, item) in enumerate(tri_scored[:50])
+            ]
 
         # 3. Taxonomy synonym / expansion channel
         tax_scored: list[tuple[float, dict[str, Any]]] = []
@@ -334,42 +342,52 @@ class HybridRetrievalEngine:
             for idx, (sc, item) in enumerate(tax_scored[:50])
         ]
 
-        # 4. Semantic vector channel (degrades safely if provider fails)
+        # 4. Semantic vector channel:
+        # 优先直接采信外部 pgvector 独立召回结果，避免在线重复计算文档向量；
+        # 仅在未传入 vector_hits 且通道开启时，使用进程内向量器回退（用于离线/单测）。
         degraded_channels: list[str] = []
+        disabled_channels: list[str] = []
+        if not enable_trigram_channel:
+            disabled_channels.append("trigram")
         semantic_hits: list[RecallHit] = []
-        try:
-            q_vec = self.embedding_provider.embed(clean_query or " ".join(kw_list))
-            sem_scored: list[tuple[float, dict[str, Any]]] = []
-            for item in corpus:
-                item_id = int(item["id"])
-                if precomputed_embeddings and item_id in precomputed_embeddings:
-                    d_vec = precomputed_embeddings[item_id]
-                else:
-                    d_vec = self.embedding_provider.embed(canonical_entity_text(entity_type, item))
-                sim = cosine_similarity(q_vec, d_vec)
-                if sim >= self.semantic_min_similarity:
-                    sem_scored.append((sim, item))
-            sem_scored.sort(key=lambda x: x[0], reverse=True)
-            semantic_hits = [
-                RecallHit(
-                    item_id=int(item["id"]),
-                    channel="semantic_vector",
-                    raw_score=sim,
-                    rank=idx + 1,
-                    reason=f"语义向量({sim:.2f})",
-                )
-                for idx, (sim, item) in enumerate(sem_scored[:50])
-            ]
-        except Exception as exc:
-            from app.services.retrieval_diagnostics import RetrievalErrorCode, record_channel_event
+        if not enable_vector_channel:
+            disabled_channels.append("semantic_vector")
+        elif vector_hits is not None:
+            semantic_hits = list(vector_hits)
+        else:
+            try:
+                q_vec = self.embedding_provider.embed(clean_query or " ".join(kw_list))
+                sem_scored: list[tuple[float, dict[str, Any]]] = []
+                for item in corpus:
+                    item_id = int(item["id"])
+                    if precomputed_embeddings and item_id in precomputed_embeddings:
+                        d_vec = precomputed_embeddings[item_id]
+                    else:
+                        d_vec = self.embedding_provider.embed(canonical_entity_text(entity_type, item))
+                    sim = cosine_similarity(q_vec, d_vec)
+                    if sim >= self.semantic_min_similarity:
+                        sem_scored.append((sim, item))
+                sem_scored.sort(key=lambda x: x[0], reverse=True)
+                semantic_hits = [
+                    RecallHit(
+                        item_id=int(item["id"]),
+                        channel="semantic_vector",
+                        raw_score=sim,
+                        rank=idx + 1,
+                        reason=f"语义向量({sim:.2f})",
+                    )
+                    for idx, (sim, item) in enumerate(sem_scored[:50])
+                ]
+            except Exception as exc:
+                from app.services.retrieval_diagnostics import RetrievalErrorCode, record_channel_event
 
-            record_channel_event(
-                "semantic_vector",
-                status="degraded",
-                error_code=RetrievalErrorCode.EMBEDDING_PROVIDER_ERROR,
-                detail=type(exc).__name__,
-            )
-            degraded_channels.append("semantic_vector")
+                record_channel_event(
+                    "semantic_vector",
+                    status="degraded",
+                    error_code=RetrievalErrorCode.EMBEDDING_PROVIDER_ERROR,
+                    detail=type(exc).__name__,
+                )
+                degraded_channels.append("semantic_vector")
 
         channel_hits = {
             "keyword": keyword_hits,
@@ -379,7 +397,7 @@ class HybridRetrievalEngine:
         }
         if graph_hits:
             channel_hits["graph"] = list(graph_hits)
-        fused = rrf_fuse(channel_hits)
+        fused = rrf_fuse(channel_hits, k=max(1, int(rrf_k)))
 
         by_id = {int(item["id"]): item for item in corpus}
         verified_pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
@@ -395,12 +413,20 @@ class HybridRetrievalEngine:
                 continue
             verified_pairs.append((item, prov))
 
+        rerank_cap = max(1, int(rerank_limit))
         reranked = rerank_with_features(
             clean_query,
             entity_type,
-            verified_pairs,
+            verified_pairs[:rerank_cap],
             literal_terms=plan.literal,
-        )[: max(1, int(top_k))]
+        )
+        if score_threshold > 0:
+            reranked = [
+                (item, prov)
+                for item, prov in reranked
+                if float(prov.get("rerankScore") or 0.0) >= float(score_threshold)
+            ]
+        reranked = reranked[: max(1, int(top_k))]
 
         results: list[dict[str, Any]] = []
         for item, prov in reranked:
@@ -427,6 +453,7 @@ class HybridRetrievalEngine:
             "results": results,
             "diagnostics": {
                 "degradedChannels": degraded_channels,
+                "disabledChannels": disabled_channels,
                 "filteredByHardConstraint": filtered_by_hard_constraint,
                 "channelCounts": {k: len(v) for k, v in channel_hits.items()},
                 "fusedCount": len(fused),

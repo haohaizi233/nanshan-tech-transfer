@@ -43,6 +43,8 @@ class StrategyConfig:
     enable_trigram_channel: bool = True
     enable_graph_channel: bool = False
     rrf_k: int = 60
+    rerank_limit: int = 20
+    score_threshold: float = 0.0
 
     @classmethod
     def from_snapshot(cls, snap: object | None) -> StrategyConfig:
@@ -62,6 +64,8 @@ class StrategyConfig:
             enable_trigram_channel=bool(get("enableTrigramChannel", True)),
             enable_graph_channel=bool(get("enableGraphChannel", False)),
             rrf_k=max(10, min(120, int(get("rrfK", 60) or 60))),
+            rerank_limit=max(1, min(100, int(get("rerankLimit", 20) or 20))),
+            score_threshold=max(0.0, float(get("scoreThreshold", 0.0) or 0.0)),
         )
 
 

@@ -123,6 +123,56 @@ def claim_next_match_tasks(
         return [dict(r) for r in (cur.fetchall() or [])]
 
 
+def _attach_vector_similarities(
+    cur: Any,
+    source_type: str,
+    source_id: int,
+    target_type: str,
+    candidates: list[dict[str, Any]],
+) -> None:
+    if not candidates or not _table_exists(cur, "ai_embedding_record"):
+        return
+    try:
+        cur.execute(
+            """
+            SELECT embedding_json
+              FROM ai_embedding_record
+             WHERE entity_type = %s AND entity_id = %s AND status = 'ready'
+             ORDER BY updated_at DESC
+             LIMIT 1
+            """,
+            (source_type, int(source_id)),
+        )
+        src_emb = cur.fetchone()
+        if not src_emb or not src_emb.get("embedding_json"):
+            return
+        src_vec = [float(x) for x in src_emb["embedding_json"]]
+        cand_ids = [int(c["id"]) for c in candidates]
+        cur.execute(
+            """
+            SELECT entity_id, embedding_json
+              FROM ai_embedding_record
+             WHERE entity_type = %s AND entity_id = ANY(%s) AND status = 'ready'
+            """,
+            (target_type, cand_ids),
+        )
+        vec_map = {
+            int(r["entity_id"]): [float(x) for x in r["embedding_json"]]
+            for r in (cur.fetchall() or [])
+            if r.get("embedding_json")
+        }
+        for c in candidates:
+            cvec = vec_map.get(int(c["id"]))
+            if cvec and len(cvec) == len(src_vec):
+                dot = sum(a * b for a, b in zip(src_vec, cvec, strict=True))
+                na = sum(a * a for a in src_vec) ** 0.5
+                nb = sum(b * b for b in cvec) ** 0.5
+                if na > 0 and nb > 0:
+                    c["_vector_similarity"] = max(0.0, min(1.0, dot / (na * nb)))
+    except Exception as exc:
+        logger.debug("attach_vector_similarities skipped: %s", type(exc).__name__)
+
+
 def _load_source_and_candidates(
     cur: Any,
     source_type: str,
@@ -132,7 +182,8 @@ def _load_source_and_candidates(
         cur.execute(
             """
             SELECT id, title, tech_intro, '' AS description, '' AS region,
-                   owner_user_id, org_id, status, deleted_at
+                   application_fields, innovation_points, maturity_level,
+                   price_min_wan, price_max_wan, owner_user_id, org_id, status, deleted_at
               FROM achievement
              WHERE id = %s
             """,
@@ -141,22 +192,41 @@ def _load_source_and_candidates(
         src = cur.fetchone()
         if not src or src.get("deleted_at") is not None or src.get("status") != "published":
             return None, []
-        cur.execute(
-            """
-            SELECT id, title, '' AS tech_intro, description, region,
-                   owner_user_id, org_id, status, deleted_at
-              FROM demand
-             WHERE status = 'published' AND deleted_at IS NULL
-             ORDER BY id DESC
-             LIMIT 500
-            """
-        )
+        owner = src.get("owner_user_id")
+        if owner is not None:
+            cur.execute(
+                """
+                SELECT id, title, '' AS tech_intro, description, region,
+                       coop_mode, budget_min_wan, budget_max_wan,
+                       owner_user_id, org_id, status, deleted_at
+                  FROM demand
+                 WHERE status = 'published' AND deleted_at IS NULL
+                   AND (owner_user_id IS NULL OR owner_user_id <> %s)
+                 ORDER BY updated_at DESC NULLS LAST, id DESC
+                 LIMIT 500
+                """,
+                (owner,),
+            )
+        else:
+            cur.execute(
+                """
+                SELECT id, title, '' AS tech_intro, description, region,
+                       coop_mode, budget_min_wan, budget_max_wan,
+                       owner_user_id, org_id, status, deleted_at
+                  FROM demand
+                 WHERE status = 'published' AND deleted_at IS NULL
+                 ORDER BY updated_at DESC NULLS LAST, id DESC
+                 LIMIT 500
+                """
+            )
         cands = [dict(r) for r in (cur.fetchall() or [])]
+        _attach_vector_similarities(cur, "achievement", int(source_id), "demand", cands)
         return dict(src), cands
 
     cur.execute(
         """
         SELECT id, title, '' AS tech_intro, description, region,
+               coop_mode, budget_min_wan, budget_max_wan,
                owner_user_id, org_id, status, deleted_at
           FROM demand
          WHERE id = %s
@@ -166,17 +236,35 @@ def _load_source_and_candidates(
     src = cur.fetchone()
     if not src or src.get("deleted_at") is not None or src.get("status") != "published":
         return None, []
-    cur.execute(
-        """
-        SELECT id, title, tech_intro, '' AS description, '' AS region,
-               owner_user_id, org_id, status, deleted_at
-          FROM achievement
-         WHERE status = 'published' AND deleted_at IS NULL
-         ORDER BY id DESC
-         LIMIT 500
-        """
-    )
+    owner = src.get("owner_user_id")
+    if owner is not None:
+        cur.execute(
+            """
+            SELECT id, title, tech_intro, '' AS description, '' AS region,
+                   application_fields, innovation_points, maturity_level,
+                   price_min_wan, price_max_wan, owner_user_id, org_id, status, deleted_at
+              FROM achievement
+             WHERE status = 'published' AND deleted_at IS NULL
+               AND (owner_user_id IS NULL OR owner_user_id <> %s)
+             ORDER BY updated_at DESC NULLS LAST, id DESC
+             LIMIT 500
+            """,
+            (owner,),
+        )
+    else:
+        cur.execute(
+            """
+            SELECT id, title, tech_intro, '' AS description, '' AS region,
+                   application_fields, innovation_points, maturity_level,
+                   price_min_wan, price_max_wan, owner_user_id, org_id, status, deleted_at
+              FROM achievement
+             WHERE status = 'published' AND deleted_at IS NULL
+             ORDER BY updated_at DESC NULLS LAST, id DESC
+             LIMIT 500
+            """
+        )
     cands = [dict(r) for r in (cur.fetchall() or [])]
+    _attach_vector_similarities(cur, "demand", int(source_id), "achievement", cands)
     return dict(src), cands
 
 

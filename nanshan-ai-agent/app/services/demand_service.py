@@ -46,7 +46,8 @@ def search_demands(
     taxonomy_overrides: dict[str, list[str]] | None = None,
 ) -> list[dict]:
 
-    limit = min(max(limit, 1), 30)
+    max_limit = 100 if target_ids is not None else 30
+    limit = min(max(limit, 1), max_limit)
     cfg = strategy or retrieval.StrategyConfig()
     expansions = retrieval.merge_expansions(taxonomy.KEYWORD_EXPANSIONS, taxonomy_overrides)
     plan = retrieval.build_term_plan(keywords, expansions, max_expanded_terms=cfg.max_expanded_terms)
@@ -74,10 +75,11 @@ def search_demands(
     base_params: list = []
 
     if target_ids is not None:
-        if not target_ids:
+        dedup_ids = list(dict.fromkeys(int(x) for x in target_ids if int(x) > 0))[:100]
+        if not dedup_ids:
             return []
         base_conditions.append("id = ANY(%s)")
-        base_params.append(target_ids[:10])
+        base_params.append(dedup_ids)
 
     # 不把用户自己的需求推荐给自己
     if exclude_owner_user_id is not None:
@@ -140,12 +142,15 @@ def search_demands(
     # =========================
     # 关键词条件依赖物化后的检索列，只能留在 CTE 外层。
 
-    keyword_sql, keyword_params = retrieval.keyword_condition("demand", plan)
+    # 关键词条件依赖物化后的检索列，只能留在 CTE 外层；
+    # 当按 target_ids 水合向量/图谱召回池时，跳过关键词 LIKE 过滤，仅保留硬约束。
     outer_conditions: list[str] = []
     outer_params: list = []
-    if keyword_sql:
-        outer_conditions.append(keyword_sql)
-        outer_params.extend(keyword_params)
+    if target_ids is None:
+        keyword_sql, keyword_params = retrieval.keyword_condition("demand", plan)
+        if keyword_sql:
+            outer_conditions.append(keyword_sql)
+            outer_params.extend(keyword_params)
 
     # 相关度下沉到 SQL：候选池按相关度排序，created_at 只作同分次级键。
     # （旧实现是 ORDER BY created_at DESC LIMIT 50，高相关的历史需求会被挤掉。）
@@ -161,7 +166,8 @@ def search_demands(
     #   3) 外层 WHERE 里的关键词参数
     #   4) LIMIT
     params = base_params + relevance_params + outer_params
-    params.append(max(5, min(50, cfg.candidate_limit)))
+    sql_limit = max(limit, 100) if target_ids is not None else max(5, min(50, cfg.candidate_limit))
+    params.append(sql_limit)
 
     sql = f"""
         {taxonomy.searchable_cte("demand", "demand", _PROJECTION, base_where)}

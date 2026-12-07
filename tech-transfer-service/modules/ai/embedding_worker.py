@@ -276,6 +276,42 @@ def process_embedding_job(
             if len(vec) != dims:
                 raise ValueError(f"Expected {dims} embedding dims, got {len(vec)}")
 
+            # 并发防陈旧保护：生成向量后再次核对实时记录，防止外部模型耗时期间实体被修改或下架。
+            live_item = _load_entity(cur, entity_type, entity_id)
+            if not live_item or live_item.get("deleted_at") is not None or live_item.get("status") != "published":
+                cur.execute(
+                    """
+                    UPDATE ai_embedding_job
+                       SET status = 'succeeded', lease_expires_at = NULL, error_message = NULL, updated_at = NOW()
+                     WHERE id = %s
+                       AND status = 'running'
+                       AND COALESCE(worker_id, '') = %s
+                       AND execution_version = %s
+                    RETURNING id
+                    """,
+                    (job_id, worker_id, execution_version),
+                )
+                if not cur.fetchone():
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_emb_fence")
+                    return {"jobId": job_id, "status": "fenced_out"}
+                cur.execute(
+                    """
+                    UPDATE ai_embedding_record
+                       SET status = 'inactive', updated_at = NOW()
+                     WHERE entity_type = %s AND entity_id = %s AND model_version = %s
+                    """,
+                    (entity_type, entity_id, model_version),
+                )
+                cur.execute("RELEASE SAVEPOINT sp_emb_fence")
+                return {"jobId": job_id, "status": "succeeded", "action": "deactivated"}
+
+            live_hash = compute_content_hash(entity_type, live_item)
+            if live_hash != content_hash:
+                content_hash = live_hash
+                vec = [float(x) for x in fn(canonical_entity_text(entity_type, live_item))]
+                if len(vec) != dims:
+                    raise ValueError(f"Expected {dims} embedding dims, got {len(vec)}")
+
             has_vec = _has_pgvector_column(cur)
             if has_vec:
                 vec_str = vector_literal(vec)

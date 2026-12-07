@@ -316,6 +316,7 @@ def _search(route, request, target_ids=None):
         provider = DeterministicHashEmbeddingProvider(model_version=strategy.embedding_model)
         pool_by_id = {int(item["id"]): dict(item) for item in base_items if item.get("id") is not None}
 
+        vector_recall_hits: list[RecallHit] | None = None
         if strategy.enable_vector_channel:
             from app.services.retrieval_diagnostics import (
                 RetrievalPermissionError,
@@ -358,6 +359,18 @@ def _search(route, request, target_ids=None):
                     for item in extra:
                         if item.get("id") is not None:
                             pool_by_id[int(item["id"])] = dict(item)
+                if _used_pgvec:
+                    vector_recall_hits = [
+                        RecallHit(
+                            item_id=int(h["entity_id"]),
+                            channel="semantic_vector",
+                            raw_score=float(h.get("similarity") or 0.0),
+                            rank=rank_idx,
+                            reason=f"pgvector语义向量({float(h.get('similarity') or 0.0):.2f})",
+                        )
+                        for rank_idx, h in enumerate(vec_hits, start=1)
+                        if int(h["entity_id"]) in pool_by_id
+                    ]
             except RetrievalPermissionError:
                 raise
             except Exception as exc:
@@ -367,6 +380,15 @@ def _search(route, request, target_ids=None):
                     error_code=classify_db_error(exc),
                     detail=type(exc).__name__,
                 )
+        else:
+            from app.services.retrieval_diagnostics import RetrievalErrorCode, record_channel_event
+
+            record_channel_event(
+                "pgvector",
+                status="disabled",
+                error_code=RetrievalErrorCode.CHANNEL_DISABLED,
+                detail="enable_vector_channel=false",
+            )
 
         graph_recall_hits: list[RecallHit] = []
         if getattr(strategy, "enable_graph_channel", False) and pool_by_id:
@@ -434,6 +456,16 @@ def _search(route, request, target_ids=None):
                 )
                 graph_recall_hits = []
 
+        elif not getattr(strategy, "enable_graph_channel", False):
+            from app.services.retrieval_diagnostics import RetrievalErrorCode, record_channel_event
+
+            record_channel_event(
+                "graph",
+                status="disabled",
+                error_code=RetrievalErrorCode.CHANNEL_DISABLED,
+                detail="enable_graph_channel=false",
+            )
+
         engine = HybridRetrievalEngine(embedding_provider=provider)
         hybrid_out = engine.search(
             entity_type=entity_type,
@@ -442,7 +474,13 @@ def _search(route, request, target_ids=None):
             keywords=route.keywords,
             constraints=constraints,
             top_k=strategy.candidate_limit,
+            vector_hits=vector_recall_hits,
             graph_hits=graph_recall_hits or None,
+            enable_vector_channel=strategy.enable_vector_channel,
+            enable_trigram_channel=strategy.enable_trigram_channel,
+            rrf_k=strategy.rrf_k,
+            rerank_limit=strategy.rerank_limit,
+            score_threshold=strategy.score_threshold,
         )
         enriched: list[dict] = []
         for entry in hybrid_out.get("results") or []:

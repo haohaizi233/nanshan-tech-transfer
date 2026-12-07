@@ -65,6 +65,20 @@ def test_create_and_transition_lead_records_followup_and_audit():
     with (
         patch("modules.transfer_ops.service.get_cursor") as mock_gc,
         patch("modules.transfer_ops.service.audit_record") as mock_audit,
+        patch(
+            "modules.transfer_ops.service.resolve_and_verify_lead_source",
+            return_value={
+                "sourceType": "ai_recommendation",
+                "sourceId": "rec_1",
+                "recommendationId": "rec_1",
+                "achievementId": 1,
+                "demandId": None,
+                "cooperationIntentId": None,
+                "orgId": 2,
+                "attributionChannel": "ai_recommendation",
+                "attributionVerified": True,
+            },
+        ),
     ):
         mock_gc.return_value.__enter__ = MagicMock(return_value=cur)
         mock_gc.return_value.__exit__ = MagicMock(return_value=False)
