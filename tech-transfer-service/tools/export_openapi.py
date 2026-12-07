@@ -127,15 +127,53 @@ def export_contracts(
     }
 
 
+def check_contracts(
+    *,
+    openapi_out: Path | None = None,
+    ts_out: Path | None = None,
+) -> tuple[bool, list[str]]:
+    if str(_SERVICE_ROOT) not in sys.path:
+        sys.path.insert(0, str(_SERVICE_ROOT))
+    from app import app
+
+    spec = app.openapi()
+    openapi_path = openapi_out or (_REPO_ROOT / "docs" / "api" / "openapi.json")
+    ts_path = ts_out or (_REPO_ROOT / "nanshan-frontend" / "src" / "types" / "api-generated.d.ts")
+
+    expected_openapi = json.dumps(spec, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    expected_ts = generate_ts_declarations(spec)
+
+    drifted: list[str] = []
+    for path, expected in ((openapi_path, expected_openapi), (ts_path, expected_ts)):
+        if not path.exists():
+            drifted.append(str(path))
+            continue
+        actual = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        if actual != expected.replace("\r\n", "\n"):
+            drifted.append(str(path))
+    return (len(drifted) == 0), drifted
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Export FastAPI OpenAPI JSON & TypeScript DTO declarations")
     parser.add_argument("--openapi-out", default=None)
     parser.add_argument("--ts-out", default=None)
+    parser.add_argument("--check", action="store_true", help="Verify checked-in contracts match FastAPI app.openapi()")
     args = parser.parse_args()
 
+    openapi_out = Path(args.openapi_out) if args.openapi_out else None
+    ts_out = Path(args.ts_out) if args.ts_out else None
+    if args.check:
+        ok, drifted = check_contracts(openapi_out=openapi_out, ts_out=ts_out)
+        if not ok:
+            print("OPENAPI_CHECK=FAIL", json.dumps({"drifted": drifted}, ensure_ascii=False))
+            return 1
+        print("OPENAPI_CHECK=PASS")
+        return 0
+
     result = export_contracts(
-        openapi_out=Path(args.openapi_out) if args.openapi_out else None,
-        ts_out=Path(args.ts_out) if args.ts_out else None,
+        openapi_out=openapi_out,
+        ts_out=ts_out,
     )
     print("OPENAPI_EXPORT=PASS", json.dumps(result, ensure_ascii=False))
     return 0

@@ -157,6 +157,10 @@ jobs:
                   raise SystemExit(f"{path}: expected an executed and passing case for every collected test")
           PY
 
+      - name: OpenAPI & TypeScript contract drift gate (P5-P8-R1 Batch F)
+        working-directory: tech-transfer-service
+        run: python tools/export_openapi.py --check
+
       - name: Restore the usage outbox across container recreation
         run: |
           volume="p4r4-usage-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"

@@ -371,6 +371,7 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 	import HostBridge from '../../../../host/host-bridge.js'
 	import { AI_FEATURE_ENABLED } from '../../../../config/feature-flags.js'
 	import { safeNavigateTo } from '../../utils/nav.mjs'
+	import { createTurnId } from '../../utils/ai-match-helpers.mjs'
 
 	const SUBPACKAGE_ROOT = '/subpackages/tech-transfer/'
 
@@ -378,10 +379,6 @@ const _chatMemoryCache = new Map()  // scope -> { messages, pendingQueue, inputT
 	// pending 轮次恢复的连续追问上限：每轮都会真查一次服务端（约 2 分钟），
 	// 超过上限仍无终态就本地判失败并清理 WAL，避免永远卡在"生成中/结果未知"
 	const MAX_TURN_RECOVERY_ROUNDS = 3
-
-	function createTurnId() {
-		return 'ai_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 12)
-	}
 
 	export default {
 		mixins: [createPageStateMixin({

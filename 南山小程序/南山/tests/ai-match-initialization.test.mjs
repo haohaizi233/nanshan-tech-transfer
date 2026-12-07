@@ -8,6 +8,7 @@ import * as wal from '../subpackages/tech-transfer/api/ai-chat-wal.mjs'
 import * as pageState from '../subpackages/tech-transfer/api/page-state-cache.mjs'
 import * as progress from '../subpackages/tech-transfer/api/ai-chat-progress.mjs'
 import * as poll from '../subpackages/tech-transfer/api/ai-chat-poll.mjs'
+import * as aiMatchHelpers from '../subpackages/tech-transfer/utils/ai-match-helpers.mjs'
 import { createChatEvaluationMonitor, createChatEvaluationReader } from '../subpackages/tech-transfer/api/ai-chat-evaluations.mjs'
 import { extractStreamData, openEvalTaskStream } from '../subpackages/tech-transfer/api/ai-eval-stream.mjs'
 import HostBridge from '../host/host-bridge.js'
@@ -25,6 +26,7 @@ function createPage(storage = {}, overrides = {}) {
     ...pageState,
     ...progress,
     ...poll,
+    ...aiMatchHelpers,
     createChatEvaluationMonitor,
     readChatEvaluationTask: createChatEvaluationReader(),
     extractStreamData,

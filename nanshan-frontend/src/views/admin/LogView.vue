@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import { api } from '../../api/client'
+import { useAdminListPage } from '../../composables/useAdminListPage.js'
 import { actionLabel, resourceTypeLabel } from '../../utils/auditLabels.js'
 
 const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 16) : '-')
@@ -16,25 +17,27 @@ const targetTypeOptions = [
   { value: 'content_report', label: '举报单' }
 ]
 
-const filters = reactive({
-  targetType: '',
-  actorUserId: '',
-  requestId: ''
-})
-
-const applied = reactive({
-  targetType: '',
-  actorUserId: '',
-  requestId: ''
-})
+const {
+  filters,
+  currentPage,
+  pageSize,
+  total,
+  totalPages,
+  loading,
+  loadError,
+  applyFilters,
+  resetFilters,
+  buildQueryParams,
+} = useAdminListPage(
+  {
+    targetType: '',
+    actorUserId: '',
+    requestId: ''
+  },
+  10
+)
 
 const tableData = ref([])
-const currentPage = ref(1)
-const pageSize = ref(10)
-const total = ref(0)
-const totalPages = ref(1)
-const loading = ref(false)
-const loadError = ref('')
 
 const fetchLogs = async () => {
   loading.value = true
@@ -42,13 +45,7 @@ const fetchLogs = async () => {
 
   try {
     const data = await api('/admin/audit-logs', {
-      params: {
-        page: currentPage.value,
-        pageSize: pageSize.value,
-        targetType: applied.targetType,
-        actorUserId: applied.actorUserId,
-        requestId: applied.requestId
-      }
+      params: buildQueryParams()
     })
 
     tableData.value = data?.list ?? []
@@ -70,30 +67,14 @@ const fetchLogs = async () => {
 onMounted(fetchLogs)
 
 const search = () => {
-  Object.assign(applied, {
-    targetType: filters.targetType,
-    actorUserId: filters.actorUserId.trim(),
-    requestId: filters.requestId.trim()
-  })
-
-  currentPage.value = 1
+  filters.actorUserId = filters.actorUserId.trim()
+  filters.requestId = filters.requestId.trim()
+  applyFilters()
   fetchLogs()
 }
 
 const reset = () => {
-  Object.assign(filters, {
-    targetType: '',
-    actorUserId: '',
-    requestId: ''
-  })
-
-  Object.assign(applied, {
-    targetType: '',
-    actorUserId: '',
-    requestId: ''
-  })
-
-  currentPage.value = 1
+  resetFilters()
   fetchLogs()
 }
 

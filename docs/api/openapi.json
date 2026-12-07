@@ -7974,7 +7974,43 @@
         ]
       }
     },
+    "/api/tech-transfer/v1/admin/knowledge-graph/build": {
+      "post": {
+        "operationId": "route_build_knowledge_graph_api_tech_transfer_v1_admin_knowledge_graph_build_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Route Build Knowledge Graph",
+        "tags": [
+          "knowledge-graph"
+        ]
+      }
+    },
     "/api/tech-transfer/v1/admin/knowledge-graph/edges": {
+      "get": {
+        "operationId": "route_list_edges_api_tech_transfer_v1_admin_knowledge_graph_edges_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Route List Edges",
+        "tags": [
+          "knowledge-graph"
+        ]
+      },
       "post": {
         "operationId": "route_upsert_edge_api_tech_transfer_v1_admin_knowledge_graph_edges_post",
         "requestBody": {
@@ -8062,6 +8098,108 @@
           }
         },
         "summary": "Route Review Edge",
+        "tags": [
+          "knowledge-graph"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/knowledge-graph/edges/{edge_id}/revoke": {
+      "post": {
+        "operationId": "route_revoke_edge_api_tech_transfer_v1_admin_knowledge_graph_edges__edge_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "edge_id",
+            "required": true,
+            "schema": {
+              "title": "Edge Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Revoke Edge",
+        "tags": [
+          "knowledge-graph"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/knowledge-graph/entities/search": {
+      "get": {
+        "operationId": "route_search_kg_entities_api_tech_transfer_v1_admin_knowledge_graph_entities_search_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "entityType",
+            "required": true,
+            "schema": {
+              "title": "Entitytype",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Keyword",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Search Kg Entities",
         "tags": [
           "knowledge-graph"
         ]
@@ -9941,6 +10079,110 @@
         ]
       }
     },
+    "/api/tech-transfer/v1/admin/transfer-ops/leads/{lead_id}/assign": {
+      "post": {
+        "operationId": "route_assign_lead_manager_api_tech_transfer_v1_admin_transfer_ops_leads__lead_id__assign_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lead_id",
+            "required": true,
+            "schema": {
+              "title": "Lead Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Assign Lead Manager",
+        "tags": [
+          "transfer-ops"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/transfer-ops/leads/{lead_id}/convert-project": {
+      "post": {
+        "operationId": "route_convert_lead_to_project_api_tech_transfer_v1_admin_transfer_ops_leads__lead_id__convert_project_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lead_id",
+            "required": true,
+            "schema": {
+              "title": "Lead Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Convert Lead To Project",
+        "tags": [
+          "transfer-ops"
+        ]
+      }
+    },
     "/api/tech-transfer/v1/admin/transfer-ops/leads/{lead_id}/followups": {
       "get": {
         "operationId": "route_list_lead_followups_api_tech_transfer_v1_admin_transfer_ops_leads__lead_id__followups_get",
@@ -10034,6 +10276,23 @@
       }
     },
     "/api/tech-transfer/v1/admin/transfer-ops/matches/tasks": {
+      "get": {
+        "operationId": "route_list_match_tasks_api_tech_transfer_v1_admin_transfer_ops_matches_tasks_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Route List Match Tasks",
+        "tags": [
+          "transfer-ops"
+        ]
+      },
       "post": {
         "operationId": "route_create_match_task_api_tech_transfer_v1_admin_transfer_ops_matches_tasks_post",
         "requestBody": {
@@ -10069,6 +10328,126 @@
           }
         },
         "summary": "Route Create Match Task",
+        "tags": [
+          "transfer-ops"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/transfer-ops/matches/tasks/{task_id}": {
+      "get": {
+        "operationId": "route_get_match_task_api_tech_transfer_v1_admin_transfer_ops_matches_tasks__task_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Get Match Task",
+        "tags": [
+          "transfer-ops"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/transfer-ops/matches/tasks/{task_id}/cancel": {
+      "post": {
+        "operationId": "route_cancel_match_task_api_tech_transfer_v1_admin_transfer_ops_matches_tasks__task_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Cancel Match Task",
+        "tags": [
+          "transfer-ops"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/transfer-ops/matches/tasks/{task_id}/retry": {
+      "post": {
+        "operationId": "route_retry_match_task_api_tech_transfer_v1_admin_transfer_ops_matches_tasks__task_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Retry Match Task",
         "tags": [
           "transfer-ops"
         ]
@@ -10159,6 +10538,64 @@
           }
         },
         "summary": "Route Update Milestone",
+        "tags": [
+          "transfer-ops"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/transfer-ops/notification-preferences": {
+      "get": {
+        "operationId": "route_get_notification_preference_api_tech_transfer_v1_admin_transfer_ops_notification_preferences_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Route Get Notification Preference",
+        "tags": [
+          "transfer-ops"
+        ]
+      },
+      "put": {
+        "operationId": "route_update_notification_preference_api_tech_transfer_v1_admin_transfer_ops_notification_preferences_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Update Notification Preference",
         "tags": [
           "transfer-ops"
         ]
