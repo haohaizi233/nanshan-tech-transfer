@@ -656,11 +656,11 @@ def health_deps(request: Request):
 def prometheus_metrics(request: Request):
     from fastapi.responses import PlainTextResponse
 
-    from core.observability import metrics
+    from core.observability import collect_cross_process_worker_metrics, metrics
 
     _require_internal_diagnostics(request)
     return PlainTextResponse(
-        metrics.render_prometheus(),
+        metrics.render_prometheus(worker_queue_counts=collect_cross_process_worker_metrics()),
         media_type="text/plain; version=0.0.4; charset=utf-8",
     )
 

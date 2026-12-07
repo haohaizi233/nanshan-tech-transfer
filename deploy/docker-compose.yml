@@ -1,3 +1,9 @@
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -53,9 +59,13 @@ services:
     build:
       context: ../nanshan-ai-agent
     restart: unless-stopped
+    logging: *default-logging
     env_file: ../.env
     environment:
       DB_HOST: postgres
+      AI_ENFORCE_LEAST_PRIVILEGE: "true"
+      AI_DB_USER: ${AI_DB_USER:-ai_reader_user}
+      AI_DB_PASSWORD: ${AI_DB_PASSWORD:?AI_DB_PASSWORD required}
       AI_LLM_USAGE_SPOOL: /var/lib/nanshan-agent/llm-usage.sqlite3
     ports:
       - "127.0.0.1:8001:8001"
@@ -103,11 +113,15 @@ services:
       context: ../tech-transfer-service
     command: ["python", "tools/run_embedding_worker.py"]
     restart: unless-stopped
+    logging: *default-logging
     env_file: ../.env
     environment:
       DB_HOST: postgres
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   match-worker:
@@ -115,11 +129,15 @@ services:
       context: ../tech-transfer-service
     command: ["python", "tools/run_match_worker.py"]
     restart: unless-stopped
+    logging: *default-logging
     env_file: ../.env
     environment:
       DB_HOST: postgres
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
 volumes:

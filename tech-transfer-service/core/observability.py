@@ -135,7 +135,7 @@ class MetricsRegistry:
             if empty:
                 self._ai_empty_results += 1
 
-    def render_prometheus(self) -> str:
+    def render_prometheus(self, *, worker_queue_counts: dict[tuple[str, str], int] | None = None) -> str:
         lines: list[str] = [
             "# HELP nanshan_http_in_flight_requests Current in-flight HTTP requests.",
             "# TYPE nanshan_http_in_flight_requests gauge",
@@ -205,7 +205,44 @@ class MetricsRegistry:
                     f"nanshan_legacy_query_access_token_used_total {self._legacy_query_access_token_used}",
                 ]
             )
+            if worker_queue_counts:
+                lines.extend(
+                    [
+                        "# HELP nanshan_worker_queue_tasks Cross-process background worker task counts from PostgreSQL.",
+                        "# TYPE nanshan_worker_queue_tasks gauge",
+                    ]
+                )
+                for (worker, status), cnt in sorted(worker_queue_counts.items()):
+                    safe_w = sanitize_metric_label("worker", worker)
+                    safe_s = sanitize_metric_label("status", status)
+                    lines.append(f'nanshan_worker_queue_tasks{{worker="{safe_w}",status="{safe_s}"}} {int(cnt)}')
         return "\n".join(lines) + "\n"
+
+
+def collect_cross_process_worker_metrics() -> dict[tuple[str, str], int]:
+    """跨进程聚合独立 Worker 队列任务状态计数（DB 不可用时安全返回空映射）。"""
+    counts: dict[tuple[str, str], int] = {}
+    try:
+        from db import get_cursor
+
+        with get_cursor() as cur:
+            for worker_name, table_name in (
+                ("match_worker", "bidirectional_match_task"),
+                ("embedding_worker", "ai_embedding_job"),
+            ):
+                cur.execute("SELECT to_regclass(%s) AS rel", (table_name,))
+                rel_row = cur.fetchone()
+                exists = bool(rel_row.get("rel")) if isinstance(rel_row, dict) else bool(rel_row and rel_row[0])
+                if not exists:
+                    continue
+                cur.execute(f"SELECT status, COUNT(*) AS cnt FROM {table_name} GROUP BY status")
+                for row in cur.fetchall() or []:
+                    st = str(row.get("status") if isinstance(row, dict) else row[0])
+                    cnt = int(row.get("cnt") if isinstance(row, dict) else row[1])
+                    counts[(worker_name, st)] = cnt
+    except Exception:
+        return counts
+    return counts
 
 
 metrics = MetricsRegistry()
