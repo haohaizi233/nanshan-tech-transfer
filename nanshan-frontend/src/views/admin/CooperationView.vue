@@ -1,8 +1,8 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '../../api/client'
 import { useAbortable } from '../../api/useAbortable'
+import { useAdminPageLifecycle } from '../../composables/useAdminPageLifecycle.js'
 
 const router = useRouter()
 
@@ -62,13 +62,17 @@ const totalPages = ref(1)
 const currentPage = ref(1)
 const pageSize = ref(10)
 
-const { run: runApi } = useAbortable()
+const abortable = useAbortable()
+const listChannel = abortable.createChannel('list')
 
-const fetchList = async () => {
-  loading.value = true
-  loadError.value = ''
+const fetchList = async ({ background = false } = {}) => {
+  const guard = lifecycle.beginRequest('list')
+  if (!background) {
+    loading.value = true
+    loadError.value = ''
+  }
   try {
-    const data = await runApi('/admin/cooperations', {
+    const res = await listChannel.runDetailed('/admin/cooperations', {
       params: {
         page: currentPage.value,
         pageSize: pageSize.value,
@@ -76,21 +80,45 @@ const fetchList = async () => {
         keyword: appliedFilters.keyword.trim()
       }
     })
-    if (data === null) return // 被取消（快速翻页/导航/卸载）
+    if (!lifecycle.isCurrentRequest(guard)) return
+    if (res.status === 'aborted' || res.status === 'stale') return
+    if (res.status === 'error' || res.status === 'timeout') {
+      if (!background) {
+        loadError.value = res.error?.message || '加载失败'
+        rows.value = []
+        total.value = 0
+        totalPages.value = 1
+      }
+      return
+    }
+    const data = res.data || {}
     rows.value = data.list || []
     total.value = data.total || 0
     totalPages.value = Math.max(1, data.totalPages || Math.ceil(total.value / pageSize.value))
-  } catch (err) {
-    loadError.value = err.message || '加载失败'
-    rows.value = []
-    total.value = 0
-    totalPages.value = 1
+    lifecycle.markLoaded()
   } finally {
-    loading.value = false
+    if (!background && lifecycle.isCurrentRequest(guard, { allowInactive: true })) {
+      loading.value = false
+    }
   }
 }
 
-onMounted(fetchList)
+const lifecycle = useAdminPageLifecycle({
+  name: 'CooperationView',
+  staleMs: 30_000,
+  invalidateTags: ['cooperations'],
+  onLoad: () => fetchList(),
+  onRevalidate: () => fetchList({ background: true }),
+  onDeactivateCleanup: ({ securityReset } = {}) => {
+    listChannel.abort()
+    if (securityReset) {
+      rows.value = []
+      total.value = 0
+      totalPages.value = 1
+      loadError.value = ''
+    }
+  },
+})
 
 const handleSearch = () => {
   Object.assign(appliedFilters, filters)

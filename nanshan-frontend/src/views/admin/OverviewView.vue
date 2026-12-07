@@ -1,9 +1,10 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { api } from '../../api/client'
+import { api, getSessionGeneration } from '../../api/client'
 import { fetchCachedQuery } from '../../api/adminQueryCache'
+import { authorizationEpoch } from '../../utils/adminAccess'
 import { actionLabel } from '../../utils/auditLabels.js'
 
 const router = useRouter()
@@ -49,8 +50,16 @@ const DEMAND_STATUS_META = [
 const summary = ref(null)
 const summaryLoading = ref(false)
 const summaryError = ref('')
+let summarySeq = 0
+let overviewDisposed = false
+onBeforeUnmount(() => {
+  overviewDisposed = true
+})
 
 const loadSummary = async () => {
+  const seq = ++summarySeq
+  const startSessionGen = getSessionGeneration()
+  const startAuthzEpoch = authorizationEpoch.value
   summaryLoading.value = true
   summaryError.value = ''
 
@@ -60,12 +69,23 @@ const loadSummary = async () => {
       staleWhileRevalidate: true,
       tags: ['dashboard'],
     })
+    if (
+      overviewDisposed ||
+      seq !== summarySeq ||
+      startSessionGen !== getSessionGeneration() ||
+      startAuthzEpoch !== authorizationEpoch.value
+    ) {
+      return
+    }
     if (data !== null) summary.value = data
   } catch (error) {
+    if (overviewDisposed || seq !== summarySeq || startSessionGen !== getSessionGeneration()) return
     summary.value = null
     summaryError.value = error.message || '数据概览加载失败'
   } finally {
-    summaryLoading.value = false
+    if (!overviewDisposed && seq === summarySeq && startSessionGen === getSessionGeneration()) {
+      summaryLoading.value = false
+    }
   }
 }
 
@@ -199,23 +219,39 @@ const trendDays = ref(7)
 const trend = ref(null)
 const trendLoading = ref(false)
 const trendError = ref('')
+let trendSeq = 0
 
 const loadTrend = async () => {
+  const seq = ++trendSeq
+  const startSessionGen = getSessionGeneration()
+  const startAuthzEpoch = authorizationEpoch.value
   trendLoading.value = true
   trendError.value = ''
 
   try {
-    trend.value = await fetchCachedQuery('/admin/dashboard/trend', {
+    const data = await fetchCachedQuery('/admin/dashboard/trend', {
       params: { days: trendDays.value },
       ttlMs: 30_000,
       staleWhileRevalidate: true,
       tags: ['dashboard'],
     })
+    if (
+      overviewDisposed ||
+      seq !== trendSeq ||
+      startSessionGen !== getSessionGeneration() ||
+      startAuthzEpoch !== authorizationEpoch.value
+    ) {
+      return
+    }
+    trend.value = data
   } catch (error) {
+    if (overviewDisposed || seq !== trendSeq || startSessionGen !== getSessionGeneration()) return
     trend.value = null
     trendError.value = error.message || '趋势数据加载失败'
   } finally {
-    trendLoading.value = false
+    if (!overviewDisposed && seq === trendSeq && startSessionGen === getSessionGeneration()) {
+      trendLoading.value = false
+    }
   }
 }
 

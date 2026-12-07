@@ -1,12 +1,13 @@
 <script setup>
 import {
   computed,
-  onMounted,
   reactive,
   ref
 } from 'vue'
 
 import { api } from '../../api/client'
+import { useAbortable } from '../../api/useAbortable'
+import { useAdminPageLifecycle } from '../../composables/useAdminPageLifecycle.js'
 import { alertDialog, confirmDialog } from '../../utils/appDialog.js'
 
 defineOptions({ name: 'InstitutionView' })
@@ -142,11 +143,19 @@ const pages = computed(() => {
   return [1, '...', currentPage.value - 1, currentPage.value, currentPage.value + 1, '...', count]
 })
 
-async function loadList() {
-  loading.value = true
-  loadError.value = ''
+const abortable = useAbortable()
+const listChannel = abortable.createChannel('list')
+const detailChannel = abortable.createChannel('detail')
+const regChannel = abortable.createChannel('registrations')
+
+async function loadList({ background = false } = {}) {
+  const guard = lifecycle.beginRequest('list')
+  if (!background) {
+    loading.value = true
+    loadError.value = ''
+  }
   try {
-    const data = await api('/admin/institutions', {
+    const res = await listChannel.runDetailed('/admin/institutions', {
       params: {
         page: currentPage.value,
         pageSize: pageSize.value,
@@ -155,16 +164,26 @@ async function loadList() {
         status: applied.status
       }
     })
+    if (!lifecycle.isCurrentRequest(guard)) return
+    if (res.status === 'aborted' || res.status === 'stale') return
+    if (res.status === 'error' || res.status === 'timeout') {
+      if (!background) {
+        rows.value = []
+        total.value = 0
+        totalPages.value = 1
+        loadError.value = res.error?.message || '加载失败'
+      }
+      return
+    }
+    const data = res.data || {}
     rows.value = data.list || []
     total.value = data.total || 0
     totalPages.value = data.totalPages || Math.max(1, Math.ceil(total.value / pageSize.value))
-  } catch (err) {
-    rows.value = []
-    total.value = 0
-    totalPages.value = 1
-    loadError.value = err.message || '加载失败'
+    lifecycle.markLoaded()
   } finally {
-    loading.value = false
+    if (!background && lifecycle.isCurrentRequest(guard, { allowInactive: true })) {
+      loading.value = false
+    }
   }
 }
 
@@ -214,7 +233,32 @@ const applyRegistrationRow = (item, status, rejectReason = '') => {
   }
 }
 
-onMounted(loadList)
+const lifecycle = useAdminPageLifecycle({
+  name: 'InstitutionView',
+  staleMs: 30_000,
+  invalidateTags: ['institutions'],
+  onLoad: () => loadList(),
+  onRevalidate: () => loadList({ background: true }),
+  onDeactivateCleanup: ({ securityReset } = {}) => {
+    modalVisible.value = false
+    registrationVisible.value = false
+    rejectTarget.value = null
+    rejectReason.value = ''
+    currentItem.value = null
+    modalError.value = ''
+    actionError.value = ''
+    listChannel.abort()
+    detailChannel.abort()
+    regChannel.abort()
+    if (securityReset) {
+      rows.value = []
+      total.value = 0
+      totalPages.value = 1
+      loadError.value = ''
+      registrationRows.value = []
+    }
+  },
+})
 
 const handleSearch = () => {
   Object.assign(applied, filters)
@@ -242,18 +286,25 @@ const handlePageSizeChange = () => {
 }
 
 const loadRegistrations = async () => {
+  const guard = lifecycle.beginRequest('registrations')
   registrationLoading.value = true
   registrationError.value = ''
   try {
-    const data = await api('/admin/institution-registrations', {
+    const res = await regChannel.runDetailed('/admin/institution-registrations', {
       params: { page: 1, pageSize: 50, registrationStatus: registrationStatus.value }
     })
-    registrationRows.value = data.list || []
-  } catch (err) {
-    registrationRows.value = []
-    registrationError.value = err.message || '加载注册申请失败'
+    if (!lifecycle.isCurrentRequest(guard)) return
+    if (res.status === 'aborted' || res.status === 'stale') return
+    if (res.status === 'error' || res.status === 'timeout') {
+      registrationRows.value = []
+      registrationError.value = res.error?.message || '加载注册申请失败'
+      return
+    }
+    registrationRows.value = res.data?.list || []
   } finally {
-    registrationLoading.value = false
+    if (lifecycle.isCurrentRequest(guard, { allowInactive: true })) {
+      registrationLoading.value = false
+    }
   }
 }
 
@@ -313,17 +364,25 @@ const rejectRegistration = async () => {
 }
 
 const openView = async item => {
+  const guard = lifecycle.beginRequest('detail')
   modalMode.value = 'view'
   modalVisible.value = true
   modalLoading.value = true
   modalError.value = ''
   try {
-    currentItem.value = await api(`/admin/institutions/${item.id}`)
-  } catch (err) {
-    currentItem.value = null
-    modalError.value = err.message || '加载失败'
+    const res = await detailChannel.runDetailed(`/admin/institutions/${item.id}`)
+    if (!lifecycle.isCurrentRequest(guard)) return
+    if (res.status === 'aborted' || res.status === 'stale') return
+    if (res.status === 'error' || res.status === 'timeout') {
+      currentItem.value = null
+      modalError.value = res.error?.message || '加载失败'
+      return
+    }
+    currentItem.value = res.data
   } finally {
-    modalLoading.value = false
+    if (lifecycle.isCurrentRequest(guard, { allowInactive: true })) {
+      modalLoading.value = false
+    }
   }
 }
 

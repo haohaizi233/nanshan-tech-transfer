@@ -4,7 +4,7 @@ import { useAbortable } from '../../../api/useAbortable'
 import { actionLabel, resourceTypeLabel } from '../../../utils/auditLabels.js'
 import { formatDetailKey, formatDetailValue } from '../../../utils/opsLabels.js'
 
-const { run: runApi } = useAbortable()
+const { runDetailed } = useAbortable()
 
 const STATUS_META = {
   healthy: { label: '正常', cls: 'healthy' },
@@ -30,16 +30,23 @@ const selectedService = ref(null)
 const loadOverview = async (forceRefresh = false) => {
   loading.value = true
   errorMsg.value = ''
+  let shouldClearLoading = true
   try {
-    const data = await runApi(
+    const res = await runDetailed(
       '/admin/system/overview',
       forceRefresh ? { params: { forceRefresh: true } } : undefined
     )
-    if (data !== null) overview.value = data
-  } catch (err) {
-    errorMsg.value = err.message || '系统状态加载失败'
+    if (res.status === 'aborted' || res.status === 'stale') {
+      shouldClearLoading = false
+      return
+    }
+    if (res.status === 'error' || res.status === 'timeout') {
+      errorMsg.value = res.error?.message || '系统状态加载失败'
+      return
+    }
+    overview.value = res.data
   } finally {
-    loading.value = false
+    if (shouldClearLoading) loading.value = false
   }
 }
 

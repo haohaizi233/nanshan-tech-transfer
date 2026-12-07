@@ -2,7 +2,9 @@
 import { onMounted, reactive, ref } from 'vue'
 import { useAbortable } from '../../../api/useAbortable'
 
-const { run: runApi } = useAbortable()
+const abortable = useAbortable()
+const listChannel = abortable.createChannel('list')
+const detailChannel = abortable.createChannel('detail')
 
 const STATUS_META = {
   queued: { label: '排队中', cls: 'queued' },
@@ -33,8 +35,9 @@ const detail = ref(null)
 const loadList = async () => {
   loading.value = true
   errorMsg.value = ''
+  let shouldClearLoading = true
   try {
-    const data = await runApi('/admin/ai/recommendations', {
+    const res = await listChannel.runDetailed('/admin/ai/recommendations', {
       params: {
         page: page.value,
         pageSize: pageSize.value,
@@ -42,15 +45,22 @@ const loadList = async () => {
         keyword: filters.keyword.trim()
       }
     })
-    if (data !== null) {
-      rows.value = data.list || []
-      total.value = data.total || 0
-      totalPages.value = data.totalPages || 1
+    if (res.status === 'aborted' || res.status === 'stale') {
+      shouldClearLoading = false
+      return
     }
-  } catch (err) {
-    errorMsg.value = err.message || '推荐记录加载失败'
+    if (res.status === 'error' || res.status === 'timeout') {
+      errorMsg.value = res.error?.message || '推荐记录加载失败'
+      return
+    }
+    const data = res.data || {}
+    rows.value = data.list || []
+    total.value = data.total || 0
+    totalPages.value = data.totalPages || 1
   } finally {
-    loading.value = false
+    if (shouldClearLoading) {
+      loading.value = false
+    }
   }
 }
 
@@ -77,10 +87,13 @@ const openDetail = async (turnId) => {
   detailLoading.value = true
   detail.value = null
   try {
-    const data = await runApi(`/admin/ai/recommendations/${encodeURIComponent(turnId)}`)
-    if (data !== null) detail.value = data
-  } catch (err) {
-    detail.value = { error: err.message || '加载失败' }
+    const res = await detailChannel.runDetailed(`/admin/ai/recommendations/${encodeURIComponent(turnId)}`)
+    if (res.status === 'aborted' || res.status === 'stale') return
+    if (res.status === 'error' || res.status === 'timeout') {
+      detail.value = { error: res.error?.message || '加载失败' }
+      return
+    }
+    detail.value = res.data
   } finally {
     detailLoading.value = false
   }

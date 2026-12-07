@@ -1,7 +1,9 @@
 import { reactive, ref } from 'vue'
+import { getSessionGeneration } from '../api/client.js'
+import { authorizationEpoch } from '../utils/adminAccess.js'
 
 /**
- * Reusable admin list pagination, filter state, and query-param builder.
+ * Reusable admin list pagination, filter state, request-generation guard, and query-param builder.
  */
 export function useAdminListPage(initialFilters = {}, initialPageSize = 10) {
   const filters = reactive({ ...initialFilters })
@@ -21,6 +23,23 @@ export function useAdminListPage(initialFilters = {}, initialPageSize = 10) {
 
   function isLatestSeq(seq) {
     return seq === requestSeq
+  }
+
+  function beginListRequest() {
+    return {
+      seq: nextRequestSeq(),
+      sessionGen: getSessionGeneration(),
+      authzEpoch: authorizationEpoch.value,
+    }
+  }
+
+  function isListRequestCurrent(guard) {
+    if (!guard) return false
+    return (
+      guard.seq === requestSeq &&
+      guard.sessionGen === getSessionGeneration() &&
+      guard.authzEpoch === authorizationEpoch.value
+    )
   }
 
   function applyFilters() {
@@ -63,6 +82,8 @@ export function useAdminListPage(initialFilters = {}, initialPageSize = 10) {
     loadError,
     nextRequestSeq,
     isLatestSeq,
+    beginListRequest,
+    isListRequestCurrent,
     applyFilters,
     resetFilters,
     buildQueryParams,

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminPageHeading from '../../components/layout/AdminPageHeading.vue'
-import { api } from '../../api/client'
+import { api, getSessionGeneration } from '../../api/client'
 import { createTransferLead as createTransferLeadApi } from '../../api/typedContracts'
 import GraphCanvas from '../../components/knowledge-graph/GraphCanvas.vue'
 import GraphToolbar from '../../components/knowledge-graph/GraphToolbar.vue'
@@ -81,7 +81,13 @@ const workspaceRef = ref(null)
 
 let subgraphAbort = null
 let detailAbort = null
+let searchAbort = null
 let searchTimer = null
+let searchSeq = 0
+let subgraphSeq = 0
+let detailSeq = 0
+let pathSeq = 0
+let kgDisposed = false
 
 const focusNodeId = computed(() => {
   if (subgraph.value?.root) return subgraph.value.root
@@ -130,15 +136,25 @@ function clearAlerts() {
 
 async function runEntitySearch() {
   clearAlerts()
+  if (searchAbort) searchAbort.abort()
+  searchAbort = new AbortController()
+  const seq = ++searchSeq
+  const startSessionGen = getSessionGeneration()
   try {
-    const res = await searchKgEntities({
-      entityType: entityType.value,
-      keyword: searchKeyword.value.trim(),
-      limit: 15,
-    })
+    const res = await searchKgEntities(
+      {
+        entityType: entityType.value,
+        keyword: searchKeyword.value.trim(),
+        limit: 15,
+      },
+      { signal: searchAbort.signal },
+    )
+    if (kgDisposed || seq !== searchSeq || startSessionGen !== getSessionGeneration()) return
     searchResults.value = res?.list || []
   } catch (err) {
-    errorMsg.value = err?.message || '实体搜索失败'
+    if (err?.name !== 'AbortError' && !kgDisposed && seq === searchSeq) {
+      errorMsg.value = err?.message || '实体搜索失败'
+    }
   }
 }
 
@@ -164,6 +180,8 @@ async function querySubgraph() {
   if (!entityId.value) return
   if (subgraphAbort) subgraphAbort.abort()
   subgraphAbort = new AbortController()
+  const seq = ++subgraphSeq
+  const startSessionGen = getSessionGeneration()
   loading.value = true
   hiddenNodeIds.value = new Set()
   highlightNodeIds.value = new Set()
@@ -177,17 +195,20 @@ async function querySubgraph() {
       },
       { signal: subgraphAbort.signal },
     )
+    if (kgDisposed || seq !== subgraphSeq || startSessionGen !== getSessionGeneration()) return
     subgraph.value = res || null
     const rootId = res?.root || `${entityType.value}:${entityId.value}`
     selectedNodeId.value = rootId
     selectedEdgeId.value = null
     await loadNodeDetail(rootId)
   } catch (err) {
-    if (err?.name !== 'AbortError') {
+    if (err?.name !== 'AbortError' && !kgDisposed && seq === subgraphSeq && startSessionGen === getSessionGeneration()) {
       errorMsg.value = err?.message || '查询知识图谱失败'
     }
   } finally {
-    loading.value = false
+    if (!kgDisposed && seq === subgraphSeq && startSessionGen === getSessionGeneration()) {
+      loading.value = false
+    }
   }
 }
 
@@ -196,16 +217,21 @@ async function loadNodeDetail(nodeId) {
   if (!et || !eid) return
   if (detailAbort) detailAbort.abort()
   detailAbort = new AbortController()
+  const seq = ++detailSeq
+  const startSessionGen = getSessionGeneration()
   detailLoading.value = true
   try {
     const res = await fetchKgEntityDetail(et, Number(eid), { signal: detailAbort.signal })
+    if (kgDisposed || seq !== detailSeq || startSessionGen !== getSessionGeneration()) return
     selectedEntityDetail.value = res || null
   } catch (err) {
-    if (err?.name !== 'AbortError') {
+    if (err?.name !== 'AbortError' && !kgDisposed && seq === detailSeq && startSessionGen === getSessionGeneration()) {
       selectedEntityDetail.value = null
     }
   } finally {
-    detailLoading.value = false
+    if (!kgDisposed && seq === detailSeq && startSessionGen === getSessionGeneration()) {
+      detailLoading.value = false
+    }
   }
 }
 
@@ -272,6 +298,8 @@ function handleContextAction({ action, nodeId }) {
 async function runShortestPath() {
   if (!pathStart.value || !pathEnd.value) return
   clearAlerts()
+  const seq = ++pathSeq
+  const startSessionGen = getSessionGeneration()
   pathLoading.value = true
   try {
     const res = await findKgPaths({
@@ -282,6 +310,7 @@ async function runShortestPath() {
       maxHops: pathMaxHops.value,
       mode: pathMode.value,
     })
+    if (kgDisposed || seq !== pathSeq || startSessionGen !== getSessionGeneration()) return
     pathResult.value = res || null
     if (res?.found && res.paths?.length) {
       applyPathHighlight(res.paths[0])
@@ -290,9 +319,13 @@ async function runShortestPath() {
       highlightEdgeIds.value = new Set()
     }
   } catch (err) {
-    errorMsg.value = err?.message || '最短路径分析失败'
+    if (!kgDisposed && seq === pathSeq && startSessionGen === getSessionGeneration()) {
+      errorMsg.value = err?.message || '最短路径分析失败'
+    }
   } finally {
-    pathLoading.value = false
+    if (!kgDisposed && seq === pathSeq && startSessionGen === getSessionGeneration()) {
+      pathLoading.value = false
+    }
   }
 }
 
@@ -540,8 +573,10 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  kgDisposed = true
   if (subgraphAbort) subgraphAbort.abort()
   if (detailAbort) detailAbort.abort()
+  if (searchAbort) searchAbort.abort()
   if (aiAbort) aiAbort.abort()
   if (searchTimer) clearTimeout(searchTimer)
 })

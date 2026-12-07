@@ -2,8 +2,6 @@
 import {
   computed,
   onBeforeUnmount,
-  onDeactivated,
-  onMounted,
   reactive,
   ref,
 } from 'vue'
@@ -11,6 +9,7 @@ import { useRouter } from 'vue-router'
 
 import { api, getToken } from '../../api/client'
 import { fetchCachedQuery } from '../../api/adminQueryCache'
+import { useAdminPageLifecycle } from '../../composables/useAdminPageLifecycle.js'
 
 defineOptions({ name: 'AchievementView' })
 import {
@@ -35,7 +34,10 @@ import { useAuthStore } from '../../stores/auth.js'
 import { reconcileAdminRow, removeAdminRow } from '../../utils/adminRowRefresh.js'
 import { useAchievementMeta } from '../../composables/useAchievementMeta.js'
 
-const { run: runApi } = useAbortable()
+const abortable = useAbortable()
+const listChannel = abortable.createChannel('list')
+const detailChannel = abortable.createChannel('detail')
+const editChannel = abortable.createChannel('edit')
 
 const achievements = ref([])
 
@@ -144,12 +146,15 @@ const getStatusClass = status =>
     draft: 'draft',
   }[status] || '')
 
-const fetchList = async () => {
-  loading.value = true
-  loadError.value = ''
+const fetchList = async ({ background = false } = {}) => {
+  const guard = lifecycle.beginRequest('list')
+  if (!background) {
+    loading.value = true
+    loadError.value = ''
+  }
 
   try {
-    const data = await runApi('/admin/achievements', {
+    const res = await listChannel.runDetailed('/admin/achievements', {
       params: {
         page: currentPage.value,
         pageSize: pageSize.value,
@@ -160,26 +165,35 @@ const fetchList = async () => {
       guestOn401: true,
     })
 
-    if (data === null) return // 被取消（快速翻页/导航/卸载）
+    if (!lifecycle.isCurrentRequest(guard)) return
+    if (res.status === 'aborted' || res.status === 'stale') return
+    if (res.status === 'error' || res.status === 'timeout') {
+      if (!background) {
+        achievements.value = []
+        total.value = 0
+        totalPages.value = 1
+        loadError.value = res.error?.message || '加载失败，请稍后重试'
+      }
+      return
+    }
 
+    const data = res.data
     const list = (data && data.list) || []
     const pages = (data && data.totalPages) || 1
 
     if (list.length === 0 && currentPage.value > pages) {
       currentPage.value = pages
-      return fetchList()
+      return fetchList({ background })
     }
 
     achievements.value = list
     total.value = (data && data.total) || 0
     totalPages.value = pages
-  } catch (err) {
-    achievements.value = []
-    total.value = 0
-    totalPages.value = 1
-    loadError.value = err.message || '加载失败，请稍后重试'
+    lifecycle.markLoaded()
   } finally {
-    loading.value = false
+    if (!background && lifecycle.isCurrentRequest(guard, { allowInactive: true })) {
+      loading.value = false
+    }
   }
 }
 
@@ -331,19 +345,24 @@ const visiblePages = computed(() => {
 })
 
 const fetchDetail = async id => {
+  const guard = lifecycle.beginRequest('detail')
   viewLoading.value = true
   viewError.value = ''
 
   try {
-    viewDetail.value = await api(
-      '/admin/achievements/' + id,
-      { guestOn401: true }
-    )
-    ;(viewDetail.value.media || []).forEach(loadMediaPreview)
-  } catch (err) {
-    viewError.value = err.message || '加载失败，请稍后重试'
+    const res = await detailChannel.runDetailed('/admin/achievements/' + id, { guestOn401: true })
+    if (!lifecycle.isCurrentRequest(guard)) return
+    if (res.status === 'aborted' || res.status === 'stale') return
+    if (res.status === 'error' || res.status === 'timeout') {
+      viewError.value = res.error?.message || '加载失败，请稍后重试'
+      return
+    }
+    viewDetail.value = res.data
+    ;(viewDetail.value?.media || []).forEach(loadMediaPreview)
   } finally {
-    viewLoading.value = false
+    if (lifecycle.isCurrentRequest(guard, { allowInactive: true })) {
+      viewLoading.value = false
+    }
   }
 }
 
@@ -550,8 +569,17 @@ const openEdit = async item => {
   formError.value = ''
   formLoading.value = true
   formVisible.value = true
+  const guard = lifecycle.beginRequest('edit')
   try {
-    const data = await api(`/admin/achievements/${item.id}`)
+    const res = await editChannel.runDetailed(`/admin/achievements/${item.id}`)
+    if (!lifecycle.isCurrentRequest(guard)) return
+    if (res.status === 'aborted' || res.status === 'stale') return
+    if (res.status === 'error' || res.status === 'timeout') {
+      formError.value = res.error?.message || '加载成果详情失败'
+      return
+    }
+    const data = res.data
+    if (!data) return
     formStatus.value = data.status || formStatus.value
     Object.assign(achievementForm, {
       title: data.title || '', sourceOrgName: data.sourceOrgName || data.orgName || '', techIntro: data.techIntro || '',
@@ -583,10 +611,10 @@ const openEdit = async item => {
     }))
     applyExtractedFields(achievementForm.techIntro)
     formMedia.value.forEach(loadMediaPreview)
-  } catch (err) {
-    formError.value = err.message || '加载成果详情失败'
   } finally {
-    formLoading.value = false
+    if (lifecycle.isCurrentRequest(guard, { allowInactive: true })) {
+      formLoading.value = false
+    }
   }
 }
 
@@ -1010,13 +1038,35 @@ const exportData = async () => {
   }
 }
 
-onMounted(() => {
-  fetchList()
-  fetchCategories()
-})
-
-onDeactivated(() => {
-  formVisible.value = false
+const lifecycle = useAdminPageLifecycle({
+  name: 'AchievementView',
+  staleMs: 30_000,
+  invalidateTags: ['achievements', 'categories'],
+  onLoad: () => Promise.all([fetchList(), fetchCategories()]),
+  onRevalidate: () => fetchList({ background: true }),
+  onDeactivateCleanup: ({ securityReset } = {}) => {
+    modalVisible.value = false
+    formVisible.value = false
+    viewId.value = ''
+    viewDetail.value = null
+    viewLoading.value = false
+    viewError.value = ''
+    auditItem.value = null
+    rejectReason.value = ''
+    auditError.value = ''
+    auditSubmitting.value = false
+    listChannel.abort()
+    detailChannel.abort()
+    editChannel.abort()
+    if (securityReset) {
+      achievements.value = []
+      total.value = 0
+      totalPages.value = 1
+      loadError.value = ''
+      ownerUsers.value = []
+      organizations.value = []
+    }
+  },
 })
 </script>
 

@@ -1,7 +1,9 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 
 import { api } from '../../api/client'
+import { useAbortable } from '../../api/useAbortable'
+import { useAdminPageLifecycle } from '../../composables/useAdminPageLifecycle.js'
 import { confirmDialog, alertDialog } from '../../utils/appDialog.js'
 import { validateContactWay } from '../../utils/contactValidation.js'
 import { reconcileAdminRow, removeAdminRow } from '../../utils/adminRowRefresh.js'
@@ -65,9 +67,15 @@ const importing = ref(false)
 const isPlatformModule = computed(() => current.value.kind === 'platform')
 const colCount = computed(() => (isPlatformModule.value ? 8 : 5))
 
-async function loadList() {
-  loading.value = true
-  loadError.value = ''
+const abortable = useAbortable()
+const listChannel = abortable.createChannel('list')
+
+async function loadList({ background = false } = {}) {
+  const guard = lifecycle.beginRequest('list')
+  if (!background) {
+    loading.value = true
+    loadError.value = ''
+  }
   try {
     const params = {
       page: currentPage.value,
@@ -77,17 +85,27 @@ async function loadList() {
       status: applied.status,
     }
     if (current.value.type) params.type = current.value.type
-    const data = await api('/admin/institutions', { params })
+    const res = await listChannel.runDetailed('/admin/institutions', { params })
+    if (!lifecycle.isCurrentRequest(guard)) return
+    if (res.status === 'aborted' || res.status === 'stale') return
+    if (res.status === 'error' || res.status === 'timeout') {
+      if (!background) {
+        rows.value = []
+        total.value = 0
+        totalPages.value = 1
+        loadError.value = res.error?.message || '加载失败'
+      }
+      return
+    }
+    const data = res.data || {}
     rows.value = data.list || []
     total.value = data.total || 0
     totalPages.value = data.totalPages || Math.max(1, Math.ceil(total.value / pageSize.value))
-  } catch (err) {
-    rows.value = []
-    total.value = 0
-    totalPages.value = 1
-    loadError.value = err.message || '加载失败'
+    lifecycle.markLoaded()
   } finally {
-    loading.value = false
+    if (!background && lifecycle.isCurrentRequest(guard, { allowInactive: true })) {
+      loading.value = false
+    }
   }
 }
 
@@ -141,7 +159,26 @@ async function removeCapitalRow(id) {
   if (currentPage.value > 1 && rows.value.length === 0 && total.value > 0) await loadList()
 }
 
-onMounted(loadList)
+const lifecycle = useAdminPageLifecycle({
+  name: 'CapitalView',
+  staleMs: 30_000,
+  invalidateTags: ['institutions', 'capital'],
+  onLoad: () => loadList(),
+  onRevalidate: () => loadList({ background: true }),
+  onDeactivateCleanup: ({ securityReset } = {}) => {
+    modalVisible.value = false
+    currentItem.value = null
+    modalError.value = ''
+    actionError.value = ''
+    listChannel.abort()
+    if (securityReset) {
+      rows.value = []
+      total.value = 0
+      totalPages.value = 1
+      loadError.value = ''
+    }
+  },
+})
 
 const switchModule = key => {
   activeModule.value = key

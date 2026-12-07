@@ -1,9 +1,11 @@
 <script setup>
 import { formatDemandBudget } from '../../utils/demand-budget.mjs'
-import { computed, onDeactivated, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../../api/client'
+import { useAbortable } from '../../api/useAbortable'
 import { fetchCachedQuery } from '../../api/adminQueryCache'
+import { useAdminPageLifecycle } from '../../composables/useAdminPageLifecycle.js'
 
 defineOptions({ name: 'RequirementView' })
 import { resolveContentFormActions } from '../../utils/contentFormActions.js'
@@ -14,6 +16,10 @@ import { reconcileAdminRow, removeAdminRow } from '../../utils/adminRowRefresh.j
 
 const router = useRouter()
 const authStore = useAuthStore()
+const abortable = useAbortable()
+const listChannel = abortable.createChannel('list')
+const detailChannel = abortable.createChannel('detail')
+const editChannel = abortable.createChannel('edit')
 
 const statusOptions = [
   { value: 'draft', label: '草稿' },
@@ -56,11 +62,14 @@ const total = ref(0)
 const currentPage = ref(1)
 const pageSize = ref(10)
 
-const fetchList = async () => {
-  loading.value = true
-  loadError.value = ''
+const fetchList = async ({ background = false } = {}) => {
+  const guard = lifecycle.beginRequest('list')
+  if (!background) {
+    loading.value = true
+    loadError.value = ''
+  }
   try {
-    const data = await api('/admin/demands', {
+    const res = await listChannel.runDetailed('/admin/demands', {
       params: {
         page: currentPage.value,
         pageSize: pageSize.value,
@@ -69,14 +78,24 @@ const fetchList = async () => {
         categoryCode: appliedFilters.categoryCode
       }
     })
+    if (!lifecycle.isCurrentRequest(guard)) return
+    if (res.status === 'aborted' || res.status === 'stale') return
+    if (res.status === 'error' || res.status === 'timeout') {
+      if (!background) {
+        tableData.value = []
+        total.value = 0
+        loadError.value = res.error?.message || '加载失败'
+      }
+      return
+    }
+    const data = res.data || {}
     tableData.value = data.list || []
     total.value = data.total || 0
-  } catch (err) {
-    tableData.value = []
-    total.value = 0
-    loadError.value = err.message || '加载失败'
+    lifecycle.markLoaded()
   } finally {
-    loading.value = false
+    if (!background && lifecycle.isCurrentRequest(guard, { allowInactive: true })) {
+      loading.value = false
+    }
   }
 }
 
@@ -148,13 +167,35 @@ const ensureFormOptions = () => {
     .catch(() => { organizations.value = [] })
 }
 
-onMounted(() => {
-  fetchList()
-  loadCategoryOptions()
-})
-
-onDeactivated(() => {
-  formVisible.value = false
+const lifecycle = useAdminPageLifecycle({
+  name: 'RequirementView',
+  staleMs: 30_000,
+  invalidateTags: ['demands', 'categories'],
+  onLoad: () => Promise.all([fetchList(), loadCategoryOptions()]),
+  onRevalidate: () => fetchList({ background: true }),
+  onDeactivateCleanup: ({ securityReset } = {}) => {
+    formVisible.value = false
+    detailVisible.value = false
+    auditVisible.value = false
+    detailId.value = ''
+    detail.value = null
+    detailLoading.value = false
+    detailError.value = ''
+    auditItem.value = null
+    auditReason.value = ''
+    auditError.value = ''
+    auditSubmitting.value = false
+    listChannel.abort()
+    detailChannel.abort()
+    editChannel.abort()
+    if (securityReset) {
+      tableData.value = []
+      total.value = 0
+      loadError.value = ''
+      ownerUsers.value = []
+      organizations.value = []
+    }
+  },
 })
 
 const handleSearch = () => {
@@ -201,17 +242,25 @@ const detailError = ref('')
 const detail = ref(null)
 
 const openDetail = async item => {
+  const guard = lifecycle.beginRequest('detail')
   detailId.value = item.id
   detailVisible.value = true
   detailLoading.value = true
   detailError.value = ''
   detail.value = null
   try {
-    detail.value = await api('/admin/demands/' + item.id)
-  } catch (err) {
-    detailError.value = err.message || '加载失败'
+    const res = await detailChannel.runDetailed('/admin/demands/' + item.id)
+    if (!lifecycle.isCurrentRequest(guard)) return
+    if (res.status === 'aborted' || res.status === 'stale') return
+    if (res.status === 'error' || res.status === 'timeout') {
+      detailError.value = res.error?.message || '加载失败'
+      return
+    }
+    detail.value = res.data
   } finally {
-    detailLoading.value = false
+    if (lifecycle.isCurrentRequest(guard, { allowInactive: true })) {
+      detailLoading.value = false
+    }
   }
 }
 
@@ -271,11 +320,24 @@ const openCreate = () => {
 const openEdit = async item => {
   ensureFormOptions()
   resetDemandForm(); formMode.value = 'edit'; editingId.value = item.id; formStatus.value = item.status || ''; formError.value = ''; formLoading.value = true; formVisible.value = true
+  const guard = lifecycle.beginRequest('edit')
   try {
-    const data = await api(`/admin/demands/${item.id}`)
+    const res = await editChannel.runDetailed(`/admin/demands/${item.id}`)
+    if (!lifecycle.isCurrentRequest(guard)) return
+    if (res.status === 'aborted' || res.status === 'stale') return
+    if (res.status === 'error' || res.status === 'timeout') {
+      formError.value = res.error?.message || '加载需求详情失败'
+      return
+    }
+    const data = res.data
+    if (!data) return
     formStatus.value = data.status || formStatus.value
     Object.assign(demandForm, { title: data.title || '', description: data.description || '', region: data.region || '', orgId: data.orgId || '', ownerUserId: data.ownerUserId || '', categoryId: data.categoryId || '', orgName: data.orgName || '', categoryName: data.categoryName || '', coopModeText: (data.coopMode || []).join('，'), budgetMinWan: data.budgetMinWan ?? '', budgetMaxWan: data.budgetMaxWan ?? '', budgetNegotiable: Boolean(data.budgetNegotiable), contactName: data.contactName || '', contactPhone: data.contactPhone || '', tagsText: (data.tags || []).join('，'), version: data.version })
-  } catch (err) { formError.value = err.message || '加载需求详情失败' } finally { formLoading.value = false }
+  } finally {
+    if (lifecycle.isCurrentRequest(guard, { allowInactive: true })) {
+      formLoading.value = false
+    }
+  }
 }
 const claimOrganization = async item => {
   const ok = await confirmDialog({

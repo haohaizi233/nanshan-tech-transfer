@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useAbortable } from '../../../api/useAbortable'
 
-const { runBatch } = useAbortable()
+const { runBatch, nextSeq, isLatest } = useAbortable()
 
 const STATUS_META = {
   healthy: { label: '正常', cls: 'healthy' },
@@ -21,24 +21,25 @@ const loading = ref(false)
 const errorMsg = ref('')
 
 const loadRuntime = async () => {
+  const seq = nextSeq()
   loading.value = true
   errorMsg.value = ''
   try {
-    await runBatch(async (req) => {
+    await runBatch(async (req, ctx) => {
       const [sys, ai, usg] = await Promise.all([
         req('/admin/system/overview'),
         req('/admin/ai/overview', { params: { days: 7 } }),
         req('/admin/ai/usage', { params: { days: 7 } })
       ])
-      if (sys === null || ai === null || usg === null) return
+      if (!ctx?.isCurrent?.() || sys === null || ai === null || usg === null) return
       sysOverview.value = sys
       aiOverview.value = ai
       usage.value = usg
     })
   } catch (err) {
-    errorMsg.value = err.message || 'AI 运行监控加载失败'
+    if (isLatest(seq)) errorMsg.value = err.message || 'AI 运行监控加载失败'
   } finally {
-    loading.value = false
+    if (isLatest(seq)) loading.value = false
   }
 }
 

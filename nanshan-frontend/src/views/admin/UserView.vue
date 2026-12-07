@@ -1,12 +1,12 @@
 <script setup>
 import {
   computed,
-  onMounted,
   reactive,
   ref
 } from 'vue'
 
 import { api } from '../../api/client'
+import { useAdminPageLifecycle } from '../../composables/useAdminPageLifecycle.js'
 import { alertDialog, confirmDialog, promptDialog } from '../../utils/appDialog.js'
 
 defineOptions({ name: 'UserView' })
@@ -14,7 +14,9 @@ import { useAbortable } from '../../api/useAbortable'
 import { useAuthStore } from '../../stores/auth.js'
 import { reconcileAdminRow } from '../../utils/adminRowRefresh.js'
 
-const { run: runApi } = useAbortable()
+const abortable = useAbortable()
+const listChannel = abortable.createChannel('list')
+const detailChannel = abortable.createChannel('detail')
 const authStore = useAuthStore()
 
 const STATUS_OPTIONS = [
@@ -84,11 +86,14 @@ const pages = computed(() => {
   return [1, '...', currentPage.value - 1, currentPage.value, currentPage.value + 1, '...', count]
 })
 
-async function loadList() {
-  loading.value = true
-  loadError.value = ''
+async function loadList({ background = false } = {}) {
+  const guard = lifecycle.beginRequest('list')
+  if (!background) {
+    loading.value = true
+    loadError.value = ''
+  }
   try {
-    const data = await runApi('/admin/users', {
+    const res = await listChannel.runDetailed('/admin/users', {
       params: {
         page: currentPage.value,
         pageSize: pageSize.value,
@@ -96,17 +101,26 @@ async function loadList() {
         status: applied.status
       }
     })
-    if (data === null) return // 被取消（快速翻页/导航/卸载）
+    if (!lifecycle.isCurrentRequest(guard)) return
+    if (res.status === 'aborted' || res.status === 'stale') return
+    if (res.status === 'error' || res.status === 'timeout') {
+      if (!background) {
+        rows.value = []
+        total.value = 0
+        totalPages.value = 1
+        loadError.value = res.error?.message || '加载失败'
+      }
+      return
+    }
+    const data = res.data || {}
     rows.value = data.list || []
     total.value = data.total || 0
     totalPages.value = data.totalPages || Math.max(1, Math.ceil(total.value / pageSize.value))
-  } catch (err) {
-    rows.value = []
-    total.value = 0
-    totalPages.value = 1
-    loadError.value = err.message || '加载失败'
+    lifecycle.markLoaded()
   } finally {
-    loading.value = false
+    if (!background && lifecycle.isCurrentRequest(guard, { allowInactive: true })) {
+      loading.value = false
+    }
   }
 }
 
@@ -126,7 +140,27 @@ async function applyUserRow(updated) {
   if (currentPage.value > 1 && rows.value.length === 0 && total.value > 0) await loadList()
 }
 
-onMounted(loadList)
+const lifecycle = useAdminPageLifecycle({
+  name: 'UserView',
+  staleMs: 30_000,
+  invalidateTags: ['users'],
+  onLoad: () => loadList(),
+  onRevalidate: () => loadList({ background: true }),
+  onDeactivateCleanup: ({ securityReset } = {}) => {
+    modalVisible.value = false
+    currentUser.value = null
+    modalError.value = ''
+    modalActionError.value = ''
+    listChannel.abort()
+    detailChannel.abort()
+    if (securityReset) {
+      rows.value = []
+      total.value = 0
+      totalPages.value = 1
+      loadError.value = ''
+    }
+  },
+})
 
 const search = () => {
   Object.assign(applied, filters)
@@ -154,16 +188,24 @@ const handlePageSizeChange = () => {
 }
 
 const openView = async user => {
+  const guard = lifecycle.beginRequest('detail')
   modalVisible.value = true
   modalLoading.value = true
   modalError.value = ''
   try {
-    currentUser.value = await api(`/admin/users/${user.userId}`)
-  } catch (err) {
-    currentUser.value = null
-    modalError.value = err.message || '加载失败'
+    const res = await detailChannel.runDetailed(`/admin/users/${user.userId}`)
+    if (!lifecycle.isCurrentRequest(guard)) return
+    if (res.status === 'aborted' || res.status === 'stale') return
+    if (res.status === 'error' || res.status === 'timeout') {
+      currentUser.value = null
+      modalError.value = res.error?.message || '加载失败'
+      return
+    }
+    currentUser.value = res.data
   } finally {
-    modalLoading.value = false
+    if (lifecycle.isCurrentRequest(guard, { allowInactive: true })) {
+      modalLoading.value = false
+    }
   }
 }
 
