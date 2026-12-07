@@ -23,3 +23,13 @@ All checks below were executed after the final code/test edits on branch `fix/ph
 - `node --test tests/*.test.mjs` → **PASS** (`476 passed, 0 failed`)
 - `npm run build:h5` → **PASS** (`DONE Build complete.`)
 - `npm run build:mp-weixin` → **PASS** (`DONE Build complete.`)
+
+## 5. Mac Server (`mac@192.168.7.197`) Live PostgreSQL & Docker Compose Verification
+- **Native Production Deployment**:
+  - Migrations `057`–`060` applied (`actualSchemaVersion = 060`, `v_ai_public_*` views created); `8787/health/live` (`200`), `8787/health/ready` (`200`, `database=ok, schema=ok, redis=ok`), `8001/health` (`200`).
+- **Fresh `001`–`060` Replay & Isolated `LOGIN` Role on `pgvector/pgvector:pg16`**:
+  - `apply_pg_migrations.py` replayed `001`–`060` cleanly (`actualSchemaVersion = 060`).
+  - `ai_reader_user` (`rolsuper=False`): `SELECT` succeeded on `v_ai_public_achievement`, `v_ai_public_demand`, `v_ai_public_kg_edge`, `v_ai_public_embedding`; `InsufficientPrivilege` on `app_user`, `auth_session`, `user_credential`, `INSERT`/`DELETE` on `achievement`.
+  - `EXPLAIN (ANALYZE, BUFFERS)`: `v_ai_public_achievement` `0.006 ms`, `v_ai_public_demand` `0.005 ms`, `v_ai_public_kg_edge` `0.067 ms`.
+- **Docker Compose Runtime (`nanshan-r2-verify`, isolated ports `18787`/`18001`/`15432`)**:
+  - `postgres`, `redis`, `api` (`/health/live`, `/health/ready`, `/metrics`), `ai-agent` (`/health` under `AI_ENFORCE_LEAST_PRIVILEGE=true` + `ai_reader_user`), `chat-worker`, `embedding-worker`, `match-worker` all booted `Up`/`healthy` (note: `eval-worker` restarted with code 2 under dummy LLM env); cleanly torn down (`down -v`).

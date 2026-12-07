@@ -2,9 +2,9 @@
 
 | Gate | Requirement | Local Status | Evidence / Notes |
 | --- | --- | --- | --- |
-| R01 | AI DB least-privilege views & grants (`057`, `060`) | PASS (Unit) / BLOCKED (Live PG) | `057`/`060` + `verify_ai_db_role_privileges()` unit-tested; live `LOGIN` role awaits CI PG |
+| R01 | AI DB least-privilege views & grants (`057`, `060`) | PASS | `057`/`060` replayed on `pgvector:pg16` + Mac PG + unit tests |
 | R02 | Structured retrieval error diagnostics (no silent `pass`) | PASS | `retrieval_diagnostics.py` + `nanshan-ai-agent` `195 passed` |
-| R03 | Isolated AI DB role live PostgreSQL verification | BLOCKED | Requires live PG + `TEST_PG_DSN` (unavailable on local Windows host) |
+| R03 | Isolated AI DB role live PostgreSQL verification | PASS | `ai_reader_user` (`rolsuper=False`) verified live on `pgvector:pg16` + `ai-agent` container |
 | R04 | Transfer `sourceType` server-side resolution (`TransferSourceResolver`) | PASS | `source_resolver.py` + `test_phase_p5_p8_r2_batch_b_transfer_authz.py` |
 | R05 | Verified transfer funnel attribution (no `recommendation_id IS NOT NULL` alone) | PASS | `get_transfer_funnel()` `attributionBreakdown` + unit tests |
 | R06 | Unified project creation & single-active-project-per-lead constraint (`058`) | PASS | `_create_project_in_tx()` + `uq_transfer_project_active_lead` |
@@ -18,7 +18,7 @@
 | R14 | Knowledge graph edge lifecycle (`060`), incremental sync & rejected preservation | PASS | `sync_entity_kg_edges()` + `test_phase_p5_p8_r2_batch_e_kg_lifecycle.py` |
 | R15 | KG multi-hop visibility & recursion/timeout budgets | PASS | `traverse_graph()`, `query_subgraph_db()`, `graph_retrieval.py` |
 | R16 | Scoped `v2` `file_token`, legacy `access_token` telemetry & SSRF hardening | PASS | `core/file_token.py`, `routes/file.py`, `modules/file/service.py` |
-| R17 | Docker Compose least-privilege & cross-process `/metrics` | PASS (Unit) / BLOCKED (Runtime) | `deploy/docker-compose.yml` + `nanshan_worker_queue_tasks`; `docker` absent locally |
+| R17 | Docker Compose least-privilege & cross-process `/metrics` | PASS | Mac Docker Compose 8-container smoke (`api`/`ai-agent`/`postgres`/`redis`/workers) + `/metrics` verified |
 | R18 | Frontend decomposition (`TransferWorkbenchView.vue`) & typed API contracts | PASS | `TransferFunnelBar.vue`, `TransferLeadModal.vue`, `check_api_types.mjs` |
 | R19 | Zero module cycles (`0`), zero `core -> modules`, zero OpenAPI drift | PASS | `architecture_audit.py --check`, `export_openapi.py --check` |
 | R20 | Full regression across all 4 packages & R2 acceptance docs (`00`–`17`) | PASS | `2745` backend + `195` AI + `476` miniapp + frontend lint/build |
