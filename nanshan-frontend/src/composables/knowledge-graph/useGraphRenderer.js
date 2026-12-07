@@ -42,8 +42,37 @@ function buildLayoutConfig(layoutType, centerId) {
 export function useGraphRenderer(containerRef, callbacks = {}) {
   let graph = null
   let resizeObserver = null
+  let lastCenterId = null
+  let lastLodCompact = null
   const currentLayout = ref('force')
   const isReady = ref(false)
+
+  function applyZoomLod() {
+    if (!graph) return
+    const data = graph.getData?.() || {}
+    const nodes = data.nodes || []
+    const edges = data.edges || []
+    const zoom = typeof graph.getZoom === 'function' ? Number(graph.getZoom() || 1) : 1
+    const compact = zoom < 0.65 && nodes.length > 30
+    if (compact === lastLodCompact) return
+    lastLodCompact = compact
+    const nextNodes = nodes.map((n) => ({
+      id: n.id,
+      style: {
+        labelOpacity: compact && n.id !== lastCenterId ? 0 : 1,
+      },
+    }))
+    const nextEdges = edges.map((e) => ({
+      id: e.id,
+      style: {
+        labelOpacity: compact ? 0 : 0.92,
+      },
+    }))
+    if (nextNodes.length || nextEdges.length) {
+      graph.updateData?.({ nodes: nextNodes, edges: nextEdges })
+      graph.draw?.()
+    }
+  }
 
   function ensureGraph() {
     const el = containerRef.value
@@ -116,6 +145,9 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
     graph.on('canvas:click', () => {
       if (callbacks.onCanvasClick) callbacks.onCanvasClick()
     })
+    graph.on('aftertransform', () => {
+      applyZoomLod()
+    })
 
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
@@ -136,11 +168,14 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
   async function setData(data, { centerId = null, relayout = true } = {}) {
     const g = ensureGraph()
     if (!g) return
+    lastCenterId = centerId
+    lastLodCompact = null
     g.setData(data || { nodes: [], edges: [] })
     if (relayout) {
       g.setLayout(buildLayoutConfig(currentLayout.value, centerId))
     }
     await g.render()
+    applyZoomLod()
   }
 
   async function switchLayout(layoutType, centerId = null) {
