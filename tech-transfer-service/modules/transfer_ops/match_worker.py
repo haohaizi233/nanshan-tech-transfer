@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -62,12 +63,8 @@ def enqueue_match_task_for_publish(
     if existing:
         return int(existing["id"])
 
-    cur.execute(
-        "SELECT COALESCE(MAX(id), 0) + 1 AS next_seq FROM bidirectional_match_task",
-    )
-    next_seq = int((cur.fetchone() or {}).get("next_seq") or 1)
     idem_scope = f"auto:{source_type}:{int(source_id)}"
-    idem_key = f"publish:{source_type}:{int(source_id)}:{next_seq}"
+    idem_key = f"publish:{source_type}:{int(source_id)}:{uuid.uuid4().hex[:12]}"
     cur.execute(
         """
         INSERT INTO bidirectional_match_task (
@@ -112,6 +109,7 @@ def claim_next_match_tasks(
             UPDATE bidirectional_match_task t
                SET status = 'running',
                    worker_id = %s,
+                   execution_version = t.execution_version + 1,
                    attempts = t.attempts + 1,
                    lease_expires_at = NOW() + (%s * INTERVAL '1 second'),
                    started_at = COALESCE(t.started_at, NOW()),
@@ -189,10 +187,12 @@ def process_match_task(
     limit: int = 10,
     fail_injector: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """执行单条双向匹配任务，持久化真实匹配结果并在失败时按指数退避重试或终态失败。"""
+    """执行单条双向匹配任务，严格校验 fencing token (worker_id + execution_version)，防止旧 Worker 或已取消任务产生副作用。"""
     task_id = int(task["id"])
     source_type = str(task["source_type"])
     source_id = int(task["source_id"])
+    worker_id = str(task.get("worker_id") or "")
+    execution_version = int(task.get("execution_version") or 0)
     attempts = int(task.get("attempts") or 1)
     max_attempts = int(task.get("max_attempts") or 3)
 
@@ -213,13 +213,18 @@ def process_match_task(
                            lease_expires_at = NULL,
                            completed_at = NOW(),
                            updated_at = NOW()
-                     WHERE id = %s AND status = 'running'
+                     WHERE id = %s
+                       AND status = 'running'
+                       AND COALESCE(worker_id, '') = %s
+                       AND execution_version = %s
                     RETURNING *
                     """,
-                    (task_id,),
+                    (task_id, worker_id, execution_version),
                 )
                 row = cur.fetchone()
-                return dict(row) if row else {"id": task_id, "status": "completed", "matched_count": 0}
+                if not row:
+                    return {"id": task_id, "status": "fenced_out", "matched_count": 0}
+                return dict(row)
 
             matches = compute_bidirectional_matches(
                 source_type,
@@ -238,12 +243,21 @@ def process_match_task(
                        lease_expires_at = NULL,
                        completed_at = NOW(),
                        updated_at = NOW()
-                 WHERE id = %s AND status = 'running'
+                 WHERE id = %s
+                   AND status = 'running'
+                   AND COALESCE(worker_id, '') = %s
+                   AND execution_version = %s
                 RETURNING *
                 """,
-                (len(matches), Json(matches), task_id),
+                (len(matches), Json(matches), task_id, worker_id, execution_version),
             )
             updated = cur.fetchone()
+            if not updated:
+                logger.info(
+                    "双向匹配任务 %s 执行权失效（已被取消或被新 Worker 接管），放弃通知与落库",
+                    task_id,
+                )
+                return {"id": task_id, "status": "fenced_out", "matched_count": 0}
 
             recipient = task.get("actor_user_id") or src_row.get("owner_user_id")
             if matches and recipient:
@@ -259,7 +273,7 @@ def process_match_task(
                     target_path="/admin/transfer-workbench",
                     event_key=f"bidirectional_match.completed:{task_id}:{len(matches)}",
                 )
-            return dict(updated) if updated else {"id": task_id, "status": "completed", "matched_count": len(matches)}
+            return dict(updated)
     except Exception as exc:
         err_msg = f"{type(exc).__name__}: {str(exc)[:300]}"
         logger.warning("双向匹配任务 %s 处理失败 (attempt=%s/%s): %s", task_id, attempts, max_attempts, err_msg)
@@ -272,10 +286,13 @@ def process_match_task(
                            error_message = %s,
                            lease_expires_at = NULL,
                            updated_at = NOW()
-                     WHERE id = %s AND status = 'running'
+                     WHERE id = %s
+                       AND status = 'running'
+                       AND COALESCE(worker_id, '') = %s
+                       AND execution_version = %s
                     RETURNING *
                     """,
-                    (err_msg, task_id),
+                    (err_msg, task_id, worker_id, execution_version),
                 )
             else:
                 backoff_seconds = min(300, 5 * (2 ** max(0, attempts - 1)))
@@ -287,13 +304,18 @@ def process_match_task(
                            lease_expires_at = NULL,
                            next_retry_at = NOW() + (%s * INTERVAL '1 second'),
                            updated_at = NOW()
-                     WHERE id = %s AND status = 'running'
+                     WHERE id = %s
+                       AND status = 'running'
+                       AND COALESCE(worker_id, '') = %s
+                       AND execution_version = %s
                     RETURNING *
                     """,
-                    (err_msg, backoff_seconds, task_id),
+                    (err_msg, backoff_seconds, task_id, worker_id, execution_version),
                 )
             row = cur.fetchone()
-            return dict(row) if row else {"id": task_id, "status": "failed", "error_message": err_msg}
+            if not row:
+                return {"id": task_id, "status": "fenced_out", "error_message": err_msg}
+            return dict(row)
 
 
 def run_match_worker_once(

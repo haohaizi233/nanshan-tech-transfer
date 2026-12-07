@@ -7,6 +7,7 @@ import json
 import re
 from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from psycopg2.errors import UniqueViolation
 
@@ -432,27 +433,27 @@ def create_or_get_match_task(
                 "reused": True,
             }
 
-        try:
-            cur.execute(
-                """
-                INSERT INTO bidirectional_match_task (
-                    idempotency_scope, idempotency_key, actor_user_id, org_id,
-                    request_digest, source_type, source_id, status
-                )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, 'queued')
-                RETURNING *
-                """,
-                (idem_scope, key, scope.user_id, resolved_org, digest, source_type, int(source_id)),
+        cur.execute(
+            """
+            INSERT INTO bidirectional_match_task (
+                idempotency_scope, idempotency_key, actor_user_id, org_id,
+                request_digest, source_type, source_id, status
             )
-            created = cur.fetchone()
-        except UniqueViolation:
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'queued')
+            ON CONFLICT (idempotency_scope, idempotency_key) DO NOTHING
+            RETURNING *
+            """,
+            (idem_scope, key, scope.user_id, resolved_org, digest, source_type, int(source_id)),
+        )
+        created = cur.fetchone()
+        if not created:
             cur.execute(
                 "SELECT * FROM bidirectional_match_task WHERE idempotency_scope = %s AND idempotency_key = %s",
                 (idem_scope, key),
             )
             existing = cur.fetchone()
             if not existing or (existing.get("request_digest") and existing["request_digest"] != digest):
-                raise conflict("幂等键冲突：并发请求参数不一致") from None
+                raise conflict("幂等键冲突：并发请求参数不一致")
             return {
                 "id": existing["id"],
                 "idempotencyKey": existing["idempotency_key"],
@@ -714,7 +715,11 @@ def _create_project_in_tx(
     request_id: str | None = None,
 ) -> dict[str, Any]:
     """统一转化项目创建领域服务：convert_lead_to_project 与 create_project 共享所有权限、一致性与幂等校验。"""
-    lead_id = int(lead_row["id"]) if lead_row is not None else (int(body["leadId"]) if body.get("leadId") is not None else None)
+    lead_id = (
+        int(lead_row["id"])
+        if lead_row is not None
+        else (int(body["leadId"]) if body.get("leadId") is not None else None)
+    )
     default_title = f"线索 #{lead_id} 转化项目" if lead_id is not None else ""
     title = str(body.get("title") or (lead_row.get("summary") if lead_row else "") or default_title).strip()[:200]
     if not title:
@@ -757,7 +762,12 @@ def _create_project_in_tx(
             raise conflict("该线索已转化为项目，请勿重复转化")
 
     coop_id = body.get("cooperationIntentId")
-    if coop_id is None and lead_row and lead_row.get("source_type") == "cooperation_intent" and lead_row.get("source_id"):
+    if (
+        coop_id is None
+        and lead_row
+        and lead_row.get("source_type") == "cooperation_intent"
+        and lead_row.get("source_id")
+    ):
         coop_id = int(lead_row["source_id"])
     coop_row = verify_linked_cooperation(cur, scope, int(coop_id)) if coop_id is not None else None
 
@@ -1212,16 +1222,10 @@ def dispatch_transfer_notification(
         }
     )
 
-    cur.execute(
-        """
-        SELECT COUNT(*) AS c
-          FROM notification_inbox
-         WHERE recipient_user_id = %s
-           AND occurred_at >= DATE_TRUNC('day', NOW())
-        """,
-        (uid,),
-    )
-    sent_today = int((cur.fetchone() or {}).get("c") or 0)
+    now_biz = datetime.now(ZoneInfo("Asia/Shanghai"))
+    quota_date = now_biz.date()
+    hour = current_hour if current_hour is not None else now_biz.hour
+    daily_cap = max(0, int(pref.get("daily_cap") if pref.get("daily_cap") is not None else 10))
 
     cur.execute(
         "SELECT 1 FROM notification_inbox WHERE dedupe_key = %s LIMIT 1",
@@ -1229,17 +1233,36 @@ def dispatch_transfer_notification(
     )
     dedup_keys = {event_key} if cur.fetchone() else set()
 
-    hour = current_hour if current_hour is not None else datetime.now(UTC).hour
     allowed, reason = should_dispatch_notification(
         pref,
         category=alert_category,
-        sent_today=sent_today,
+        sent_today=0,
         dedup_keys=dedup_keys,
         event_key=event_key,
         current_hour=hour,
     )
     if not allowed:
         return False, reason
+
+    if daily_cap <= 0:
+        return False, "daily_cap_reached"
+
+    cur.execute("SAVEPOINT sp_notif_quota")
+    cur.execute(
+        """
+        INSERT INTO notification_daily_quota (user_id, quota_date, sent_count)
+        VALUES (%s, %s, 1)
+        ON CONFLICT (user_id, quota_date) DO UPDATE
+           SET sent_count = notification_daily_quota.sent_count + 1,
+               updated_at = NOW()
+         WHERE notification_daily_quota.sent_count < %s
+        RETURNING sent_count
+        """,
+        (uid, quota_date, daily_cap),
+    )
+    if not cur.fetchone():
+        cur.execute("ROLLBACK TO SAVEPOINT sp_notif_quota")
+        return False, "daily_cap_reached"
 
     res = emit_notification(
         cur,
@@ -1254,7 +1277,9 @@ def dispatch_transfer_notification(
         dedupe_key=event_key,
     )
     if res.get("created"):
+        cur.execute("RELEASE SAVEPOINT sp_notif_quota")
         return True, "dispatched"
+    cur.execute("ROLLBACK TO SAVEPOINT sp_notif_quota")
     return False, "duplicate_event"
 
 

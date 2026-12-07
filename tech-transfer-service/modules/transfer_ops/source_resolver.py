@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.errors import bad_request, conflict, forbidden, not_found
-from core.resource_scope import ResourceScope
 from modules.transfer_ops.authz import verify_linked_content, verify_linked_cooperation
+
+if TYPE_CHECKING:
+    from core.resource_scope import ResourceScope
 
 
 def _parse_optional_int(val: Any, field_name: str) -> int | None:

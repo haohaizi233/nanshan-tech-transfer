@@ -160,6 +160,7 @@ def claim_next_embedding_jobs(
             UPDATE ai_embedding_job j
                SET status = 'running',
                    worker_id = %s,
+                   execution_version = j.execution_version + 1,
                    lease_expires_at = NOW() + make_interval(secs => %s),
                    attempts = j.attempts + 1,
                    updated_at = NOW()
@@ -206,14 +207,32 @@ def process_embedding_job(
     entity_type = str(job["entity_type"])
     entity_id = int(job["entity_id"])
     model_version = str(job.get("model_version") or "hash-ngram-v1")
+    worker_id = str(job.get("worker_id") or "")
+    execution_version = int(job.get("execution_version") or 0)
     attempts = int(job.get("attempts") or 1)
     max_attempts = int(job.get("max_attempts") or 3)
     fn = embed_fn or (lambda t: compute_hash_embedding(t, dims=dims))
 
     try:
         with get_cursor(commit=True) as cur:
+            cur.execute("SAVEPOINT sp_emb_fence")
             item = _load_entity(cur, entity_type, entity_id)
             if not item or item.get("deleted_at") is not None or item.get("status") != "published":
+                cur.execute(
+                    """
+                    UPDATE ai_embedding_job
+                       SET status = 'succeeded', lease_expires_at = NULL, error_message = NULL, updated_at = NOW()
+                     WHERE id = %s
+                       AND status = 'running'
+                       AND COALESCE(worker_id, '') = %s
+                       AND execution_version = %s
+                    RETURNING id
+                    """,
+                    (job_id, worker_id, execution_version),
+                )
+                if not cur.fetchone():
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_emb_fence")
+                    return {"jobId": job_id, "status": "fenced_out"}
                 cur.execute(
                     """
                     UPDATE ai_embedding_record
@@ -222,14 +241,7 @@ def process_embedding_job(
                     """,
                     (entity_type, entity_id, model_version),
                 )
-                cur.execute(
-                    """
-                    UPDATE ai_embedding_job
-                       SET status = 'succeeded', lease_expires_at = NULL, error_message = NULL, updated_at = NOW()
-                     WHERE id = %s
-                    """,
-                    (job_id,),
-                )
+                cur.execute("RELEASE SAVEPOINT sp_emb_fence")
                 return {"jobId": job_id, "status": "succeeded", "action": "deactivated"}
 
             content_hash = compute_content_hash(entity_type, item)
@@ -247,9 +259,17 @@ def process_embedding_job(
                     UPDATE ai_embedding_job
                        SET status = 'succeeded', content_hash = %s, lease_expires_at = NULL, updated_at = NOW()
                      WHERE id = %s
+                       AND status = 'running'
+                       AND COALESCE(worker_id, '') = %s
+                       AND execution_version = %s
+                    RETURNING id
                     """,
-                    (content_hash, job_id),
+                    (content_hash, job_id, worker_id, execution_version),
                 )
+                if not cur.fetchone():
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_emb_fence")
+                    return {"jobId": job_id, "status": "fenced_out"}
+                cur.execute("RELEASE SAVEPOINT sp_emb_fence")
                 return {"jobId": job_id, "status": "succeeded", "action": "unchanged"}
 
             vec = [float(x) for x in fn(canonical_entity_text(entity_type, item))]
@@ -302,9 +322,17 @@ def process_embedding_job(
                    SET status = 'succeeded', content_hash = %s, lease_expires_at = NULL,
                        error_message = NULL, updated_at = NOW()
                  WHERE id = %s
+                   AND status = 'running'
+                   AND COALESCE(worker_id, '') = %s
+                   AND execution_version = %s
+                RETURNING id
                 """,
-                (content_hash, job_id),
+                (content_hash, job_id, worker_id, execution_version),
             )
+            if not cur.fetchone():
+                cur.execute("ROLLBACK TO SAVEPOINT sp_emb_fence")
+                return {"jobId": job_id, "status": "fenced_out"}
+            cur.execute("RELEASE SAVEPOINT sp_emb_fence")
             return {"jobId": job_id, "status": "succeeded", "action": "updated", "pgvector": has_vec}
     except Exception as exc:
         err = str(exc)[:300]
@@ -320,9 +348,15 @@ def process_embedding_job(
                        error_message = %s,
                        updated_at = NOW()
                  WHERE id = %s
+                   AND status = 'running'
+                   AND COALESCE(worker_id, '') = %s
+                   AND execution_version = %s
+                RETURNING id
                 """,
-                (next_status, next_status, backoff, err, job_id),
+                (next_status, next_status, backoff, err, job_id, worker_id, execution_version),
             )
+            if not cur.fetchone():
+                return {"jobId": job_id, "status": "fenced_out", "error": err}
         return {"jobId": job_id, "status": next_status, "error": err}
 
 
