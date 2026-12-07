@@ -4,6 +4,7 @@
 const counters = {
   smartTableLayouts: 0,
   graphRenders: 0,
+  activeGraphInstances: 0,
   navCommits: 0,
 }
 
@@ -11,6 +12,22 @@ const navMarks = new Map()
 const recentMeasures = []
 const longTasks = []
 let longTaskStarted = false
+
+function pruneNavMarks() {
+  while (navMarks.size > 50) {
+    const oldestId = navMarks.keys().next().value
+    if (oldestId === undefined) break
+    const info = navMarks.get(oldestId)
+    navMarks.delete(oldestId)
+    if (info && typeof performance !== 'undefined') {
+      try {
+        performance.clearMarks?.(info.markName)
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
 
 export function isPerfDiagnosticsEnabled() {
   if (typeof window === 'undefined') return false
@@ -49,6 +66,26 @@ export function markNavStart(navId, targetPath) {
   const markName = `ns-nav-start-${navId}`
   performance.mark(markName)
   navMarks.set(navId, { markName, path: String(targetPath || '').split('?')[0] })
+  pruneNavMarks()
+}
+
+export function cancelNavMark(navId) {
+  const info = navMarks.get(navId)
+  if (!info) return
+  navMarks.delete(navId)
+  if (typeof performance !== 'undefined') {
+    try {
+      performance.clearMarks?.(info.markName)
+      performance.clearMarks?.(`ns-nav-end-${navId}`)
+      performance.clearMeasures?.(`ns-nav-${navId}`)
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function markNavFail(navId) {
+  cancelNavMark(navId)
 }
 
 export function markNavCommit(navId, committedPath) {
@@ -74,6 +111,14 @@ export function markNavCommit(navId, committedPath) {
     }
   } catch {
     // ignore missing mark
+  } finally {
+    try {
+      performance.clearMarks?.(info.markName)
+      performance.clearMarks?.(endName)
+      performance.clearMeasures?.(measureName)
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -83,6 +128,10 @@ export function recordSmartTableLayout() {
 
 export function recordGraphRender() {
   counters.graphRenders += 1
+}
+
+export function registerGraphInstance(delta) {
+  counters.activeGraphInstances = Math.max(0, counters.activeGraphInstances + delta)
 }
 
 export function getPerfSnapshot() {

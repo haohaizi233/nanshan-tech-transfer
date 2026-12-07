@@ -1,8 +1,14 @@
 import { Graph } from '@antv/g6'
 import { onBeforeUnmount, ref } from 'vue'
-import { recordGraphRender } from '../../utils/adminPerfMonitor'
+import { recordGraphRender, registerGraphInstance } from '../../utils/adminPerfMonitor'
+import {
+  computeInteractionStateDelta,
+  createSerialRenderScheduler,
+} from '../../utils/knowledge-graph/graphRenderScheduler'
 
-function buildLayoutConfig(layoutType, centerId) {
+export { computeInteractionStateDelta, createSerialRenderScheduler }
+
+function buildLayoutConfig(layoutType, centerId, { largeGraph = false } = {}) {
   if (layoutType === 'radial') {
     return {
       type: 'radial',
@@ -30,13 +36,13 @@ function buildLayoutConfig(layoutType, centerId) {
       strength: 0.7,
     },
     manyBody: {
-      strength: -340,
+      strength: largeGraph ? -240 : -340,
     },
     collide: {
       radius: (d) => ((d?.style?.size || 38) / 2) + 18,
       strength: 0.85,
     },
-    alphaDecay: 0.04,
+    alphaDecay: largeGraph ? 0.085 : 0.04,
   }
 }
 
@@ -45,22 +51,26 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
   let resizeObserver = null
   let lastCenterId = null
   let lastLodCompact = null
-  let renderGeneration = 0
+  let disposed = false
+  let lastInteractionState = {
+    selectedNodeId: null,
+    selectedEdgeId: null,
+    highlightNodeSet: new Set(),
+    highlightEdgeSet: new Set(),
+    hasHighlight: false,
+  }
   const currentLayout = ref('force')
   const isReady = ref(false)
 
-  function applyZoomLod() {
-    // aftertransform 可能在 graph.destroy() 期间触发：G6 内部 canvas 已拆除，
-    // 此时调用 getZoom/updateData 会抛错。LOD 仅属视觉优化，失败必须静默返回，
-    // 避免产生 unhandledrejection 打断页面运行。
-    if (!graph || !isReady.value || graph.destroyed) return
+  function applyZoomLod({ force = false } = {}) {
+    if (!graph || !isReady.value || graph.destroyed || disposed) return
     try {
       const data = graph.getData?.() || {}
       const nodes = data.nodes || []
       const edges = data.edges || []
       const zoom = typeof graph.getZoom === 'function' ? Number(graph.getZoom() || 1) : 1
-      const compact = zoom < 0.65 && nodes.length > 30
-      if (compact === lastLodCompact) return
+      const compact = (zoom < 0.65 && nodes.length > 30) || nodes.length > 220
+      if (!force && compact === lastLodCompact) return
       lastLodCompact = compact
       const nextNodes = nodes.map((n) => ({
         id: n.id,
@@ -79,11 +89,12 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
         graph.draw?.()
       }
     } catch {
-      // 忽略销毁竞态或 G6 内部状态异常，LOD 不影响图谱主流程。
+      // LOD 仅属视觉优化，销毁竞态下静默跳过
     }
   }
 
   function ensureGraph() {
+    if (disposed) return null
     const el = containerRef.value
     if (!el) return null
     if (graph) return graph
@@ -104,12 +115,46 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
         style: {
           cursor: 'pointer',
         },
+        state: {
+          selected: {
+            stroke: '#0645E6',
+            lineWidth: 4,
+            shadowColor: 'rgba(22, 119, 255, 0.35)',
+            shadowBlur: 18,
+            opacity: 1,
+          },
+          active: {
+            stroke: '#0645E6',
+            lineWidth: 3,
+            opacity: 1,
+          },
+          inactive: {
+            opacity: 0.35,
+          },
+        },
       },
       edge: {
         type: 'quadratic',
         style: {
           cursor: 'pointer',
           endArrow: true,
+        },
+        state: {
+          selected: {
+            stroke: '#0868F5',
+            lineWidth: 3,
+            labelFill: '#0645E6',
+            opacity: 1,
+          },
+          active: {
+            stroke: '#0868F5',
+            lineWidth: 3,
+            labelFill: '#0645E6',
+            opacity: 1,
+          },
+          inactive: {
+            opacity: 0.25,
+          },
         },
       },
       layout: buildLayoutConfig(currentLayout.value),
@@ -133,6 +178,8 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
         },
       ],
     })
+
+    registerGraphInstance(1)
 
     graph.on('node:click', (evt) => {
       const id = evt?.target?.id
@@ -160,7 +207,7 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
 
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
-        if (!graph || !containerRef.value) return
+        if (!graph || !containerRef.value || disposed) return
         const w = containerRef.value.clientWidth
         const h = containerRef.value.clientHeight
         if (w > 100 && h > 100) {
@@ -174,47 +221,73 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
     return graph
   }
 
-  async function setData(data, { centerId = null, relayout = true } = {}) {
+  const scheduler = createSerialRenderScheduler(async (task, isStale) => {
     const g = ensureGraph()
-    if (!g) return
-    const gen = ++renderGeneration
-    lastCenterId = centerId
-    lastLodCompact = null
+    if (!g || disposed || g.destroyed || isStale()) return
     try {
-      g.setData(data || { nodes: [], edges: [] })
-      if (relayout) {
-        g.setLayout(buildLayoutConfig(currentLayout.value, centerId))
+      if (task.kind === 'data') {
+        const nodes = task.data?.nodes || []
+        const edges = task.data?.edges || []
+        const largeGraph = nodes.length > 150 || edges.length > 400
+        lastCenterId = task.centerId
+        lastLodCompact = null
+        lastInteractionState = {
+          selectedNodeId: null,
+          selectedEdgeId: null,
+          highlightNodeSet: new Set(),
+          highlightEdgeSet: new Set(),
+          hasHighlight: false,
+        }
+        g.setOptions?.({ animation: !largeGraph })
+        g.setData(task.data || { nodes: [], edges: [] })
+        if (task.relayout) {
+          g.setLayout(buildLayoutConfig(currentLayout.value, task.centerId, { largeGraph }))
+        }
+        await g.render()
+        if (disposed || g.destroyed || graph !== g || isStale()) return
+        recordGraphRender()
+        applyZoomLod({ force: largeGraph })
+      } else if (task.kind === 'layout') {
+        const data = g.getData?.() || {}
+        const largeGraph = (data.nodes?.length || 0) > 150 || (data.edges?.length || 0) > 400
+        g.setOptions?.({ animation: !largeGraph })
+        g.setLayout(buildLayoutConfig(task.layoutType, task.centerId, { largeGraph }))
+        await g.layout()
+        if (disposed || g.destroyed || graph !== g || isStale()) return
+        await g.fitView()
       }
-      await g.render()
-      if (gen !== renderGeneration || !isReady.value || graph !== g || g.destroyed) return
-      recordGraphRender()
-      applyZoomLod()
-    } catch {
-      // 组件卸载或布局重排期间 G6 实例可能已销毁，忽略此类竞态异常。
+    } catch (err) {
+      if (!disposed && !g.destroyed && callbacks.onRenderError) {
+        callbacks.onRenderError(err)
+      }
     }
+  })
+
+  function setData(data, { centerId = null, relayout = true } = {}) {
+    if (disposed) return Promise.resolve()
+    return scheduler.schedule({
+      kind: 'data',
+      data,
+      centerId,
+      relayout,
+    })
   }
 
-  function applyInteractionState({ selectedNodeId, selectedEdgeId, highlightNodeIds = [], highlightEdgeIds = [] } = {}) {
-    if (!graph || !isReady.value || graph.destroyed) return
+  function applyInteractionState({ selectedNodeId = null, selectedEdgeId = null, highlightNodeIds = [], highlightEdgeIds = [] } = {}) {
+    if (!graph || !isReady.value || graph.destroyed || disposed) return
     try {
       const data = graph.getData?.() || {}
-      const hlNodeSet = new Set(highlightNodeIds)
-      const hlEdgeSet = new Set(highlightEdgeIds)
-      const stateUpdates = {}
-      for (const n of data.nodes || []) {
-        const states = []
-        if (n.id === selectedNodeId) states.push('selected')
-        if (hlNodeSet.has(n.id)) states.push('active')
-        stateUpdates[n.id] = states
-      }
-      for (const e of data.edges || []) {
-        const states = []
-        if (e.id === selectedEdgeId) states.push('selected')
-        if (hlEdgeSet.has(e.id)) states.push('active')
-        stateUpdates[e.id] = states
-      }
+      const allNodeIds = (data.nodes || []).map((n) => n.id)
+      const allEdgeIds = (data.edges || []).map((e) => e.id)
+      const { updates, changedCount, nextState } = computeInteractionStateDelta(
+        lastInteractionState,
+        { selectedNodeId, selectedEdgeId, highlightNodeIds, highlightEdgeIds },
+        { allNodeIds, allEdgeIds, focusNodeId: lastCenterId },
+      )
+      lastInteractionState = nextState
+      if (changedCount === 0) return
       if (typeof graph.setElementState === 'function') {
-        graph.setElementState(stateUpdates, false)
+        graph.setElementState(updates, false)
       }
       graph.draw?.()
     } catch {
@@ -222,19 +295,14 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
     }
   }
 
-  async function switchLayout(layoutType, centerId = null) {
+  function switchLayout(layoutType, centerId = null) {
     currentLayout.value = layoutType
-    if (!graph) return
-    const g = graph
-    const gen = ++renderGeneration
-    try {
-      g.setLayout(buildLayoutConfig(layoutType, centerId))
-      await g.layout()
-      if (gen !== renderGeneration || !isReady.value || graph !== g || g.destroyed) return
-      await g.fitView()
-    } catch {
-      // 同上：销毁竞态下忽略 G6 异常。
-    }
+    if (!graph || disposed) return Promise.resolve()
+    return scheduler.schedule({
+      kind: 'layout',
+      layoutType,
+      centerId,
+    })
   }
 
   function zoomIn() {
@@ -255,7 +323,8 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
   }
 
   function destroy() {
-    renderGeneration += 1
+    disposed = true
+    scheduler.dispose()
     if (resizeObserver) {
       resizeObserver.disconnect()
       resizeObserver = null
@@ -263,6 +332,7 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
     if (graph) {
       graph.destroy()
       graph = null
+      registerGraphInstance(-1)
     }
     isReady.value = false
   }

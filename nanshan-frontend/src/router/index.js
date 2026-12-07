@@ -1,11 +1,21 @@
+/* global __APP_BUILD_ID__ */
 import {
+  NavigationFailureType,
   createRouter,
-  createWebHistory
+  createWebHistory,
+  isNavigationFailure,
 } from 'vue-router'
 
 import { getToken } from '../api/client'
 import { ensureAdminAccess } from '../utils/adminAccess'
-import { beginNavigation, commitNavigation, failNavigation } from '../utils/adminNavigation'
+import {
+  adoptOrBeginNavigation,
+  cancelNavigation,
+  commitNavigation,
+  failNavigation,
+  updateNavigationTarget,
+} from '../utils/adminNavigation'
+import { showToast } from '../utils/toast'
 import { PERMISSION_STATES, canAccessAdminPath, firstAccessibleAdminPath, firstAccessibleChild } from '../utils/adminPermissions'
 import LoginView from '../views/auth/LoginView.vue'
 import RegisterView from '../views/auth/RegisterView.vue'
@@ -350,7 +360,7 @@ router.beforeEach(async (to) => {
     return { path: '/login', query: { redirect: to.fullPath } }
   }
 
-  const navId = beginNavigation(to.path)
+  const navId = adoptOrBeginNavigation(to.path)
   const context = await ensureAdminAccess()
   if (context.loadState === PERMISSION_STATES.EXPIRED) {
     failNavigation('登录已过期', navId)
@@ -360,36 +370,71 @@ router.beforeEach(async (to) => {
   const normalized = to.path.replace(/\/+$/, '')
   if (normalized === '/admin') {
     const target = firstAccessibleAdminPath(context)
-    if (target && target !== normalized) return { path: target }
+    if (target && target !== normalized) {
+      updateNavigationTarget(navId, target)
+      return { path: target }
+    }
     return
   }
   if (normalized === '/admin/ai' || normalized === '/admin/system') {
     const target = firstAccessibleChild(normalized, context) || firstAccessibleAdminPath(context)
-    if (target && target !== normalized) return { path: target }
+    if (target && target !== normalized) {
+      updateNavigationTarget(navId, target)
+      return { path: target }
+    }
     return
   }
   if (!canAccessAdminPath(to.path, context)) {
     const fallback = firstAccessibleAdminPath(context)
-    if (fallback && fallback !== normalized) return { path: fallback }
+    if (fallback && fallback !== normalized) {
+      updateNavigationTarget(navId, fallback)
+      return { path: fallback }
+    }
   }
 })
 
-router.afterEach((to) => {
-  commitNavigation(to.path)
+router.afterEach((to, _from, failure) => {
+  if (!failure) {
+    commitNavigation(to.path)
+    return
+  }
+  if (isNavigationFailure(failure, NavigationFailureType.duplicated)) {
+    cancelNavigation(undefined, 'duplicated')
+    return
+  }
+  if (
+    isNavigationFailure(failure, NavigationFailureType.aborted) ||
+    isNavigationFailure(failure, NavigationFailureType.cancelled)
+  ) {
+    cancelNavigation(undefined, 'cancelled')
+    return
+  }
+  failNavigation(String(failure.message || '导航失败'))
 })
+
+function extractFailedChunkId(msg) {
+  const match = msg.match(/https?:\/\/[^\s'"]+\/assets\/([^/?\s'"]+)/i) || msg.match(/\/assets\/([^/?\s'"]+)/i)
+  return match ? match[1] : 'unknown'
+}
 
 router.onError((error, to) => {
   const msg = String(error?.message || '')
   failNavigation(msg || '页面加载失败')
-  if (/Failed to fetch dynamically imported module|Importing a module script failed|ChunkLoadError/i.test(msg)) {
-    try {
-      if (!sessionStorage.getItem('nanshan_chunk_reloaded')) {
-        sessionStorage.setItem('nanshan_chunk_reloaded', '1')
-        window.location.assign(to?.fullPath || window.location.href)
-      }
-    } catch {
-      // ignore storage failure
+  const isChunkError = /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk [\w-]+ failed|ChunkLoadError/i.test(msg)
+  if (!isChunkError) return
+  try {
+    const buildId = typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : 'dev'
+    const chunkKey = `nanshan_chunk_reloaded:${buildId}:${extractFailedChunkId(msg)}`
+    const versionKey = `nanshan_chunk_reloaded_build:${buildId}`
+    if (!sessionStorage.getItem(versionKey) && !sessionStorage.getItem(chunkKey)) {
+      sessionStorage.setItem(versionKey, '1')
+      sessionStorage.setItem(chunkKey, '1')
+      window.location.assign(to?.fullPath || window.location.href)
+      return
     }
+    showToast('页面资源版本已更新，请刷新浏览器页面重试')
+  } catch {
+    showToast('页面资源加载失败，请刷新浏览器页面重试')
   }
 })
 

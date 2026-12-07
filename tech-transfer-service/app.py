@@ -238,6 +238,49 @@ app.include_router(internal_ai_router)
 # 同源直连 API（前端 BASE 为相对路径 /api/tech-transfer/v1），免代理免 CORS；
 # 不使用根级 catch-all，避免吞掉 /api/* 的 404 错误契约
 _admin_dist = Path(__file__).resolve().parent.parent / "nanshan-frontend" / "dist"
+_HASHED_ASSET_PATTERN = re.compile(r"-[A-Za-z0-9_-]{8,}\.(?:js|mjs|css|woff2?|ttf|eot|svg|png|jpe?g|webp|avif|gif)$")
+
+
+def _load_vite_manifest_assets(dist_dir: Path) -> set[str]:
+    import json
+
+    for rel in (".vite/manifest.json", "manifest.json"):
+        manifest_path = dist_dir / rel
+        if not manifest_path.is_file():
+            continue
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        files: set[str] = set()
+        for entry in data.values():
+            if not isinstance(entry, dict):
+                continue
+            file_val = entry.get("file")
+            if isinstance(file_val, str) and file_val:
+                files.add(file_val.lstrip("/"))
+            for css_val in entry.get("css") or ():
+                if isinstance(css_val, str) and css_val:
+                    files.add(css_val.lstrip("/"))
+            for asset_val in entry.get("assets") or ():
+                if isinstance(asset_val, str) and asset_val:
+                    files.add(asset_val.lstrip("/"))
+        return files
+    return set()
+
+
+def _is_verified_hashed_asset(rel_path: str, manifest_files: set[str] | None = None) -> bool:
+    clean = (rel_path or "").lstrip("/")
+    if not clean or clean.endswith((".html", ".json", ".map")):
+        return False
+    if manifest_files:
+        return clean in manifest_files and bool(_HASHED_ASSET_PATTERN.search(clean))
+    return bool(_HASHED_ASSET_PATTERN.search(clean))
+
+
+_admin_manifest_assets = _load_vite_manifest_assets(_admin_dist)
 
 if (_admin_dist / "index.html").is_file():
     _assets_dir = _admin_dist / "assets"
@@ -251,8 +294,11 @@ if (_admin_dist / "index.html").is_file():
             response = await call_next(request)
             path = request.url.path
             if (path.startswith("/assets/") or path.startswith("/admin/assets/")) and response.status_code == 200:
-                # Vite 构建产物文件名带内容 hash，可安全长缓存；index.html 仍保持 no-cache
-                response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+                rel = path.removeprefix("/admin/").lstrip("/")
+                if _is_verified_hashed_asset(rel, _admin_manifest_assets):
+                    response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+                else:
+                    response.headers.setdefault("Cache-Control", "public, max-age=0, must-revalidate")
             return response
 
     _admin_icons_dir = _admin_dist / "admin-icons"
@@ -337,16 +383,18 @@ def _h5_from_dist(full_path: str):
     if relative:
         candidate = (dist / relative).resolve()
         if candidate.is_file() and dist in candidate.parents:
-            # hash资源：长缓存（文件名含内容hash，内容变了名字就变）
-            is_hashed = any(ch in relative for ch in ("assets/",)) and "." in relative
-            if is_hashed:
+            # 仅对严格校验的内容 hash 产物启用 immutable，其余静态资源采用 must-revalidate
+            if _is_verified_hashed_asset(relative):
                 return FileResponse(
                     candidate,
                     headers={
                         "Cache-Control": "public, max-age=31536000, immutable",
                     },
                 )
-            return FileResponse(candidate)
+            return FileResponse(
+                candidate,
+                headers={"Cache-Control": "public, max-age=0, must-revalidate"},
+            )
         # 带扩展名的文件不存在 → 返回404（不兜底HTML）
         if "." in relative.rsplit("/", 1)[-1]:
             from fastapi import HTTPException

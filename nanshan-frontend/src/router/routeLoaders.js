@@ -1,4 +1,5 @@
 // 统一路由 Chunk 预加载注册表：保持 Vite 可静态分析的动态 import()
+import { adminNavigationState } from '../utils/adminNavigation.js'
 
 export const ROUTE_LOADERS = {
   '/admin/overview': () => import('../views/admin/OverviewView.vue'),
@@ -44,8 +45,21 @@ function shouldSkipPreload() {
   return conn.effectiveType === '2g' || conn.effectiveType === 'slow-2g'
 }
 
+function maxPreloadConcurrency() {
+  if (typeof navigator === 'undefined') return 2
+  const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection
+  if (conn?.effectiveType === '3g') return 1
+  if (Number(navigator.hardwareConcurrency || 8) <= 4) return 1
+  return 2
+}
+
 function drainQueue() {
-  while (activeCount < 2 && queue.length > 0) {
+  if (adminNavigationState.value.navigationStatus === 'pending') {
+    setTimeout(drainQueue, 120)
+    return
+  }
+  const limit = maxPreloadConcurrency()
+  while (activeCount < limit && queue.length > 0) {
     const { path, rev } = queue.shift()
     if (rev !== sessionRevision || loadedPaths.has(path) || inflightPreloads.has(path)) continue
     const loader = ROUTE_LOADERS[path]
@@ -91,9 +105,9 @@ export function scheduleIdlePreloads(authorizedPaths = []) {
     targets.forEach((p) => preloadRouteChunk(p))
   }
   if (typeof window.requestIdleCallback === 'function') {
-    idleHandle = window.requestIdleCallback(run, { timeout: 1500 })
+    idleHandle = window.requestIdleCallback(run, { timeout: 2500 })
   } else {
-    idleHandle = window.setTimeout(run, 300)
+    idleHandle = window.setTimeout(run, 800)
   }
 }
 

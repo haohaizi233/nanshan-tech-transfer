@@ -243,23 +243,44 @@ onUnmounted(() => {
 })
 
 let sidebarSettleTimer = null
+let sidebarToggleSeq = 0
+const mainRef = ref(null)
+
+const finishSidebarSettle = () => {
+  if (sidebarSettleTimer) {
+    clearTimeout(sidebarSettleTimer)
+    sidebarSettleTimer = null
+  }
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.sidebarAnimating = '0'
+  }
+  if (!layoutDisposed && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('nanshan-sidebar-settled'))
+  }
+}
+
+const onMainTransitionEnd = (event) => {
+  if (event.target !== mainRef.value || event.propertyName !== 'margin-left') return
+  finishSidebarSettle()
+}
+
 const toggleSidebar = () => {
   const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+  const seq = ++sidebarToggleSeq
   if (typeof document !== 'undefined') {
     document.documentElement.dataset.sidebarAnimating = reducedMotion ? '0' : '1'
   }
   collapsed.value = !collapsed.value
   if (sidebarSettleTimer) clearTimeout(sidebarSettleTimer)
-  const settleMs = reducedMotion ? 0 : 220
+  if (reducedMotion) {
+    finishSidebarSettle()
+    return
+  }
   sidebarSettleTimer = setTimeout(() => {
-    sidebarSettleTimer = null
-    if (typeof document !== 'undefined') {
-      document.documentElement.dataset.sidebarAnimating = '0'
+    if (seq === sidebarToggleSeq) {
+      finishSidebarSettle()
     }
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('nanshan-sidebar-settled'))
-    }
-  }, settleMs)
+  }, 280)
 }
 </script>
 
@@ -272,8 +293,10 @@ const toggleSidebar = () => {
     />
 
     <div
+      ref="mainRef"
       class="admin-main"
       :class="{ collapsed: collapsed }"
+      @transitionend="onMainTransitionEnd"
     >
       <AdminHeader
         :collapsed="collapsed"

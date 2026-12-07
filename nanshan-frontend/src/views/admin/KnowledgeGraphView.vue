@@ -473,8 +473,10 @@ async function loadEdges() {
   try {
     const res = await fetchKgEdges(edgeStatusFilter.value ? { reviewStatus: edgeStatusFilter.value } : undefined)
     edges.value = res?.list || []
+    return true
   } catch (err) {
     errorMsg.value = err?.message || '加载关系边失败'
+    return false
   }
 }
 
@@ -506,8 +508,10 @@ async function loadIntelligence() {
   try {
     const res = await fetchIndustryIntelligence({ days: intelligenceDays.value })
     intelligence.value = res || null
+    return true
   } catch (err) {
     errorMsg.value = err?.message || '加载产业情报失败'
+    return false
   }
 }
 
@@ -555,16 +559,20 @@ function toggleFullscreen() {
   }
 }
 
-let edgesLoaded = false
-let intelligenceLoaded = false
+let edgesStatus = 'idle' // 'idle' | 'loading' | 'ready' | 'failed'
+let intelligenceStatus = 'idle'
 
 watch(activeTab, (tab) => {
-  if (tab === 'governance' && !edgesLoaded) {
-    edgesLoaded = true
-    void loadEdges()
-  } else if (tab === 'intelligence' && !intelligenceLoaded) {
-    intelligenceLoaded = true
-    void loadIntelligence()
+  if (tab === 'governance' && edgesStatus !== 'ready' && edgesStatus !== 'loading') {
+    edgesStatus = 'loading'
+    void loadEdges().then((ok) => {
+      edgesStatus = ok ? 'ready' : 'failed'
+    })
+  } else if (tab === 'intelligence' && intelligenceStatus !== 'ready' && intelligenceStatus !== 'loading') {
+    intelligenceStatus = 'loading'
+    void loadIntelligence().then((ok) => {
+      intelligenceStatus = ok ? 'ready' : 'failed'
+    })
   }
 })
 

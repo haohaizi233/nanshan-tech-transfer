@@ -6,6 +6,8 @@ import { recordSmartTableLayout } from '../utils/adminPerfMonitor.js'
 const props = defineProps({
   mode: { type: String, default: 'auto' }, // 'auto' | 'fixed'
   sampleRows: { type: Number, default: 15 },
+  dataVersion: { type: [String, Number], default: '' },
+  columnsVersion: { type: [String, Number], default: '' },
 })
 
 const wrapRef = ref(null)
@@ -23,6 +25,7 @@ let mutationObserver = null
 let rafId = 0
 let isApplying = false
 let isActive = true
+let listenersAttached = false
 let canvasCtx = null
 let activeCell = null
 let lastContainerWidth = 0
@@ -118,8 +121,21 @@ const applyLayout = (force = false) => {
     if (cells.length === 1 && Number(cells[0].getAttribute('colspan') || 1) > 1) return false
     return true
   })
-  const firstRowText = allBodyRows[0]?.textContent?.slice(0, 48) || ''
-  const rowSignature = `${headerCells.length}:${allBodyRows.length}:${firstRowText}`
+  const headerTextSig = headerCells.map((th) => (th.textContent || '').trim()).join('|')
+  const rowCount = allBodyRows.length
+  const sampleIndices = rowCount === 0
+    ? []
+    : [...new Set([0, Math.floor(rowCount / 2), rowCount - 1])]
+  const rowSampleSig = sampleIndices
+    .map((idx) => {
+      const tr = allBodyRows[idx]
+      const btns = Array.from(tr.querySelectorAll('button, a'))
+        .map((b) => (b.textContent || '').trim())
+        .join(',')
+      return `${idx}:${(tr.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 64)}[${btns}]`
+    })
+    .join(';')
+  const rowSignature = `${props.columnsVersion}:${props.dataVersion}:${headerCells.length}:${headerTextSig}:${rowCount}:${rowSampleSig}`
   if (!force && props.mode === 'fixed' && lastContainerWidth === containerWidth && lastRowSignature === rowSignature) {
     return
   }
@@ -166,51 +182,60 @@ const applyLayout = (force = false) => {
       containerWidth
     )
 
+    const rowSigChanged = lastRowSignature !== rowSignature
     const widthsUnchanged =
       !force &&
+      !rowSigChanged &&
       lastContainerWidth === containerWidth &&
-      lastRowSignature === rowSignature &&
       widths.length === lastAppliedWidths.length &&
       widths.every((w, i) => w === lastAppliedWidths[i])
 
     lastContainerWidth = containerWidth
     lastRowSignature = rowSignature
     if (widthsUnchanged) return
-    lastAppliedWidths = [...widths]
-    recordSmartTableLayout()
 
-    // Phase 2: DOM Writes
-    let colgroup = table.querySelector(':scope > colgroup[data-smart-colgroup]')
-    if (!colgroup) {
-      colgroup = document.createElement('colgroup')
-      colgroup.setAttribute('data-smart-colgroup', 'true')
-      table.insertBefore(colgroup, table.firstChild)
-    }
+    const widthsChanged =
+      force ||
+      widths.length !== lastAppliedWidths.length ||
+      widths.some((w, i) => w !== lastAppliedWidths[i])
 
-    while (colgroup.children.length > widths.length) {
-      colgroup.removeChild(colgroup.lastChild)
-    }
-    widths.forEach((w, idx) => {
-      let col = colgroup.children[idx]
-      if (!col) {
-        col = document.createElement('col')
-        colgroup.appendChild(col)
+    if (widthsChanged) {
+      lastAppliedWidths = [...widths]
+      recordSmartTableLayout()
+
+      // Phase 2: DOM Writes (colgroup & widths)
+      let colgroup = table.querySelector(':scope > colgroup[data-smart-colgroup]')
+      if (!colgroup) {
+        colgroup = document.createElement('colgroup')
+        colgroup.setAttribute('data-smart-colgroup', 'true')
+        table.insertBefore(colgroup, table.firstChild)
       }
-      const nextW = `${w}px`
-      if (col.style.width !== nextW) col.style.width = nextW
 
-      const th = headerCells[idx]
-      if (th) {
-        if (th.style.width !== nextW) th.style.width = nextW
-        if (th.style.minWidth !== '0') th.style.minWidth = '0'
-        if (th.style.maxWidth !== 'none') th.style.maxWidth = 'none'
+      while (colgroup.children.length > widths.length) {
+        colgroup.removeChild(colgroup.lastChild)
       }
-    })
+      widths.forEach((w, idx) => {
+        let col = colgroup.children[idx]
+        if (!col) {
+          col = document.createElement('col')
+          colgroup.appendChild(col)
+        }
+        const nextW = `${w}px`
+        if (col.style.width !== nextW) col.style.width = nextW
 
-    if (table.style.tableLayout !== 'fixed') table.style.tableLayout = 'fixed'
-    if (table.style.width !== '100%') table.style.width = '100%'
-    if (table.style.minWidth !== '0') table.style.minWidth = '0'
-    if (table.style.maxWidth !== '100%') table.style.maxWidth = '100%'
+        const th = headerCells[idx]
+        if (th) {
+          if (th.style.width !== nextW) th.style.width = nextW
+          if (th.style.minWidth !== '0') th.style.minWidth = '0'
+          if (th.style.maxWidth !== 'none') th.style.maxWidth = 'none'
+        }
+      })
+
+      if (table.style.tableLayout !== 'fixed') table.style.tableLayout = 'fixed'
+      if (table.style.width !== '100%') table.style.width = '100%'
+      if (table.style.minWidth !== '0') table.style.minWidth = '0'
+      if (table.style.maxWidth !== '100%') table.style.maxWidth = '100%'
+    }
 
     headerCells.forEach((th) => {
       if (!th.hasAttribute('data-smart-ellipsis')) th.setAttribute('data-smart-ellipsis', 'true')
@@ -339,6 +364,14 @@ const onSidebarSettled = () => {
   if (isActive) scheduleLayout(true)
 }
 
+const isInternalColgroupNode = (node) => {
+  if (!node || node.nodeType !== 1) return false
+  const tag = node.tagName
+  if (tag === 'COLGROUP' && node.hasAttribute('data-smart-colgroup')) return true
+  if (tag === 'COL' && node.parentElement?.hasAttribute?.('data-smart-colgroup')) return true
+  return false
+}
+
 const startObservers = () => {
   if (typeof ResizeObserver !== 'undefined' && wrapRef.value && !resizeObserver) {
     resizeObserver = new ResizeObserver((entries) => {
@@ -358,7 +391,12 @@ const startObservers = () => {
       const hasRelevant = mutations.some((m) => {
         const target = m.target
         if (target?.closest?.('colgroup[data-smart-colgroup]')) return false
-        return m.type === 'childList' || m.type === 'characterData'
+        if (m.type === 'childList') {
+          const changed = [...m.addedNodes, ...m.removedNodes]
+          if (changed.length > 0 && changed.every(isInternalColgroupNode)) return false
+          return true
+        }
+        return m.type === 'characterData'
       })
       if (hasRelevant) {
         scheduleLayout()
@@ -370,6 +408,20 @@ const startObservers = () => {
       characterData: true
     })
   }
+}
+
+const attachWindowListeners = () => {
+  if (listenersAttached || typeof window === 'undefined') return
+  listenersAttached = true
+  window.addEventListener('nanshan-sidebar-settled', onSidebarSettled)
+  window.addEventListener('scroll', hideTooltip, true)
+}
+
+const detachWindowListeners = () => {
+  if (!listenersAttached || typeof window === 'undefined') return
+  listenersAttached = false
+  window.removeEventListener('nanshan-sidebar-settled', onSidebarSettled)
+  window.removeEventListener('scroll', hideTooltip, true)
 }
 
 const stopObservers = () => {
@@ -387,13 +439,13 @@ onMounted(() => {
   isActive = true
   scheduleLayout()
   startObservers()
-  window.addEventListener('nanshan-sidebar-settled', onSidebarSettled)
-  window.addEventListener('scroll', hideTooltip, true)
+  attachWindowListeners()
 })
 
 onActivated(() => {
   isActive = true
   startObservers()
+  attachWindowListeners()
   scheduleLayout()
 })
 
@@ -401,14 +453,15 @@ onDeactivated(() => {
   isActive = false
   hideTooltip()
   stopObservers()
+  detachWindowListeners()
 })
 
 onBeforeUnmount(() => {
   isActive = false
   hideTooltip()
   stopObservers()
-  window.removeEventListener('nanshan-sidebar-settled', onSidebarSettled)
-  window.removeEventListener('scroll', hideTooltip, true)
+  detachWindowListeners()
+  textWidthCache.clear()
 })
 </script>
 

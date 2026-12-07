@@ -157,12 +157,17 @@ const badgeCounts = computed(() => {
   }
 })
 
+const MODULE_HOME_GROUPS = new Set(['/admin/ai', '/admin/system'])
+
 const goPage = (path) => {
   const cur = route.path.replace(/\/+$/, '')
   const target = path.replace(/\/+$/, '')
-  if (cur === target || cur.startsWith(`${target}/`)) return
-  beginNavigation(path)
-  router.push(path)
+  if (cur === target) return
+  if (MODULE_HOME_GROUPS.has(target) && cur.startsWith(`${target}/`)) return
+  beginNavigation(path, { source: 'sidebar' })
+  router.push(path).catch(() => {
+    // 重复或被取消的导航由 router.afterEach/onError 统一处理
+  })
 }
 
 const isActive = (path) => {
