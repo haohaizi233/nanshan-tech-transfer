@@ -443,7 +443,7 @@ jobs:
       - name: Validate compose file
         run: |
           touch .env
-          DB_PASSWORD=ci-placeholder docker compose -f deploy/docker-compose.yml config -q
+          DB_PASSWORD=ci-placeholder AI_DB_PASSWORD=ci-placeholder docker compose -f deploy/docker-compose.yml config -q
       - name: Build backend image
         run: docker build -t nanshan-api:ci tech-transfer-service
       - name: Build AI agent image
