@@ -13073,6 +13073,16 @@
               "title": "File Id",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "purpose",
+            "required": false,
+            "schema": {
+              "default": "download",
+              "title": "Purpose",
+              "type": "string"
+            }
           }
         ],
         "responses": {

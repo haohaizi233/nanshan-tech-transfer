@@ -1,6 +1,8 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { api } from '../../api/client'
+import TransferFunnelBar from '../../components/admin/TransferFunnelBar.vue'
+import TransferLeadModal from '../../components/admin/TransferLeadModal.vue'
 
 const activeTab = ref('overview')
 const loading = ref(false)
@@ -480,24 +482,7 @@ onMounted(() => {
 
     <!-- Tab 1: 总览与漏斗 -->
     <section v-if="activeTab === 'overview'" class="wb-grid">
-      <div class="wb-card">
-        <div class="wb-card-head">
-          <h3>全链路转化漏斗</h3>
-          <button type="button" :disabled="loading" @click="loadOverview">刷新</button>
-        </div>
-        <div v-if="funnel" class="wb-funnel">
-          <div v-for="stage in funnel.stages" :key="stage" class="wb-funnel-item">
-            <span class="wb-stage-name">{{ stage }}</span>
-            <strong>{{ funnel.total?.[stage] ?? 0 }}</strong>
-            <small>AI {{ funnel.aiAttributed?.[stage] ?? 0 }} / 自然 {{ funnel.organic?.[stage] ?? 0 }}</small>
-          </div>
-          <div class="wb-rates">
-            <span>曝光→线索转化率：{{ ((funnel.rates?.exposureToLeadRate || 0) * 100).toFixed(2) }}%</span>
-            <span>线索→成单率：{{ ((funnel.rates?.leadToWonRate || 0) * 100).toFixed(2) }}%</span>
-            <span>AI 线索占比：{{ ((funnel.rates?.aiShareOfLeads || 0) * 100).toFixed(2) }}%</span>
-          </div>
-        </div>
-      </div>
+      <TransferFunnelBar :funnel="funnel" :loading="loading" @refresh="loadOverview" />
 
       <div class="wb-card">
         <h3>逾期跟进线索（{{ overdueLeads.length }}）</h3>
@@ -639,28 +624,17 @@ onMounted(() => {
         </table>
       </div>
 
-      <div v-if="activeLead" class="wb-card">
-        <h3>线索 #{{ activeLead.id }} 操作面板（当前：{{ STAGE_LABELS[activeLead.stage] || activeLead.stage }}）</h3>
-        <div class="wb-form-row">
-          <select v-model="transitionForm.toStage">
-            <option v-for="(label, code) in STAGE_LABELS" :key="code" :value="code">{{ label }}</option>
-          </select>
-          <input v-model="transitionForm.note" placeholder="填写跟进记录（必填）" />
-          <button type="button" @click="submitLeadTransition">推进阶段</button>
-        </div>
-        <div class="wb-form-row">
-          <input v-model="assignManagerUserId" type="number" min="1" placeholder="指派技术经理人用户 ID" />
-          <button type="button" @click="submitAssignLead">指派负责人</button>
-          <input v-model="convertTitle" placeholder="立项项目标题" />
-          <button type="button" @click="submitConvertLead">转为转化项目</button>
-        </div>
-        <ul v-if="leadFollowups.length" class="wb-list">
-          <li v-for="f in leadFollowups" :key="f.id">
-            <span>{{ f.fromStage }} → {{ f.toStage }}：{{ f.note }}</span>
-            <small>{{ f.createdAt }}</small>
-          </li>
-        </ul>
-      </div>
+      <TransferLeadModal
+        v-model:assign-manager-user-id="assignManagerUserId"
+        v-model:convert-title="convertTitle"
+        :active-lead="activeLead"
+        :lead-followups="leadFollowups"
+        :stage-labels="STAGE_LABELS"
+        :transition-form="transitionForm"
+        @transition="submitLeadTransition"
+        @assign="submitAssignLead"
+        @convert="submitConvertLead"
+      />
     </section>
 
     <!-- Tab 4: 转化项目与里程碑 -->
