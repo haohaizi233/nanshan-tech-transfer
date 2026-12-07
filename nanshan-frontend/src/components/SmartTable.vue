@@ -1,6 +1,7 @@
 <script setup>
 import { nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
 import { computeSmartColumnWidths } from '../utils/smartTableLayout.js'
+import { recordSmartTableLayout } from '../utils/adminPerfMonitor.js'
 
 const props = defineProps({
   mode: { type: String, default: 'auto' }, // 'auto' | 'fixed'
@@ -176,6 +177,7 @@ const applyLayout = (force = false) => {
     lastRowSignature = rowSignature
     if (widthsUnchanged) return
     lastAppliedWidths = [...widths]
+    recordSmartTableLayout()
 
     // Phase 2: DOM Writes
     let colgroup = table.querySelector(':scope > colgroup[data-smart-colgroup]')

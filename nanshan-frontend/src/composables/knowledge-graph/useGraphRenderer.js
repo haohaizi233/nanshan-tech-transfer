@@ -1,5 +1,6 @@
 import { Graph } from '@antv/g6'
 import { onBeforeUnmount, ref } from 'vue'
+import { recordGraphRender } from '../../utils/adminPerfMonitor'
 
 function buildLayoutConfig(layoutType, centerId) {
   if (layoutType === 'radial') {
@@ -44,6 +45,7 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
   let resizeObserver = null
   let lastCenterId = null
   let lastLodCompact = null
+  let renderGeneration = 0
   const currentLayout = ref('force')
   const isReady = ref(false)
 
@@ -175,6 +177,7 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
   async function setData(data, { centerId = null, relayout = true } = {}) {
     const g = ensureGraph()
     if (!g) return
+    const gen = ++renderGeneration
     lastCenterId = centerId
     lastLodCompact = null
     try {
@@ -183,10 +186,39 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
         g.setLayout(buildLayoutConfig(currentLayout.value, centerId))
       }
       await g.render()
-      if (!isReady.value || graph !== g) return
+      if (gen !== renderGeneration || !isReady.value || graph !== g || g.destroyed) return
+      recordGraphRender()
       applyZoomLod()
     } catch {
       // 组件卸载或布局重排期间 G6 实例可能已销毁，忽略此类竞态异常。
+    }
+  }
+
+  function applyInteractionState({ selectedNodeId, selectedEdgeId, highlightNodeIds = [], highlightEdgeIds = [] } = {}) {
+    if (!graph || !isReady.value || graph.destroyed) return
+    try {
+      const data = graph.getData?.() || {}
+      const hlNodeSet = new Set(highlightNodeIds)
+      const hlEdgeSet = new Set(highlightEdgeIds)
+      const stateUpdates = {}
+      for (const n of data.nodes || []) {
+        const states = []
+        if (n.id === selectedNodeId) states.push('selected')
+        if (hlNodeSet.has(n.id)) states.push('active')
+        stateUpdates[n.id] = states
+      }
+      for (const e of data.edges || []) {
+        const states = []
+        if (e.id === selectedEdgeId) states.push('selected')
+        if (hlEdgeSet.has(e.id)) states.push('active')
+        stateUpdates[e.id] = states
+      }
+      if (typeof graph.setElementState === 'function') {
+        graph.setElementState(stateUpdates, false)
+      }
+      graph.draw?.()
+    } catch {
+      // 交互态增量更新失败时不影响画布主流程
     }
   }
 
@@ -194,9 +226,11 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
     currentLayout.value = layoutType
     if (!graph) return
     const g = graph
+    const gen = ++renderGeneration
     try {
       g.setLayout(buildLayoutConfig(layoutType, centerId))
       await g.layout()
+      if (gen !== renderGeneration || !isReady.value || graph !== g || g.destroyed) return
       await g.fitView()
     } catch {
       // 同上：销毁竞态下忽略 G6 异常。
@@ -221,6 +255,7 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
   }
 
   function destroy() {
+    renderGeneration += 1
     if (resizeObserver) {
       resizeObserver.disconnect()
       resizeObserver = null
@@ -240,6 +275,7 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
     currentLayout,
     isReady,
     setData,
+    applyInteractionState,
     switchLayout,
     zoomIn,
     zoomOut,

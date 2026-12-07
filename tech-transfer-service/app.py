@@ -246,6 +246,15 @@ if (_admin_dist / "index.html").is_file():
         app.mount("/assets", StaticFiles(directory=_assets_dir), name="admin-assets")
         app.mount("/admin/assets", StaticFiles(directory=_assets_dir), name="admin-assets-legacy")
 
+        @app.middleware("http")
+        async def _hashed_asset_cache_headers(request, call_next):
+            response = await call_next(request)
+            path = request.url.path
+            if (path.startswith("/assets/") or path.startswith("/admin/assets/")) and response.status_code == 200:
+                # Vite 构建产物文件名带内容 hash，可安全长缓存；index.html 仍保持 no-cache
+                response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+            return response
+
     _admin_icons_dir = _admin_dist / "admin-icons"
     if _admin_icons_dir.is_dir():
         app.mount("/admin-icons", StaticFiles(directory=_admin_icons_dir), name="admin-icons")

@@ -5,6 +5,7 @@ import GraphEmptyState from './GraphEmptyState.vue'
 
 const props = defineProps({
   graphData: { type: Object, default: () => ({ nodes: [], edges: [] }) },
+  interactionState: { type: Object, default: () => ({}) },
   focusNodeId: { type: String, default: null },
   loading: { type: Boolean, default: false },
   hasError: { type: Boolean, default: false },
@@ -61,6 +62,15 @@ watch(
   async ([data, center]) => {
     if (!data?.nodes?.length) return
     await renderer.setData(data, { centerId: center, relayout: true })
+    renderer.applyInteractionState(props.interactionState)
+  },
+  { deep: false, flush: 'post' },
+)
+
+watch(
+  () => props.interactionState,
+  (state) => {
+    renderer.applyInteractionState(state)
   },
   { deep: false, flush: 'post' },
 )

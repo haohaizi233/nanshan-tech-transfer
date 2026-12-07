@@ -1,4 +1,5 @@
 import { shallowRef } from 'vue'
+import { markNavCommit, markNavStart } from './adminPerfMonitor.js'
 
 export const adminNavigationState = shallowRef({
   pendingRoute: '',
@@ -20,11 +21,13 @@ export function beginNavigation(targetPath) {
     navigationStatus: 'pending',
     navigationError: '',
   }
+  markNavStart(id, targetPath)
   return id
 }
 
 export function commitNavigation(committedPath, navId = adminNavigationState.value.navigationId) {
   if (navId && navId < adminNavigationState.value.navigationId) return
+  markNavCommit(navId || adminNavigationState.value.navigationId, committedPath)
   adminNavigationState.value = {
     pendingRoute: '',
     committedRoute: String(committedPath || ''),

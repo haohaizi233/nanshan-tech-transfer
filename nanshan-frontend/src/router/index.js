@@ -378,8 +378,19 @@ router.afterEach((to) => {
   commitNavigation(to.path)
 })
 
-router.onError((error) => {
-  failNavigation(error?.message || '页面加载失败')
+router.onError((error, to) => {
+  const msg = String(error?.message || '')
+  failNavigation(msg || '页面加载失败')
+  if (/Failed to fetch dynamically imported module|Importing a module script failed|ChunkLoadError/i.test(msg)) {
+    try {
+      if (!sessionStorage.getItem('nanshan_chunk_reloaded')) {
+        sessionStorage.setItem('nanshan_chunk_reloaded', '1')
+        window.location.assign(to?.fullPath || window.location.href)
+      }
+    } catch {
+      // ignore storage failure
+    }
+  }
 })
 
 export default router

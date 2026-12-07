@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminPageHeading from '../../components/layout/AdminPageHeading.vue'
 import { api } from '../../api/client'
@@ -103,14 +103,17 @@ const relationOptions = computed(() => {
 const adaptedGraphData = computed(() =>
   adaptSubgraphToG6(subgraph.value, {
     focusNodeId: focusNodeId.value,
-    selectedNodeId: selectedNodeId.value,
-    selectedEdgeId: selectedEdgeId.value,
-    highlightNodeIds: highlightNodeIds.value,
-    highlightEdgeIds: highlightEdgeIds.value,
     hiddenNodeIds: hiddenNodeIds.value,
     relationFilter: relationFilter.value,
   }),
 )
+
+const interactionState = computed(() => ({
+  selectedNodeId: selectedNodeId.value,
+  selectedEdgeId: selectedEdgeId.value,
+  highlightNodeIds: Array.from(highlightNodeIds.value),
+  highlightEdgeIds: Array.from(highlightEdgeIds.value),
+}))
 
 const selectedNode = computed(
   () => (subgraph.value?.nodes || []).find((n) => n.id === selectedNodeId.value) || null,
@@ -519,8 +522,21 @@ function toggleFullscreen() {
   }
 }
 
+let edgesLoaded = false
+let intelligenceLoaded = false
+
+watch(activeTab, (tab) => {
+  if (tab === 'governance' && !edgesLoaded) {
+    edgesLoaded = true
+    void loadEdges()
+  } else if (tab === 'intelligence' && !intelligenceLoaded) {
+    intelligenceLoaded = true
+    void loadIntelligence()
+  }
+})
+
 onMounted(async () => {
-  await Promise.all([loadEdges(), loadIntelligence(), loadStats(), bootstrapInitialEntity()])
+  await Promise.all([loadStats(), bootstrapInitialEntity()])
 })
 
 onBeforeUnmount(() => {
@@ -592,6 +608,7 @@ onBeforeUnmount(() => {
         <GraphCanvas
           ref="canvasRef"
           :graph-data="adaptedGraphData"
+          :interaction-state="interactionState"
           :focus-node-id="focusNodeId"
           :loading="loading"
           :has-error="Boolean(errorMsg && !subgraph)"
