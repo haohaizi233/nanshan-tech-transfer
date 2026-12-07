@@ -26,6 +26,7 @@ from modules.transfer_ops.authz import (
     verify_linked_cooperation,
     verify_linked_lead,
 )
+from modules.transfer_ops.source_resolver import resolve_and_verify_lead_source
 
 LEAD_TRANSITIONS: dict[str, set[str]] = {
     "new": {"contacted", "closed_lost"},
@@ -83,6 +84,8 @@ def _format_lead(row: dict[str, Any]) -> dict[str, Any]:
         "stage": row.get("stage") or "new",
         "nextFollowupAt": _iso(row.get("next_followup_at")),
         "summary": row.get("summary") or "",
+        "attributionChannel": row.get("attribution_channel") or "unverified",
+        "attributionVerified": bool(row.get("attribution_verified")),
         "version": int(row.get("version") or 1),
         "createdAt": _iso(row.get("created_at")),
         "updatedAt": _iso(row.get("updated_at")),
@@ -137,33 +140,31 @@ def create_lead(actor: dict[str, Any], body: dict[str, Any], request_id: str | N
     with get_cursor(commit=True) as cur:
         org_id = assert_org_writable(cur, scope, body.get("orgId"))
         manager_id = assert_manager_assignable(cur, scope, int(body.get("managerUserId") or scope.user_id), org_id)
-        ach_id = body.get("achievementId")
-        dmd_id = body.get("demandId")
-        if ach_id is not None:
-            verify_linked_content(cur, scope, "achievement", int(ach_id))
-        if dmd_id is not None:
-            verify_linked_content(cur, scope, "demand", int(dmd_id))
+        resolved = resolve_and_verify_lead_source(cur, scope, body, org_id=org_id)
 
         cur.execute(
             """
             INSERT INTO transfer_lead (
                 source_type, source_id, recommendation_id, achievement_id, demand_id,
-                org_id, manager_user_id, priority, stage, next_followup_at, summary
+                org_id, manager_user_id, priority, stage, next_followup_at, summary,
+                attribution_channel, attribution_verified
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'new', %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'new', %s, %s, %s, %s)
             RETURNING *
             """,
             (
-                source_type,
-                body.get("sourceId"),
-                body.get("recommendationId"),
-                ach_id,
-                dmd_id,
+                resolved["sourceType"],
+                resolved["sourceId"],
+                resolved["recommendationId"],
+                resolved["achievementId"],
+                resolved["demandId"],
                 org_id,
                 manager_id,
                 priority,
                 body.get("nextFollowupAt"),
                 summary,
+                resolved["attributionChannel"],
+                resolved["attributionVerified"],
             ),
         )
         row = cur.fetchone()
@@ -173,7 +174,13 @@ def create_lead(actor: dict[str, Any], body: dict[str, Any], request_id: str | N
             resource_id=row["id"],
             actor_user_id=scope.user_id,
             actor_user_no=actor.get("userNo", ""),
-            details={"sourceType": source_type, "priority": priority, "orgId": org_id},
+            details={
+                "sourceType": resolved["sourceType"],
+                "attributionChannel": resolved["attributionChannel"],
+                "attributionVerified": resolved["attributionVerified"],
+                "priority": priority,
+                "orgId": org_id,
+            },
             request_id=request_id,
             cur=cur,
         )
@@ -696,169 +703,96 @@ def assign_lead_manager(
     return _format_lead(updated)
 
 
-def convert_lead_to_project(
+def _create_project_in_tx(
+    cur: Any,
     actor: dict[str, Any],
-    lead_id: int,
+    scope: Any,
     body: dict[str, Any],
+    *,
+    lead_row: dict[str, Any] | None = None,
+    is_conversion: bool = False,
     request_id: str | None = None,
 ) -> dict[str, Any]:
-    scope = resolve_transfer_scope(actor)
-    with get_cursor(commit=True) as cur:
-        lead = assert_lead_access(cur, scope, lead_id, lock_for_update=True)
-        if lead["stage"] in ("closed_lost", "closed_won"):
-            raise conflict(f"已终结线索（{lead['stage']}）不可转为转化项目")
-
-        title = str(body.get("title") or lead.get("summary") or f"线索 #{lead_id} 转化项目").strip()[:200]
-        if not title:
-            raise bad_request("项目名称不能为空")
-
-        target_org_id = lead.get("org_id")
-        if body.get("orgId") is not None:
-            target_org_id = assert_org_writable(cur, scope, body.get("orgId"))
-        elif target_org_id is None and scope.data_scope == "org" and scope.organization_ids:
-            target_org_id = scope.organization_ids[0]
-
-        manager_id = assert_manager_assignable(
-            cur,
-            scope,
-            int(body.get("managerUserId") or lead.get("manager_user_id") or scope.user_id),
-            target_org_id,
-        )
-
-        coop_id = body.get("cooperationIntentId")
-        if coop_id is not None:
-            verify_linked_cooperation(cur, scope, int(coop_id))
-
-        ach_id = body.get("achievementId") if body.get("achievementId") is not None else lead.get("achievement_id")
-        dmd_id = body.get("demandId") if body.get("demandId") is not None else lead.get("demand_id")
-        if ach_id is not None:
-            verify_linked_content(cur, scope, "achievement", int(ach_id))
-        if dmd_id is not None:
-            verify_linked_content(cur, scope, "demand", int(dmd_id))
-
-        cur.execute(
-            """
-            INSERT INTO transfer_project (
-                lead_id, cooperation_intent_id, title, achievement_id, demand_id,
-                org_id, manager_user_id, status, contract_amount_wan, risk_level, risk_notes
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, 'initiated', %s, %s, %s)
-            RETURNING *
-            """,
-            (
-                int(lead_id),
-                coop_id,
-                title,
-                ach_id,
-                dmd_id,
-                target_org_id,
-                manager_id,
-                body.get("contractAmountWan"),
-                str(body.get("riskLevel") or "low"),
-                str(body.get("riskNotes") or "")[:1000],
-            ),
-        )
-        proj = cur.fetchone()
-
-        if lead["stage"] != "project_converted":
-            cur.execute(
-                """
-                UPDATE transfer_lead
-                   SET stage = 'project_converted',
-                       version = version + 1,
-                       updated_at = NOW()
-                 WHERE id = %s
-                """,
-                (int(lead_id),),
-            )
-            cur.execute(
-                """
-                INSERT INTO transfer_lead_followup (
-                    lead_id, actor_user_id, note, from_stage, to_stage
-                )
-                VALUES (%s, %s, %s, %s, 'project_converted')
-                """,
-                (int(lead_id), scope.user_id, f"已立项转化为项目 #{proj['id']}：{title}", lead["stage"]),
-            )
-
-        audit_record(
-            "transfer_lead.convert_project",
-            "transfer_project",
-            resource_id=proj["id"],
-            actor_user_id=scope.user_id,
-            actor_user_no=actor.get("userNo", ""),
-            details={"leadId": int(lead_id), "projectId": proj["id"], "title": title},
-            request_id=request_id,
-            cur=cur,
-        )
-        dispatch_transfer_notification(
-            cur,
-            manager_id,
-            alert_category="followup_reminder",
-            event_type="transfer_project.created",
-            source_type="transfer_project",
-            source_id=int(proj["id"]),
-            title="线索已转为转化项目",
-            body=title[:200],
-            target_path="/admin/transfer-workbench",
-            event_key=f"transfer_project.created:{proj['id']}:{manager_id}",
-        )
-    return _format_project(proj)
-
-
-def create_project(actor: dict[str, Any], body: dict[str, Any], request_id: str | None = None) -> dict[str, Any]:
-    title = str(body.get("title") or "").strip()[:200]
+    """统一转化项目创建领域服务：convert_lead_to_project 与 create_project 共享所有权限、一致性与幂等校验。"""
+    lead_id = int(lead_row["id"]) if lead_row is not None else (int(body["leadId"]) if body.get("leadId") is not None else None)
+    default_title = f"线索 #{lead_id} 转化项目" if lead_id is not None else ""
+    title = str(body.get("title") or (lead_row.get("summary") if lead_row else "") or default_title).strip()[:200]
     if not title:
         raise bad_request("项目名称不能为空")
 
-    scope = resolve_transfer_scope(actor)
-    lead_id = body.get("leadId")
+    if lead_row is not None:
+        if lead_row["stage"] in ("closed_lost", "closed_won"):
+            raise conflict(f"已终结线索（{lead_row['stage']}）不可转为转化项目")
+        target_org_id = lead_row.get("org_id")
+        if body.get("orgId") is not None:
+            requested_org_id = assert_org_writable(cur, scope, body.get("orgId"))
+            if target_org_id is not None and int(target_org_id) != int(requested_org_id):
+                raise forbidden("项目所属机构与关联线索机构不一致")
+            target_org_id = requested_org_id
+        elif target_org_id is None and scope.data_scope == "org" and scope.organization_ids:
+            target_org_id = scope.organization_ids[0]
+        elif target_org_id is not None:
+            target_org_id = assert_org_writable(cur, scope, target_org_id)
+    else:
+        target_org_id = assert_org_writable(cur, scope, body.get("orgId"))
+        if lead_id is not None:
+            lead_row = verify_linked_lead(cur, scope, lead_id, target_org_id)
+            if lead_row["stage"] in ("closed_lost", "closed_won"):
+                raise conflict(f"已终结线索（{lead_row['stage']}）不可转为转化项目")
+
+    default_mgr = (lead_row.get("manager_user_id") if lead_row else None) or scope.user_id
+    manager_id = assert_manager_assignable(
+        cur,
+        scope,
+        int(body.get("managerUserId") or default_mgr),
+        target_org_id,
+    )
+
+    if lead_id is not None:
+        cur.execute(
+            "SELECT id FROM transfer_project WHERE lead_id = %s AND status <> 'terminated' LIMIT 1",
+            (lead_id,),
+        )
+        if cur.fetchone():
+            raise conflict("该线索已转化为项目，请勿重复转化")
+
     coop_id = body.get("cooperationIntentId")
+    if coop_id is None and lead_row and lead_row.get("source_type") == "cooperation_intent" and lead_row.get("source_id"):
+        coop_id = int(lead_row["source_id"])
+    coop_row = verify_linked_cooperation(cur, scope, int(coop_id)) if coop_id is not None else None
+
     ach_id = body.get("achievementId")
     dmd_id = body.get("demandId")
 
-    with get_cursor(commit=True) as cur:
-        target_org_id = assert_org_writable(cur, scope, body.get("orgId"))
-        manager_id = assert_manager_assignable(
-            cur,
-            scope,
-            int(body.get("managerUserId") or scope.user_id),
-            target_org_id,
-        )
-
-        lead_row = verify_linked_lead(cur, scope, int(lead_id), target_org_id) if lead_id is not None else None
-        coop_row = verify_linked_cooperation(cur, scope, int(coop_id)) if coop_id is not None else None
-
-        if ach_id is not None:
-            verify_linked_content(cur, scope, "achievement", int(ach_id))
-        if dmd_id is not None:
-            verify_linked_content(cur, scope, "demand", int(dmd_id))
-
-        # 业务一致性校验：线索/合作意向与成果/需求之间不能指向冲突资源
-        if lead_row:
-            if lead_row.get("achievement_id") and ach_id is not None and int(lead_row["achievement_id"]) != int(ach_id):
+    if lead_row:
+        if lead_row.get("achievement_id") is not None:
+            if ach_id is not None and int(lead_row["achievement_id"]) != int(ach_id):
                 raise bad_request("项目关联成果与线索记录不一致")
-            if lead_row.get("demand_id") and dmd_id is not None and int(lead_row["demand_id"]) != int(dmd_id):
+            ach_id = int(lead_row["achievement_id"])
+        if lead_row.get("demand_id") is not None:
+            if dmd_id is not None and int(lead_row["demand_id"]) != int(dmd_id):
                 raise bad_request("项目关联需求与线索记录不一致")
-            if ach_id is None and lead_row.get("achievement_id"):
-                ach_id = lead_row["achievement_id"]
-            if dmd_id is None and lead_row.get("demand_id"):
-                dmd_id = lead_row["demand_id"]
+            dmd_id = int(lead_row["demand_id"])
 
-        if coop_row:
-            c_type = coop_row.get("target_type")
-            c_tid = coop_row.get("target_id")
-            if c_type == "achievement":
-                if ach_id is not None and int(ach_id) != int(c_tid):
-                    raise bad_request("项目关联成果与合作意向目标不一致")
-                if ach_id is None:
-                    ach_id = c_tid
-            elif c_type == "demand":
-                if dmd_id is not None and int(dmd_id) != int(c_tid):
-                    raise bad_request("项目关联需求与合作意向目标不一致")
-                if dmd_id is None:
-                    dmd_id = c_tid
+    if coop_row:
+        c_type = coop_row.get("target_type")
+        c_tid = coop_row.get("target_id")
+        if c_type == "achievement" and c_tid is not None:
+            if ach_id is not None and int(ach_id) != int(c_tid):
+                raise bad_request("项目关联成果与合作意向目标不一致")
+            ach_id = int(c_tid)
+        elif c_type == "demand" and c_tid is not None:
+            if dmd_id is not None and int(dmd_id) != int(c_tid):
+                raise bad_request("项目关联需求与合作意向目标不一致")
+            dmd_id = int(c_tid)
 
+    if ach_id is not None:
+        verify_linked_content(cur, scope, "achievement", int(ach_id))
+    if dmd_id is not None:
+        verify_linked_content(cur, scope, "demand", int(dmd_id))
+
+    cur.execute("SAVEPOINT sp_transfer_project_insert")
+    try:
         cur.execute(
             """
             INSERT INTO transfer_project (
@@ -881,18 +815,97 @@ def create_project(actor: dict[str, Any], body: dict[str, Any], request_id: str 
                 str(body.get("riskNotes") or "")[:1000],
             ),
         )
-        row = cur.fetchone()
-        audit_record(
-            "transfer_project.create",
-            "transfer_project",
-            resource_id=row["id"],
-            actor_user_id=scope.user_id,
-            actor_user_no=actor.get("userNo", ""),
-            details={"title": title, "orgId": target_org_id, "managerUserId": manager_id},
-            request_id=request_id,
-            cur=cur,
+        proj = cur.fetchone()
+        cur.execute("RELEASE SAVEPOINT sp_transfer_project_insert")
+    except UniqueViolation:
+        cur.execute("ROLLBACK TO SAVEPOINT sp_transfer_project_insert")
+        raise conflict("该线索已转化为项目，请勿重复转化") from None
+
+    if is_conversion and lead_row is not None and lead_row["stage"] != "project_converted":
+        cur.execute(
+            """
+            UPDATE transfer_lead
+               SET stage = 'project_converted',
+                   version = version + 1,
+                   updated_at = NOW()
+             WHERE id = %s
+            """,
+            (lead_id,),
         )
-    return _format_project(row)
+        cur.execute(
+            """
+            INSERT INTO transfer_lead_followup (
+                lead_id, actor_user_id, note, from_stage, to_stage
+            )
+            VALUES (%s, %s, %s, %s, 'project_converted')
+            """,
+            (lead_id, scope.user_id, f"已立项转化为项目 #{proj['id']}：{title}", lead_row["stage"]),
+        )
+
+    audit_action = "transfer_lead.convert_project" if is_conversion else "transfer_project.create"
+    audit_details = (
+        {"leadId": lead_id, "projectId": proj["id"], "title": title, "orgId": target_org_id}
+        if is_conversion
+        else {"title": title, "orgId": target_org_id, "managerUserId": manager_id, "leadId": lead_id}
+    )
+    audit_record(
+        audit_action,
+        "transfer_project",
+        resource_id=proj["id"],
+        actor_user_id=scope.user_id,
+        actor_user_no=actor.get("userNo", ""),
+        details=audit_details,
+        request_id=request_id,
+        cur=cur,
+    )
+    if is_conversion or lead_id is not None:
+        dispatch_transfer_notification(
+            cur,
+            manager_id,
+            alert_category="followup_reminder",
+            event_type="transfer_project.created",
+            source_type="transfer_project",
+            source_id=int(proj["id"]),
+            title="线索已转为转化项目",
+            body=title[:200],
+            target_path="/admin/transfer-workbench",
+            event_key=f"transfer_project.created:{proj['id']}:{manager_id}",
+        )
+    return _format_project(proj)
+
+
+def convert_lead_to_project(
+    actor: dict[str, Any],
+    lead_id: int,
+    body: dict[str, Any],
+    request_id: str | None = None,
+) -> dict[str, Any]:
+    scope = resolve_transfer_scope(actor)
+    with get_cursor(commit=True) as cur:
+        lead = assert_lead_access(cur, scope, lead_id, lock_for_update=True)
+        return _create_project_in_tx(
+            cur,
+            actor,
+            scope,
+            body,
+            lead_row=lead,
+            is_conversion=True,
+            request_id=request_id,
+        )
+
+
+def create_project(actor: dict[str, Any], body: dict[str, Any], request_id: str | None = None) -> dict[str, Any]:
+    scope = resolve_transfer_scope(actor)
+    with get_cursor(commit=True) as cur:
+        return _create_project_in_tx(
+            cur,
+            actor,
+            scope,
+            body,
+            lead_row=None,
+            is_conversion=False,
+            request_id=request_id,
+        )
 
 
 def list_projects(args: dict[str, Any], scope_actor: dict[str, Any]) -> dict[str, Any]:
@@ -1392,12 +1405,17 @@ def get_transfer_funnel(scope_actor: dict[str, Any]) -> dict[str, Any]:
         else:
             data_sources["click"] = "unavailable"
 
-        # 3. 线索：transfer_lead
+        # 3. 线索：transfer_lead（严格基于已核验归因字段 attribution_verified + attribution_channel）
         data_sources["lead"] = "available"
         cur.execute(f"SELECT COUNT(*) AS c FROM transfer_lead WHERE {lead_sql}", lead_params)
         leads = int((cur.fetchone() or {}).get("c") or 0)
         cur.execute(
-            f"SELECT COUNT(*) AS c FROM transfer_lead WHERE {lead_sql} AND recommendation_id IS NOT NULL",
+            f"""
+            SELECT COUNT(*) AS c FROM transfer_lead
+             WHERE {lead_sql}
+               AND attribution_verified = TRUE
+               AND attribution_channel = 'ai_recommendation'
+            """,
             lead_params,
         )
         ai_leads = int((cur.fetchone() or {}).get("c") or 0)
@@ -1407,10 +1425,42 @@ def get_transfer_funnel(scope_actor: dict[str, Any]) -> dict[str, Any]:
         )
         won = int((cur.fetchone() or {}).get("c") or 0)
         cur.execute(
-            f"SELECT COUNT(*) AS c FROM transfer_lead WHERE {lead_sql} AND stage = 'closed_won' AND recommendation_id IS NOT NULL",
+            f"""
+            SELECT COUNT(*) AS c FROM transfer_lead
+             WHERE {lead_sql}
+               AND stage = 'closed_won'
+               AND attribution_verified = TRUE
+               AND attribution_channel = 'ai_recommendation'
+            """,
             lead_params,
         )
         ai_won = int((cur.fetchone() or {}).get("c") or 0)
+
+        cur.execute(
+            f"""
+            SELECT CASE
+                       WHEN attribution_verified = TRUE
+                            AND attribution_channel IN ('ai_recommendation', 'bidirectional_match', 'organic', 'manual')
+                       THEN attribution_channel
+                       ELSE 'unverified'
+                   END AS channel_bucket,
+                   COUNT(*) AS c
+              FROM transfer_lead
+             WHERE {lead_sql}
+             GROUP BY channel_bucket
+            """,
+            lead_params,
+        )
+        attribution_breakdown = {
+            "ai_recommendation": 0,
+            "bidirectional_match": 0,
+            "organic": 0,
+            "manual": 0,
+            "unverified": 0,
+        }
+        for b_row in cur.fetchall() or []:
+            key = str(b_row.get("channel_bucket") or "unverified")
+            attribution_breakdown[key] = int(b_row.get("c") or 0)
 
         # 4. 合作意向：cooperation_intent
         data_sources["cooperation"] = "available"
@@ -1457,7 +1507,8 @@ def get_transfer_funnel(scope_actor: dict[str, Any]) -> dict[str, Any]:
               FROM transfer_project p
               JOIN transfer_lead l ON l.id = p.lead_id
              WHERE ({proj_sql})
-               AND l.recommendation_id IS NOT NULL
+               AND l.attribution_verified = TRUE
+               AND l.attribution_channel = 'ai_recommendation'
             """.replace("org_id", "p.org_id").replace("manager_user_id", "p.manager_user_id"),
             proj_params,
         )
@@ -1482,6 +1533,7 @@ def get_transfer_funnel(scope_actor: dict[str, Any]) -> dict[str, Any]:
         },
     )
     funnel["dataSources"] = data_sources
+    funnel["attributionBreakdown"] = attribution_breakdown
     return funnel
 
 
