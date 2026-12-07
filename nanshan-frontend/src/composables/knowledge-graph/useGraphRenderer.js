@@ -382,6 +382,8 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
           minimap.renderMinimap = () => {}
           minimap.renderMask = () => {}
         }
+        graph.setBehaviors?.([])
+        graph.setPlugins?.([])
         graph.off?.()
       } catch {
         // ignore listener/plugin cleanup errors on destroyed instance
@@ -389,6 +391,14 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
       graph.destroy()
       graph = null
       registerGraphInstance(-1)
+    }
+    const el = containerRef.value
+    if (el) {
+      el.querySelectorAll('canvas').forEach((c) => {
+        c.width = 0
+        c.height = 0
+      })
+      el.replaceChildren()
     }
     isReady.value = false
   }

@@ -1,0 +1,593 @@
+{
+  "generatedAt": "2026-12-07T16:21:51.591Z",
+  "checkpoints": [
+    {
+      "cycles": 0,
+      "jsHeapUsedMB": 8.34,
+      "cdpNodes": 443,
+      "cdpDocuments": 2,
+      "cdpJsEventListeners": 160,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0,
+      "domBreakdown": {
+        "liveDomTotal": 206,
+        "poppers": 0,
+        "g6Nodes": 2,
+        "svgs": 6,
+        "canvases": 0,
+        "topTags": [
+          [
+            "span",
+            41
+          ],
+          [
+            "div",
+            32
+          ],
+          [
+            "button",
+            26
+          ],
+          [
+            "link",
+            22
+          ],
+          [
+            "path",
+            17
+          ],
+          [
+            "option",
+            10
+          ],
+          [
+            "col",
+            9
+          ],
+          [
+            "th",
+            9
+          ],
+          [
+            "svg",
+            6
+          ],
+          [
+            "circle",
+            3
+          ],
+          [
+            "label",
+            3
+          ],
+          [
+            "select",
+            3
+          ]
+        ],
+        "bodyChildrenCount": 2,
+        "bodyChildrenSummary": [
+          {
+            "tag": "div",
+            "cls": "",
+            "id": "app",
+            "descendants": 176
+          },
+          {
+            "tag": "div",
+            "cls": "smart-table-tooltip",
+            "id": "",
+            "descendants": 1
+          }
+        ]
+      },
+      "heapSnapshot": {
+        "totalObjects": 219337,
+        "detachedDomCount": 0,
+        "detachedDomSize": 0,
+        "topByCount": [
+          {
+            "name": "system / FunctionTemplateInfo",
+            "count": 5664,
+            "selfBytes": 362368
+          },
+          {
+            "name": "system / AccessorPair",
+            "count": 3659,
+            "selfBytes": 43908
+          },
+          {
+            "name": "Object",
+            "count": 3306,
+            "selfBytes": 114512
+          },
+          {
+            "name": "system / PropertyCell",
+            "count": 2515,
+            "selfBytes": 50300
+          },
+          {
+            "name": "system / AccessorInfo",
+            "count": 2027,
+            "selfBytes": 18576
+          },
+          {
+            "name": "Array",
+            "count": 1766,
+            "selfBytes": 28256
+          },
+          {
+            "name": "system / PropertyArray",
+            "count": 1462,
+            "selfBytes": 43596
+          },
+          {
+            "name": "blink::StyleRule",
+            "count": 1289,
+            "selfBytes": 109952
+          },
+          {
+            "name": "blink::ImmutableCSSPropertyValueSet",
+            "count": 672,
+            "selfBytes": 84176
+          },
+          {
+            "name": "system / WeakArrayList",
+            "count": 621,
+            "selfBytes": 60784
+          },
+          {
+            "name": "system / ExternalStringData",
+            "count": 559,
+            "selfBytes": 3608855
+          },
+          {
+            "name": "v8::internal::ExternalStringResourceWrapper",
+            "count": 544,
+            "selfBytes": 8704
+          },
+          {
+            "name": "blink::ComputedStyle",
+            "count": 535,
+            "selfBytes": 38520
+          },
+          {
+            "name": "blink::CSSNumericLiteralValue",
+            "count": 374,
+            "selfBytes": 8976
+          },
+          {
+            "name": "blink::CSSVariableData",
+            "count": 350,
+            "selfBytes": 20240
+          },
+          {
+            "name": "blink::CSSUnparsedDeclarationValue",
+            "count": 333,
+            "selfBytes": 7992
+          },
+          {
+            "name": "system / ObjectTemplateInfo",
+            "count": 311,
+            "selfBytes": 8708
+          },
+          {
+            "name": "system / SourceTextModuleInfoEntry",
+            "count": 303,
+            "selfBytes": 9696
+          },
+          {
+            "name": "system / ClassPositions",
+            "count": 291,
+            "selfBytes": 3492
+          },
+          {
+            "name": "system / ProtectedFixedArray",
+            "count": 268,
+            "selfBytes": 3740
+          },
+          {
+            "name": "system / SharedFunctionInfoWrapper",
+            "count": 267,
+            "selfBytes": 2136
+          },
+          {
+            "name": "blink::UniqueElementData",
+            "count": 235,
+            "selfBytes": 26320
+          },
+          {
+            "name": "blink::CachedMatchedProperties",
+            "count": 234,
+            "selfBytes": 33696
+          },
+          {
+            "name": "blink::FragmentDataList",
+            "count": 229,
+            "selfBytes": 5496
+          },
+          {
+            "name": "system / FunctionTemplateRareData",
+            "count": 223,
+            "selfBytes": 8920
+          }
+        ]
+      }
+    },
+    {
+      "cycles": 1,
+      "jsHeapUsedMB": 8.78,
+      "cdpNodes": 453,
+      "cdpDocuments": 2,
+      "cdpJsEventListeners": 163,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0,
+      "domBreakdown": {
+        "liveDomTotal": 206,
+        "poppers": 0,
+        "g6Nodes": 2,
+        "svgs": 6,
+        "canvases": 0,
+        "topTags": [
+          [
+            "span",
+            41
+          ],
+          [
+            "div",
+            32
+          ],
+          [
+            "button",
+            26
+          ],
+          [
+            "link",
+            22
+          ],
+          [
+            "path",
+            17
+          ],
+          [
+            "option",
+            10
+          ],
+          [
+            "col",
+            9
+          ],
+          [
+            "th",
+            9
+          ],
+          [
+            "svg",
+            6
+          ],
+          [
+            "circle",
+            3
+          ],
+          [
+            "label",
+            3
+          ],
+          [
+            "select",
+            3
+          ]
+        ],
+        "bodyChildrenCount": 2,
+        "bodyChildrenSummary": [
+          {
+            "tag": "div",
+            "cls": "",
+            "id": "app",
+            "descendants": 176
+          },
+          {
+            "tag": "div",
+            "cls": "smart-table-tooltip",
+            "id": "",
+            "descendants": 1
+          }
+        ]
+      }
+    },
+    {
+      "cycles": 5,
+      "jsHeapUsedMB": 9.47,
+      "cdpNodes": 493,
+      "cdpDocuments": 2,
+      "cdpJsEventListeners": 175,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0,
+      "domBreakdown": {
+        "liveDomTotal": 206,
+        "poppers": 0,
+        "g6Nodes": 2,
+        "svgs": 6,
+        "canvases": 0,
+        "topTags": [
+          [
+            "span",
+            41
+          ],
+          [
+            "div",
+            32
+          ],
+          [
+            "button",
+            26
+          ],
+          [
+            "link",
+            22
+          ],
+          [
+            "path",
+            17
+          ],
+          [
+            "option",
+            10
+          ],
+          [
+            "col",
+            9
+          ],
+          [
+            "th",
+            9
+          ],
+          [
+            "svg",
+            6
+          ],
+          [
+            "circle",
+            3
+          ],
+          [
+            "label",
+            3
+          ],
+          [
+            "select",
+            3
+          ]
+        ],
+        "bodyChildrenCount": 2,
+        "bodyChildrenSummary": [
+          {
+            "tag": "div",
+            "cls": "",
+            "id": "app",
+            "descendants": 176
+          },
+          {
+            "tag": "div",
+            "cls": "smart-table-tooltip",
+            "id": "",
+            "descendants": 1
+          }
+        ]
+      }
+    },
+    {
+      "cycles": 10,
+      "jsHeapUsedMB": 9.98,
+      "cdpNodes": 543,
+      "cdpDocuments": 2,
+      "cdpJsEventListeners": 190,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0,
+      "domBreakdown": {
+        "liveDomTotal": 206,
+        "poppers": 0,
+        "g6Nodes": 2,
+        "svgs": 6,
+        "canvases": 0,
+        "topTags": [
+          [
+            "span",
+            41
+          ],
+          [
+            "div",
+            32
+          ],
+          [
+            "button",
+            26
+          ],
+          [
+            "link",
+            22
+          ],
+          [
+            "path",
+            17
+          ],
+          [
+            "option",
+            10
+          ],
+          [
+            "col",
+            9
+          ],
+          [
+            "th",
+            9
+          ],
+          [
+            "svg",
+            6
+          ],
+          [
+            "circle",
+            3
+          ],
+          [
+            "label",
+            3
+          ],
+          [
+            "select",
+            3
+          ]
+        ],
+        "bodyChildrenCount": 2,
+        "bodyChildrenSummary": [
+          {
+            "tag": "div",
+            "cls": "",
+            "id": "app",
+            "descendants": 176
+          },
+          {
+            "tag": "div",
+            "cls": "smart-table-tooltip",
+            "id": "",
+            "descendants": 1
+          }
+        ]
+      },
+      "heapSnapshot": {
+        "totalObjects": 233192,
+        "detachedDomCount": 0,
+        "detachedDomSize": 0,
+        "topByCount": [
+          {
+            "name": "system / FunctionTemplateInfo",
+            "count": 5664,
+            "selfBytes": 362368
+          },
+          {
+            "name": "Object",
+            "count": 3704,
+            "selfBytes": 123756
+          },
+          {
+            "name": "system / AccessorPair",
+            "count": 3659,
+            "selfBytes": 43908
+          },
+          {
+            "name": "system / PropertyCell",
+            "count": 2515,
+            "selfBytes": 50300
+          },
+          {
+            "name": "system / AccessorInfo",
+            "count": 2027,
+            "selfBytes": 18576
+          },
+          {
+            "name": "Array",
+            "count": 1959,
+            "selfBytes": 31344
+          },
+          {
+            "name": "system / PropertyArray",
+            "count": 1469,
+            "selfBytes": 43812
+          },
+          {
+            "name": "blink::StyleRule",
+            "count": 1289,
+            "selfBytes": 109952
+          },
+          {
+            "name": "system / WeakArrayList",
+            "count": 902,
+            "selfBytes": 135160
+          },
+          {
+            "name": "blink::ImmutableCSSPropertyValueSet",
+            "count": 672,
+            "selfBytes": 84176
+          },
+          {
+            "name": "system / ExternalStringData",
+            "count": 560,
+            "selfBytes": 3608872
+          },
+          {
+            "name": "v8::internal::ExternalStringResourceWrapper",
+            "count": 547,
+            "selfBytes": 8752
+          },
+          {
+            "name": "blink::ComputedStyle",
+            "count": 536,
+            "selfBytes": 38592
+          },
+          {
+            "name": "PerformanceScriptTiming",
+            "count": 436,
+            "selfBytes": 52320
+          },
+          {
+            "name": "blink::ScriptTimingInfo",
+            "count": 436,
+            "selfBytes": 59296
+          },
+          {
+            "name": "system / ProtectedFixedArray",
+            "count": 435,
+            "selfBytes": 6436
+          },
+          {
+            "name": "system / SharedFunctionInfoWrapper",
+            "count": 434,
+            "selfBytes": 3472
+          },
+          {
+            "name": "blink::CSSNumericLiteralValue",
+            "count": 374,
+            "selfBytes": 8976
+          },
+          {
+            "name": "blink::CSSVariableData",
+            "count": 360,
+            "selfBytes": 20400
+          },
+          {
+            "name": "blink::CSSUnparsedDeclarationValue",
+            "count": 343,
+            "selfBytes": 8232
+          },
+          {
+            "name": "system / ObjectTemplateInfo",
+            "count": 311,
+            "selfBytes": 8708
+          },
+          {
+            "name": "system / SourceTextModuleInfoEntry",
+            "count": 303,
+            "selfBytes": 9696
+          },
+          {
+            "name": "blink::UniqueElementData",
+            "count": 295,
+            "selfBytes": 33040
+          },
+          {
+            "name": "system / ClassPositions",
+            "count": 291,
+            "selfBytes": 3492
+          },
+          {
+            "name": "blink::CachedMatchedProperties",
+            "count": 234,
+            "selfBytes": 33696
+          }
+        ]
+      }
+    }
+  ]
+}
