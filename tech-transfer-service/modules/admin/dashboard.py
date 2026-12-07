@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-
 from db import get_cursor
 from modules.admin.scope import (
     _coop_org_visibility_sql,
@@ -262,25 +260,13 @@ def dashboard_todos(limit: int = 20, *, get_cursor_fn=get_cursor) -> dict:
 
 def dashboard_trend(days, *, get_cursor_fn=get_cursor) -> dict:
     """GET /admin/dashboard/trend?days= —— 近 N 日每日新增（用户/成果/需求），按配置业务时区自然日聚合。"""
-    from zoneinfo import ZoneInfo
+    from modules.recommendation_ops.statistics.time_window import build_business_time_window
 
-    from config import settings
-
-    try:
-        days = int(days)
-    except (ValueError, TypeError):
-        days = 7
-    days = max(1, min(90, days))
-
-    try:
-        tz = ZoneInfo(settings.BUSINESS_TIMEZONE)
-    except Exception:
-        tz = ZoneInfo("Asia/Shanghai")
-    tz_name = getattr(tz, "key", None) or settings.BUSINESS_TIMEZONE
-
-    today = datetime.now(UTC).astimezone(tz).date()
-    start_date = today - timedelta(days=days - 1)
-    window_start_utc = datetime.combine(start_date, datetime.min.time(), tzinfo=tz).astimezone(UTC)
+    window = build_business_time_window(days, metric_basis="entity_created_date")
+    days = window.window_days
+    tz_name = window.timezone
+    window_start_utc = window.start_at_utc
+    window_end_utc = window.end_at_utc
 
     def _collect_counts(rows) -> dict[str, int]:
         counts: dict[str, int] = {}
@@ -297,10 +283,11 @@ def dashboard_trend(days, *, get_cursor_fn=get_cursor) -> dict:
                    COUNT(*) AS c
             FROM app_user
             WHERE created_at >= %s
+                  AND created_at < %s
                   AND deleted_at IS NULL
             GROUP BY 1
             """,
-            (tz_name, window_start_utc),
+            (tz_name, window_start_utc, window_end_utc),
         )
         users = _collect_counts(cur.fetchall())
         cur.execute(
@@ -309,10 +296,11 @@ def dashboard_trend(days, *, get_cursor_fn=get_cursor) -> dict:
                    COUNT(*) AS c
             FROM achievement
             WHERE created_at >= %s
+                  AND created_at < %s
                   AND deleted_at IS NULL
             GROUP BY 1
             """,
-            (tz_name, window_start_utc),
+            (tz_name, window_start_utc, window_end_utc),
         )
         achievements = _collect_counts(cur.fetchall())
         cur.execute(
@@ -321,28 +309,30 @@ def dashboard_trend(days, *, get_cursor_fn=get_cursor) -> dict:
                    COUNT(*) AS c
             FROM demand
             WHERE created_at >= %s
+                  AND created_at < %s
                   AND deleted_at IS NULL
             GROUP BY 1
             """,
-            (tz_name, window_start_utc),
+            (tz_name, window_start_utc, window_end_utc),
         )
         demands = _collect_counts(cur.fetchall())
 
-    labels, dates, users_seq, ach_seq, dmd_seq = [], [], [], [], []
-    for i in range(days):
-        day = start_date + timedelta(days=i)
-        full_key = day.strftime("%Y-%m-%d")
-        short_key = day.strftime("%m-%d")
-        labels.append(short_key)
-        dates.append(full_key)
-        users_seq.append(users.get(full_key, users.get(short_key, 0)))
-        ach_seq.append(achievements.get(full_key, achievements.get(short_key, 0)))
-        dmd_seq.append(demands.get(full_key, demands.get(short_key, 0)))
+    labels = list(window.labels)
+    dates = list(window.date_keys)
+    users_seq = [
+        users.get(full_key, users.get(short_key, 0)) for full_key, short_key in zip(dates, labels, strict=True)
+    ]
+    ach_seq = [
+        achievements.get(full_key, achievements.get(short_key, 0))
+        for full_key, short_key in zip(dates, labels, strict=True)
+    ]
+    dmd_seq = [
+        demands.get(full_key, demands.get(short_key, 0)) for full_key, short_key in zip(dates, labels, strict=True)
+    ]
 
     return {
         "days": days,
-        "timezone": tz_name,
-        "dateRange": {"start": dates[0], "end": dates[-1]} if dates else None,
+        **window.to_metadata(),
         "labels": labels,
         "dates": dates,
         "users": users_seq,

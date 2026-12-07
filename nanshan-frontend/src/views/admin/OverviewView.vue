@@ -244,7 +244,8 @@ const trendDateRangeText = computed(() => {
 const adaptedDashboardTrend = computed(() => adaptTrendData({
   labels: trend.value?.labels ?? [],
   dates: trend.value?.dates ?? [],
-  dataStatus: trend.value ? 'ok' : 'empty',
+  hasLoaded: Boolean(trend.value),
+  dataStatus: trend.value ? (trend.value.dataStatus || 'ok') : 'idle',
   series: [
     {
       key: 'users',
@@ -496,6 +497,7 @@ onMounted(() => {
           class="overview-trend-body"
           :adapted="adaptedDashboardTrend"
           :loading="trendLoading"
+          :has-loaded="Boolean(trend)"
           :error="trendError"
           :window-days="activeTrendDays"
           :height="220"

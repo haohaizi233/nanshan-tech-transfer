@@ -1309,156 +1309,85 @@ def get_ai_funnel(
     strategy_version: str | None = None,
     taxonomy_version: str | None = None,
     attribution_window_days: int | None = None,
+    observed_at: datetime | None = None,
 ) -> dict[str, Any]:
-    """真正基于同一推荐请求 Cohort (`recommendation_id`) 的递进转化漏斗。"""
-    window_days = max(1, min(90, int(days or 7)))
-    attr_days = max(1, min(90, int(attribution_window_days or window_days)))
-    observed_at = datetime.now(UTC)
-    since = observed_at - timedelta(days=window_days)
-    where_parts = ["created_at BETWEEN %s AND %s", "recommendation_id IS NOT NULL"]
-    filter_parts: list[str] = []
-    params: list[Any] = [attr_days, observed_at, since, observed_at]
-    filter_params: list[Any] = []
-    for column, value in (
-        ("scene", scene),
-        ("strategy_version", strategy_version),
-        ("taxonomy_version", taxonomy_version),
-    ):
-        if value:
-            where_parts.append(f"{column} = %s")
-            filter_parts.append(f"{column} = %s")
-            params.append(value.strip())
-            filter_params.append(value.strip())
+    """真正基于同一推荐请求 Cohort (`recommendation_id`) 与统一业务自然日窗口的递进转化漏斗。"""
+    from modules.recommendation_ops.statistics import (
+        build_business_time_window,
+        clamp_window_days,
+        query_ai_funnel_aggregates,
+    )
 
-    counts: dict[str, Any] = {}
-    data_status = "ok"
+    window = build_business_time_window(
+        days,
+        observed_at=observed_at,
+        metric_basis="recommendation_created_date",
+    )
+    window_days = window.window_days
+    attr_days = clamp_window_days(
+        attribution_window_days if attribution_window_days is not None else window_days, window_days
+    )
+
+    data_status = "degraded"
+    unavailable_reason: str | None = "query_failed"
+    data_quality = "unavailable"
+    quality_issues: list[str] = []
+    cooperation_collected = False
+    stages: list[dict[str, Any]] = [
+        {"key": key, "label": label, "count": None, "collected": False}
+        for key, label in (
+            ("requested", "发起推荐"),
+            ("completed", "成功获得推荐"),
+            ("with_results", "返回有效卡片"),
+            ("impression", "实际曝光"),
+            ("clicked", "点击推荐"),
+            ("cooperation", "发起合作归因"),
+        )
+    ]
+    raw_counts: dict[str, int | None] | None = {
+        "impressions": None,
+        "clicks": None,
+        "cooperations": None,
+    }
+    updated_at: str | None = None
+
     try:
         with get_cursor() as cur:
-            from modules.ai.recommendation_facts import fact_table_exists
-
-            use_fact = fact_table_exists(cur)
-            if use_fact:
-                fact_where = [
-                    "f.recommended_at BETWEEN %s AND %s",
-                    "f.recommendation_id IS NOT NULL",
-                    *(f"f.{p}" for p in filter_parts),
-                ]
-                turn_where = [
-                    "t.created_at BETWEEN %s AND %s",
-                    "t.recommendation_id IS NOT NULL",
-                    *(f"t.{p}" for p in filter_parts),
-                    "NOT EXISTS (SELECT 1 FROM ai_recommendation_fact f2 WHERE f2.recommendation_id = t.recommendation_id)",
-                ]
-                cohort_sql = f"""
-                    SELECT f.recommendation_id, f.user_id, f.status, f.valid_cards AS cards,
-                           GREATEST(f.recommended_at, COALESCE(f.completed_at, f.recommended_at)) AS starts_at
-                      FROM ai_recommendation_fact f
-                     WHERE {" AND ".join(fact_where)}
-                    UNION ALL
-                    SELECT t.recommendation_id, t.user_id, t.status, t.cards,
-                           GREATEST(t.created_at, COALESCE(t.completed_at, t.created_at)) AS starts_at
-                      FROM ai_chat_turn t
-                     WHERE {" AND ".join(turn_where)}
-                """
-                exec_params = params + [since, observed_at] + filter_params
-            else:
-                cohort_sql = f"""
-                    SELECT recommendation_id, user_id, status, cards,
-                           GREATEST(created_at, COALESCE(completed_at, created_at)) AS starts_at
-                      FROM ai_chat_turn
-                     WHERE {" AND ".join(where_parts)}
-                """
-                exec_params = params
-            cur.execute(
-                f"""
-                WITH bounds AS (
-                    SELECT make_interval(days => %s) AS duration, %s::timestamptz AS observed_at
-                ), cohort AS (
-                    {cohort_sql}
-                ), valid_cards AS (
-                    SELECT DISTINCT c.recommendation_id, c.user_id, c.starts_at,
-                           LEAST(c.starts_at + b.duration, b.observed_at) AS ends_at,
-                           card->>'card_type' AS target_type, card->>'id' AS target_id
-                      FROM cohort c CROSS JOIN bounds b
-                      CROSS JOIN LATERAL jsonb_array_elements(
-                          CASE WHEN jsonb_typeof(c.cards) = 'array' THEN c.cards ELSE '[]'::jsonb END
-                      ) card
-                     WHERE c.status = 'succeeded' AND card->>'card_type' IN ('achievement', 'demand')
-                       AND jsonb_typeof(card->'id') = 'number' AND card->>'id' ~ '^[1-9][0-9]*$'
-                ), impressions AS (
-                    SELECT i.recommendation_id, i.user_id, i.target_type, i.target_id, i.created_at
-                      FROM valid_cards v JOIN ai_recommendation_impression i
-                        ON i.recommendation_id = v.recommendation_id AND i.user_id = v.user_id
-                       AND i.target_type = v.target_type AND i.target_id::text = v.target_id
-                       AND i.created_at BETWEEN v.starts_at AND v.ends_at
-                ), clicks AS (
-                    SELECT v.recommendation_id, v.user_id, e.target_type, e.target_id, e.created_at
-                      FROM valid_cards v JOIN product_event e
-                        ON e.metadata->>'recommendationId' = v.recommendation_id AND e.actor_user_id = v.user_id
-                       AND e.target_type = v.target_type AND e.target_id::text = v.target_id
-                       AND e.created_at BETWEEN v.starts_at AND v.ends_at
-                     WHERE e.event_name = 'ai_result_clicked' AND e.metadata->>'source' = 'api'
-                ), strict_clicks AS (
-                    SELECT c.* FROM clicks c WHERE EXISTS (
-                        SELECT 1 FROM impressions i WHERE i.recommendation_id = c.recommendation_id
-                           AND i.user_id = c.user_id AND i.target_type = c.target_type AND i.target_id = c.target_id
-                           AND i.created_at <= c.created_at
-                    )
-                ), cooperations AS (
-                    SELECT a.cooperation_id, a.recommendation_id, a.user_id, a.result_type, a.result_id, a.attributed_at
-                      FROM valid_cards v JOIN ai_cooperation_attribution a
-                        ON a.recommendation_id = v.recommendation_id AND a.user_id = v.user_id
-                       AND a.result_type = v.target_type AND a.result_id::text = v.target_id
-                       AND a.attributed_at BETWEEN v.starts_at AND v.ends_at
-                      JOIN cooperation_intent i ON i.id = a.cooperation_id AND i.initiator_user_id = a.user_id
-                       AND i.target_type = a.result_type AND i.target_id = a.result_id
-                     WHERE a.attribution_type = 'direct'
-                )
-                SELECT
-                    (SELECT COUNT(*) FROM cohort) AS requested,
-                    (SELECT COUNT(*) FROM cohort WHERE status = 'succeeded') AS completed,
-                    (SELECT COUNT(DISTINCT recommendation_id) FROM valid_cards) AS with_results,
-                    (SELECT COUNT(DISTINCT recommendation_id) FROM impressions) AS impressions,
-                    (SELECT COUNT(DISTINCT recommendation_id) FROM strict_clicks) AS clicks,
-                    (SELECT COUNT(DISTINCT a.recommendation_id) FROM cooperations a WHERE EXISTS (
-                        SELECT 1 FROM strict_clicks c WHERE c.recommendation_id = a.recommendation_id
-                           AND c.user_id = a.user_id AND c.target_type = a.result_type AND c.target_id = a.result_id
-                           AND c.created_at <= a.attributed_at
-                    )) AS cooperations,
-                    (SELECT COUNT(*) FROM impressions) AS raw_impressions,
-                    (SELECT COUNT(*) FROM clicks) AS raw_clicks,
-                    (SELECT COUNT(DISTINCT cooperation_id) FROM cooperations) AS raw_cooperations
-                """,
-                exec_params,
+            res = query_ai_funnel_aggregates(
+                cur,
+                window,
+                attribution_window_days=attr_days,
+                scene=scene,
+                strategy_version=strategy_version,
+                taxonomy_version=taxonomy_version,
             )
-            counts = cur.fetchone() or {}
+            data_status = res["data_status"]
+            unavailable_reason = res.get("unavailable_reason")
+            data_quality = res["data_quality"]
+            quality_issues = res["quality_issues"]
+            cooperation_collected = bool(res.get("cooperation_collected"))
+            if res["stages"]:
+                stages = res["stages"]
+            raw_counts = res["raw_counts"]
+            if data_status in ("ok", "empty", "partial"):
+                updated_at = window.observed_at_utc.isoformat()
     except Exception:
         data_status = "degraded"
-
-    def count(key: str) -> int | None:
-        return int(counts.get(key) or 0) if data_status == "ok" else None
+        unavailable_reason = "query_failed"
+        updated_at = None
 
     return {
-        "windowDays": window_days,
+        **window.to_metadata(),
         "cohortWindowDays": window_days,
         "attributionWindowDays": attr_days,
+        "updatedAt": updated_at,
         "dataStatus": data_status,
-        "rawCounts": {
-            "impressions": count("raw_impressions"),
-            "clicks": count("raw_clicks"),
-            "cooperations": count("raw_cooperations"),
-        },
-        "stages": [
-            {"key": key, "label": label, "count": count(column), "collected": data_status == "ok"}
-            for key, column, label in (
-                ("requested", "requested", "发起推荐"),
-                ("completed", "completed", "成功获得推荐"),
-                ("with_results", "with_results", "返回有效卡片"),
-                ("impression", "impressions", "实际曝光"),
-                ("clicked", "clicks", "点击推荐"),
-                ("cooperation", "cooperations", "发起合作归因"),
-            )
-        ],
+        "unavailableReason": unavailable_reason,
+        "dataQuality": data_quality,
+        "dataQualityIssues": quality_issues,
+        "cooperationCollected": cooperation_collected,
+        "rawCounts": raw_counts,
+        "stages": stages,
     }
 
 

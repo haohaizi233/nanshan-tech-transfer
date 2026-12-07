@@ -17,6 +17,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  hasLoaded: {
+    type: Boolean,
+    default: true,
+  },
   error: {
     type: String,
     default: '',
@@ -83,7 +87,9 @@ const hasRenderableSeries = computed(
   () => seriesList.value.length > 0 && (props.adapted?.state === CHART_STATES.SUCCESS || props.adapted?.state === CHART_STATES.PARTIAL),
 )
 
-const isInitialLoading = computed(() => props.loading && !hasRenderableSeries.value && props.adapted?.state !== CHART_STATES.EMPTY)
+const isInitialLoading = computed(
+  () => props.loading && !hasRenderableSeries.value && (!props.hasLoaded || props.adapted?.state === CHART_STATES.IDLE || props.adapted?.state !== CHART_STATES.EMPTY),
+)
 
 const isHardError = computed(
   () => !isInitialLoading.value && !hasRenderableSeries.value && (Boolean(props.error) || props.adapted?.state === CHART_STATES.ERROR),
@@ -91,6 +97,10 @@ const isHardError = computed(
 
 const isStaleRefreshError = computed(
   () => Boolean(props.error) && hasRenderableSeries.value,
+)
+
+const hasQualityAnomaly = computed(
+  () => props.adapted?.dataQuality === 'inconsistent' || Boolean(props.adapted?.hasInvalidValues),
 )
 
 const toggleSeries = (key) => {
@@ -163,6 +173,13 @@ const chartOption = computed(() => {
         :message="lastUpdatedText ? `上次成功更新：${lastUpdatedText} · ${error}` : error"
         @retry="emit('retry')"
       />
+
+      <div
+        v-else-if="hasQualityAnomaly"
+        class="ns-trend-chart__notice"
+      >
+        检测到部分统计数值异常或口径不一致，已如实保留缺失标记，未自动补零或篡改。
+      </div>
 
       <div
         v-else-if="adapted?.state === CHART_STATES.PARTIAL"

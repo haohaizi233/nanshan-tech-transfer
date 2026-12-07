@@ -13,3 +13,7 @@
 ## 3. Playwright 浏览器端到端验收
 - **命令**：`npx playwright test e2e/admin-charts.spec.js --reporter=list`（本地 `vite preview` + 隔离路由 Fixture）。
 - **覆盖项目**：无图表页面不加载 `charts-vendor`、后台首页与 AI 推荐概览 Canvas 渲染、旧 SVG 移除、6 阶段转化漏斗、Tooltip 悬浮、图例切换与全隐藏恢复、7→90 天快速切换竞态保护、4 种分辨率 × 侧边栏展开/收起、Empty/Error/重试恢复、多次路由切换实例释放检查。
+
+> [!NOTE]
+> **Phase P9-Chart-R1 勘误（2026-12-07）**：
+> 原报告中的 Mock Cursor 统计测试、仅鼠标悬停的 Tooltip 检查与 `page.goto` 实例泄漏测试已在 R1 全面升级：新增 3 套真实 PostgreSQL 集成测试（7/7 PASS，已纳入 CI 强制门禁）及 100k 行 `EXPLAIN (ANALYZE, BUFFERS)` 验证；`e2e/admin-charts.spec.js` 已升级为真实 Tooltip DOM 断言、3 路 `7->30->90` 竞态、90 天 `dataZoom` 与 20 次真实 SPA 侧边栏导航泄漏检测。详情见 `docs/engineering/phase-p9-chart-r1/06-postgresql-integration.md` 与 `07-browser-interaction-tests.md`。

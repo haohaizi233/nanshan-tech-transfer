@@ -10,10 +10,13 @@ import {
 import {
   escapeHtml,
   formatCompactAxis,
+  formatDateTime,
   formatMs,
   formatNumber,
   formatRate,
+  isValidNonNegativeInteger,
 } from '../src/utils/charts/chartFormatters.js'
+import { formatRuntimeSnapshot } from '../src/utils/charts/runtimeFormatters.js'
 import { buildTrendOption } from '../src/utils/charts/chartOptions.js'
 import { CHART_COLORS } from '../src/utils/charts/chartTheme.js'
 
@@ -248,4 +251,95 @@ test('18. 递增请求序列号机制防止过期响应覆盖最新状态', asyn
   assert.equal(res90, true)
   assert.equal(res7, false)
   assert.equal(stateDays, 90)
+})
+
+test('19. 首次未加载(hasLoaded=false)进入 idle 而非 empty；严格整数计数校验拒绝非法类型', () => {
+  const idle = adaptTrendData({ hasLoaded: false, labels: [], series: [] })
+  assert.equal(idle.state, CHART_STATES.IDLE)
+
+  const invalidSamples = [-1, 1.5, NaN, Infinity, -Infinity, '12', '', true, false, [], {}, Number.MAX_SAFE_INTEGER + 1]
+  for (const bad of invalidSamples) {
+    assert.equal(isValidNonNegativeInteger(bad), false, `expected invalid: ${String(bad)}`)
+  }
+  assert.equal(isValidNonNegativeInteger(0), true)
+  assert.equal(isValidNonNegativeInteger(42), true)
+
+  const adapted = adaptTrendData({
+    labels: ['12-01', '12-02', '12-03'],
+    hasLoaded: true,
+    series: [
+      { key: 'requests', name: '总请求', color: CHART_COLORS.primary, data: [-5, '10', 8] },
+    ],
+  })
+  assert.equal(adapted.state, CHART_STATES.PARTIAL)
+  assert.equal(adapted.hasInvalidValues, true)
+  assert.equal(adapted.invalidCount, 2)
+  assert.deepEqual(adapted.series[0].data, [null, null, 8])
+})
+
+test('20. 业务时区格式化覆盖 UTC/偏移/跨年/纯日期/非法时区与非法时间', () => {
+  assert.equal(formatDateTime('2026-12-07T10:00:00Z', { timezone: 'Asia/Shanghai' }), '2026-12-07 18:00:00')
+  assert.equal(formatDateTime('2026-12-07T18:00:00+08:00', { timezone: 'Asia/Shanghai' }), '2026-12-07 18:00:00')
+  assert.equal(formatDateTime('2026-12-31T16:00:00Z', { timezone: 'Asia/Shanghai' }), '2027-01-01 00:00:00')
+  assert.equal(formatDateTime('2027-01-01T00:00:00+08:00', { timezone: 'Asia/Shanghai' }), '2027-01-01 00:00:00')
+  assert.equal(formatDateTime('2026-12-07', { timezone: 'Asia/Shanghai' }), '2026-12-07')
+  assert.equal(formatDateTime('2026-12-07T10:00:00Z', { timezone: 'Invalid/Zone' }), '2026-12-07 18:00:00')
+  assert.equal(formatDateTime('not-a-date'), '时间不可用')
+  assert.equal(formatDateTime(null), '未检测')
+})
+
+test('21. 漏斗下游大于上游标记口径异常且不掩盖，极小非零值不强行拉长到 6%', () => {
+  const anomaly = adaptFunnelData({
+    dataStatus: 'ok',
+    windowDays: 7,
+    attributionWindowDays: 7,
+    stages: [
+      { key: 'requested', label: '发起推荐', count: 10, collected: true },
+      { key: 'completed', label: '成功获得推荐', count: 15, collected: true },
+    ],
+  })
+  assert.equal(anomaly.dataQuality, 'inconsistent')
+  assert.equal(anomaly.hasOrderAnomaly, true)
+  assert.equal(anomaly.stages[1].hasOrderAnomaly, true)
+  assert.equal(anomaly.stages[1].conversionFromPrev, null)
+  assert.equal(anomaly.stages[1].dropOffFromPrev, null)
+
+  const tiny = adaptFunnelData({
+    dataStatus: 'ok',
+    windowDays: 7,
+    attributionWindowDays: 7,
+    stages: [
+      { key: 'requested', label: '发起推荐', count: 100000, collected: true },
+      { key: 'completed', label: '成功获得推荐', count: 1, collected: true },
+    ],
+  })
+  assert.equal(tiny.stages[1].barWidthPct, 0)
+  assert.equal(tiny.stages[1].isTinyNonZero, true)
+})
+
+test('22. AI 运行态三态治理：区分正常、已确认异常、未检测、未配置与已降级', () => {
+  const unloaded = formatRuntimeSnapshot(null, { loaded: false })
+  assert.equal(unloaded.length, 8)
+  assert.ok(unloaded.every((c) => c.text === '未检测' && c.tone === 'unknown'))
+
+  const snap = formatRuntimeSnapshot({
+    agentReachable: false,
+    chatWorkerAlive: true,
+    chatWorkerHeartbeatFresh: null,
+    executionSlotsAvailable: null,
+    oldestQueuedTaskAgeSeconds: 12,
+    oldestRunningTaskAgeSeconds: null,
+    evaluationWorkerAlive: 'not_configured',
+    readiness: { aiChatReady: false },
+  }, { loaded: true })
+  const byKey = Object.fromEntries(snap.map((s) => [s.key, s]))
+  assert.equal(byKey.agentReachable.text, '不可达')
+  assert.equal(byKey.agentReachable.tone, 'danger')
+  assert.equal(byKey.chatWorkerAlive.text, '存活')
+  assert.equal(byKey.chatWorkerAlive.tone, 'ok')
+  assert.equal(byKey.chatWorkerHeartbeatFresh.text, '未检测')
+  assert.equal(byKey.executionSlotsAvailable.text, '未检测')
+  assert.equal(byKey.oldestQueuedTaskAgeSeconds.text, '12 秒')
+  assert.equal(byKey.evaluationWorkerAlive.text, '未配置')
+  assert.equal(byKey.evaluationWorkerAlive.tone, 'muted')
 })

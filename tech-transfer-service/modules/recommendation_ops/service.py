@@ -11,27 +11,30 @@ from __future__ import annotations
 import json
 import logging
 import math
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from config import settings
 from core.errors import conflict, not_found
 from core.response import get_request_id
 from db import get_cursor
 from modules.ai.privacy_sanitize import sanitize_cards, sanitize_text
 from modules.analytics.service import get_operational_metrics
 from modules.ops import health_diagnostics
+from modules.recommendation_ops.statistics import (
+    build_business_time_window,
+    clamp_window_days,
+    normalize_status,
+    query_ai_overview_aggregates,
+    resolve_business_tz,
+    to_business_day_key,
+)
 
 logger = logging.getLogger(__name__)
 
 
 def _clamp_days(raw_days: Any) -> int:
-    try:
-        val = int(raw_days or 7)
-    except (TypeError, ValueError):
-        val = 7
-    return max(1, min(90, val))
+    return clamp_window_days(raw_days)
 
 
 def _safe_rate(num: int, den: int) -> float | None:
@@ -61,18 +64,7 @@ def _summarize_query(raw_text: str | None, max_len: int = 120) -> str:
 
 
 def _normalize_status(raw_status: str | None, result_count: int) -> str:
-    s = (raw_status or "").strip().lower()
-    if s in ("queued", "pending"):
-        return "queued"
-    if s == "running":
-        return "running"
-    if s in ("completed", "done", "succeeded", "success"):
-        return "completed" if result_count > 0 else "no_results"
-    if s in ("failed", "error"):
-        return "failed"
-    if s == "timeout":
-        return "timeout"
-    return s or "unknown"
+    return normalize_status(raw_status, result_count)
 
 
 def _compute_p95(values_ms: list[float]) -> float | None:
@@ -84,182 +76,39 @@ def _compute_p95(values_ms: list[float]) -> float | None:
 
 
 def _business_tz() -> ZoneInfo:
-    try:
-        return ZoneInfo(settings.BUSINESS_TIMEZONE)
-    except Exception:
-        return ZoneInfo("Asia/Shanghai")
+    tz, _ = resolve_business_tz()
+    return tz
 
 
 def _to_business_day_key(dt: Any, tz: ZoneInfo) -> str:
-    if not hasattr(dt, "strftime"):
-        return ""
-    if getattr(dt, "tzinfo", None) is not None:
-        return dt.astimezone(tz).strftime("%Y-%m-%d")
-    return dt.replace(tzinfo=UTC).astimezone(tz).strftime("%Y-%m-%d")
+    return to_business_day_key(dt, tz)
 
 
-def _check_overview_consistency(
-    request_count: int,
-    completed_count: int,
-    with_results_count: int,
-    failed_count: int,
-) -> str:
-    if (
-        request_count < completed_count
-        or completed_count < with_results_count
-        or request_count < failed_count
-        or (completed_count + failed_count) > request_count
-    ):
-        logger.warning(
-            "AI overview count invariant violated: request=%s completed=%s with_results=%s failed=%s request_id=%s",
-            request_count,
-            completed_count,
-            with_results_count,
-            failed_count,
-            get_request_id(),
-        )
-        return "inconsistent"
-    return "consistent"
-
-
-def get_ai_overview(days: Any = 7) -> dict[str, Any]:
-    window_days = _clamp_days(days)
-    tz = _business_tz()
-    tz_name = getattr(tz, "key", None) or settings.BUSINESS_TIMEZONE
-    now_utc = datetime.now(UTC)
-    now_local = now_utc.astimezone(tz)
-    today = now_local.date()
-    start_date = today - timedelta(days=window_days - 1)
-    window_start_utc = datetime.combine(start_date, datetime.min.time(), tzinfo=tz).astimezone(UTC)
-
-    labels = [(start_date + timedelta(days=i)).strftime("%m-%d") for i in range(window_days)]
-    date_keys = [(start_date + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(window_days)]
-    daily_requests = dict.fromkeys(date_keys, 0)
-    daily_completed = dict.fromkeys(date_keys, 0)
-    daily_with_results = dict.fromkeys(date_keys, 0)
-    daily_failed = dict.fromkeys(date_keys, 0)
-
-    request_count = 0
-    completed_count = 0
-    with_results_count = 0
-    failed_count = 0
-    latencies_ms: list[float] = []
-    avg_latency: float | None = None
-    p95_latency: float | None = None
+def get_ai_overview(days: Any = 7, *, observed_at: datetime | None = None) -> dict[str, Any]:
+    window = build_business_time_window(
+        days,
+        observed_at=observed_at,
+        metric_basis="recommendation_created_date",
+    )
+    tz_obj, _ = resolve_business_tz(window.timezone)
+    window_days = window.window_days
+    labels = list(window.labels)
+    date_keys = list(window.date_keys)
 
     core_ok = False
     unavailable_reason: str | None = None
     degraded_components: list[str] = []
     req_id = get_request_id()
+    agg: dict[str, Any] = {}
 
     try:
         with get_cursor() as cur:
-            cur.execute("SELECT to_regclass('ai_chat_turn') AS rel")
-            rel = cur.fetchone() or {}
-            if not rel.get("rel"):
-                unavailable_reason = "table_missing"
-                logger.warning("AI overview table ai_chat_turn missing request_id=%s", req_id)
-            else:
-                cur.execute(
-                    """SELECT to_char(created_at AT TIME ZONE %s, 'YYYY-MM-DD') AS day_key,
-                              LOWER(TRIM(COALESCE(status, ''))) AS raw_status,
-                              CASE
-                                  WHEN jsonb_typeof(cards) = 'array' AND jsonb_array_length(cards) > 0 THEN 1
-                                  ELSE 0
-                              END AS has_results,
-                              COUNT(*) AS cnt
-                       FROM ai_chat_turn
-                       WHERE created_at >= %s
-                       GROUP BY 1, 2, 3""",
-                    (tz_name, window_start_utc),
-                )
-                rows = cur.fetchall() or []
-                used_sql_agg = bool(rows) and ("cnt" in rows[0])
-
-                if used_sql_agg:
-                    for r in rows:
-                        cnt = int(r.get("cnt") or 0)
-                        if cnt <= 0:
-                            continue
-                        has_res = int(r.get("has_results") or 0)
-                        norm = _normalize_status(r.get("raw_status"), has_res)
-                        day_key = str(r.get("day_key") or "")
-
-                        request_count += cnt
-                        if day_key in daily_requests:
-                            daily_requests[day_key] += cnt
-
-                        if norm in ("completed", "no_results"):
-                            completed_count += cnt
-                            if day_key in daily_completed:
-                                daily_completed[day_key] += cnt
-                            if has_res > 0:
-                                with_results_count += cnt
-                                if day_key in daily_with_results:
-                                    daily_with_results[day_key] += cnt
-                        elif norm in ("failed", "timeout"):
-                            failed_count += cnt
-                            if day_key in daily_failed:
-                                daily_failed[day_key] += cnt
-
-                    cur.execute(
-                        """SELECT
-                               ROUND(AVG(delta_ms) FILTER (WHERE delta_ms > 0)::numeric, 1) AS avg_latency_ms,
-                               ROUND((percentile_disc(0.95) WITHIN GROUP (ORDER BY delta_ms)
-                                   FILTER (WHERE delta_ms > 0))::numeric, 1) AS p95_latency_ms
-                           FROM (
-                               SELECT GREATEST(0.0, EXTRACT(EPOCH FROM (updated_at - created_at)) * 1000.0) AS delta_ms
-                               FROM ai_chat_turn
-                               WHERE created_at >= %s
-                                 AND LOWER(TRIM(COALESCE(status, ''))) IN ('completed', 'done', 'succeeded', 'success')
-                                 AND updated_at IS NOT NULL
-                           ) sub""",
-                        (window_start_utc,),
-                    )
-                    lat_row = cur.fetchone() or {}
-                    if lat_row.get("avg_latency_ms") is not None:
-                        avg_latency = float(lat_row["avg_latency_ms"])
-                    if lat_row.get("p95_latency_ms") is not None:
-                        p95_latency = float(lat_row["p95_latency_ms"])
-                else:
-                    for r in rows:
-                        request_count += 1
-                        cards = _parse_cards(r.get("cards"))
-                        res_cnt = len(cards)
-                        norm = _normalize_status(r.get("status"), res_cnt)
-                        created = r.get("created_at")
-                        updated = r.get("updated_at")
-                        day_key = _to_business_day_key(created, tz)
-
-                        if day_key in daily_requests:
-                            daily_requests[day_key] += 1
-
-                        if norm in ("completed", "no_results"):
-                            completed_count += 1
-                            if day_key in daily_completed:
-                                daily_completed[day_key] += 1
-                            if res_cnt > 0:
-                                with_results_count += 1
-                                if day_key in daily_with_results:
-                                    daily_with_results[day_key] += 1
-                        elif norm in ("failed", "timeout"):
-                            failed_count += 1
-                            if day_key in daily_failed:
-                                daily_failed[day_key] += 1
-
-                        if (
-                            hasattr(created, "timestamp")
-                            and hasattr(updated, "timestamp")
-                            and norm in ("completed", "no_results")
-                        ):
-                            delta_ms = max(0.0, (updated - created).total_seconds() * 1000.0)
-                            if delta_ms > 0:
-                                latencies_ms.append(delta_ms)
-
-                    avg_latency = round(sum(latencies_ms) / len(latencies_ms), 1) if latencies_ms else None
-                    p95_latency = _compute_p95(latencies_ms)
-
+            agg = query_ai_overview_aggregates(cur, window, tz_obj=tz_obj)
+            if agg.get("core_ok"):
                 core_ok = True
+            else:
+                unavailable_reason = agg.get("unavailable_reason") or "table_missing"
+                logger.warning("AI overview sources missing request_id=%s", req_id)
     except Exception:
         unavailable_reason = "query_failed"
         logger.exception("AI overview core query failed request_id=%s window_days=%s", req_id, window_days)
@@ -282,6 +131,8 @@ def get_ai_overview(days: Any = 7) -> dict[str, Any]:
         data_status = "unavailable"
         updated_at: str | None = None
         data_quality = "unavailable"
+        quality_issues: list[str] = []
+        cooperation_collected = False
         null_trend = [None for _ in date_keys]
         trends_payload = {
             "labels": labels,
@@ -292,7 +143,7 @@ def get_ai_overview(days: Any = 7) -> dict[str, Any]:
             "failed": null_trend,
         }
         metrics_payload = {
-            "requestCount": 0 if unavailable_reason == "table_missing" else None,
+            "requestCount": None,
             "completedCount": None,
             "withResultsCount": None,
             "failedCount": None,
@@ -305,22 +156,32 @@ def get_ai_overview(days: Any = 7) -> dict[str, Any]:
             "p95LatencyMs": None,
         }
     else:
-        data_quality = _check_overview_consistency(request_count, completed_count, with_results_count, failed_count)
+        request_count = int(agg["request_count"])
+        completed_count = int(agg["completed_count"])
+        with_results_count = int(agg["with_results_count"])
+        failed_count = int(agg["failed_count"])
+        cooperation_collected = bool(agg.get("cooperation_collected"))
+        cooperation_count = agg.get("cooperation_count")
+        data_quality = str(agg.get("data_quality") or "consistent")
+        quality_issues = list(agg.get("quality_issues") or [])
+
         if degraded_components:
             data_status = "partial"
         elif request_count == 0:
             data_status = "empty"
         else:
             data_status = "ok"
-        updated_at = now_utc.isoformat()
+        updated_at = window.observed_at_utc.isoformat()
         trends_payload = {
             "labels": labels,
             "dates": date_keys,
-            "requests": [daily_requests[k] for k in date_keys],
-            "completed": [daily_completed[k] for k in date_keys],
-            "withResults": [daily_with_results[k] for k in date_keys],
-            "failed": [daily_failed[k] for k in date_keys],
+            **agg["daily_series"],
         }
+        coop_rate = (
+            _safe_rate(int(cooperation_count), request_count)
+            if cooperation_collected and cooperation_count is not None
+            else None
+        )
         metrics_payload = {
             "requestCount": request_count,
             "completedCount": completed_count,
@@ -330,23 +191,20 @@ def get_ai_overview(days: Any = 7) -> dict[str, Any]:
             "withResultsRate": _safe_rate(with_results_count, completed_count),
             "requestClickRate": op_metrics.get("requestClickRate"),
             "impressionClickRate": op_metrics.get("impressionClickRate"),
-            "cooperationRate": None,
-            "avgLatencyMs": avg_latency,
-            "p95LatencyMs": p95_latency,
+            "cooperationRate": coop_rate,
+            "avgLatencyMs": agg.get("avg_latency"),
+            "p95LatencyMs": agg.get("p95_latency"),
         }
 
     return {
+        **window.to_metadata(),
         "dataStatus": data_status,
         "unavailableReason": unavailable_reason,
         "degradedComponents": degraded_components,
         "dataQuality": data_quality,
-        "timezone": tz_name,
-        "metricBasis": "request_created_date",
-        "dateRange": {
-            "start": date_keys[0] if date_keys else None,
-            "end": date_keys[-1] if date_keys else None,
-        },
-        "windowDays": window_days,
+        "dataQualityIssues": quality_issues,
+        "latencyBasis": "completed_at_minus_created_at",
+        "cooperationCollected": cooperation_collected,
         "updatedAt": updated_at,
         "metrics": metrics_payload,
         "trends": trends_payload,
@@ -356,9 +214,9 @@ def get_ai_overview(days: Any = 7) -> dict[str, Any]:
             "agentProtocolCompatible": runtime.get("agentProtocolCompatible"),
             "chatWorkerAlive": runtime.get("chatWorkerAlive"),
             "chatWorkerHeartbeatFresh": runtime.get("chatWorkerHeartbeatFresh"),
-            "chatWorkerCapacity": runtime.get("chatWorkerCapacity", 0),
+            "chatWorkerCapacity": runtime.get("chatWorkerCapacity"),
             "evaluationWorkerAlive": runtime.get("evaluationWorkerAlive", "unknown"),
-            "executionSlotsAvailable": runtime.get("executionSlotsAvailable", 0),
+            "executionSlotsAvailable": runtime.get("executionSlotsAvailable"),
             "oldestQueuedTaskAgeSeconds": runtime.get("oldestQueuedTaskAgeSeconds"),
             "oldestRunningTaskAgeSeconds": runtime.get("oldestRunningTaskAgeSeconds"),
             "readiness": runtime.get("readiness") or {},

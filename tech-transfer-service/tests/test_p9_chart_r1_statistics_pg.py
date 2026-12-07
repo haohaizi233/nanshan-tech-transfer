@@ -1,0 +1,369 @@
+"""Phase P9-Chart-R1 真实 PostgreSQL 统计集成测试（Batch H1–H4）：
+覆盖 20 类真实业务/边界数据场景、全字段契约断言、P95 语义等价性与缺表失败语义。
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from psycopg2.extras import Json, RealDictCursor
+from psycopg2.pool import ThreadedConnectionPool
+
+import db
+from modules.recommendation_ops.ops_service import get_ai_funnel
+from modules.recommendation_ops.service import get_ai_overview
+from tests.test_migrations_fresh_replay import PG_DSN
+from tests.test_phase_p4_r3_release_postgres import API
+from tests.test_phase_p4_r3_release_postgres import authenticated_admin as authenticated_admin
+from tests.test_phase_p4_r3_release_postgres import fresh_db as fresh_db
+from tests.test_phase_p4_r3_release_postgres import migrated_db as migrated_db
+
+
+@pytest.fixture
+def bound_migrated_db(migrated_db, monkeypatch):
+    pool_dsn = f"{PG_DSN.rsplit('/', 1)[0]}/{migrated_db.info.dbname}"
+    pool = ThreadedConnectionPool(1, 4, pool_dsn, cursor_factory=RealDictCursor)
+    monkeypatch.setattr(db, "_pool", pool)
+    try:
+        yield migrated_db
+    finally:
+        pool.closeall()
+
+
+def _py_nearest_rank_p95(values_ms: list[float]) -> float | None:
+    if not values_ms:
+        return None
+    s = sorted(values_ms)
+    idx = min(len(s) - 1, max(0, math.ceil(len(s) * 0.95) - 1))
+    return round(s[idx], 1)
+
+
+def _seed_business_entities(cur, owner_id: int) -> tuple[int, int]:
+    cur.execute(
+        """INSERT INTO achievement (owner_user_id, created_by_user_id, title, tech_intro, status, published_at)
+           VALUES (%s, %s, 'p9r1-ach', 'fixture', 'published', NOW()) RETURNING id""",
+        (owner_id, owner_id),
+    )
+    ach_id = cur.fetchone()[0]
+    cur.execute(
+        """INSERT INTO demand (owner_user_id, created_by_user_id, title, description, status, published_at)
+           VALUES (%s, %s, 'p9r1-dmd', 'fixture', 'published', NOW()) RETURNING id""",
+        (owner_id, owner_id),
+    )
+    dmd_id = cur.fetchone()[0]
+    return ach_id, dmd_id
+
+
+def test_p9_chart_r1_20_scenarios_full_pg_contract(authenticated_admin, migrated_db):
+    """覆盖 H2 20 类真实场景与 H3 全字段断言（KPI、趋势、漏斗、归因、去重、null vs 0）。"""
+    observed_at = datetime(2026, 12, 7, 10, 0, 0, tzinfo=UTC)  # 2026-12-07 18:00:00 Asia/Shanghai
+    tz = ZoneInfo("Asia/Shanghai")
+    today_str = observed_at.astimezone(tz).strftime("%Y-%m-%d")
+    yesterday_str = (observed_at.astimezone(tz) - timedelta(days=1)).strftime("%Y-%m-%d")
+
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute("INSERT INTO app_user (id, user_no) VALUES (8801, 'P9R1-U1'), (8802, 'P9R1-U2')")
+        ach_id, dmd_id = _seed_business_entities(cur, 8801)
+
+        # 1. 已完成推荐 + 有效卡片（fact + turn 重复出现，验证去重只计 1 次）
+        t1 = observed_at - timedelta(hours=2)
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at)
+               VALUES ('rec-1', 'turn-1', 8801, 'chat', 'succeeded', %s, 2, %s, %s)""",
+            (
+                Json([{"card_type": "achievement", "id": ach_id}, {"card_type": "demand", "id": dmd_id}]),
+                t1,
+                t1 + timedelta(milliseconds=300),
+            ),
+        )
+        cur.execute(
+            """INSERT INTO ai_chat_turn
+                 (user_id, turn_id, recommendation_id, user_message, status, cards, created_at, completed_at, updated_at)
+               VALUES (8801, 'turn-1', 'rec-1', 'q1', 'succeeded', %s, %s, %s, %s)""",
+            (
+                Json([{"card_type": "achievement", "id": ach_id}, {"card_type": "demand", "id": dmd_id}]),
+                t1,
+                t1 + timedelta(milliseconds=300),
+                t1 + timedelta(seconds=60),  # 后续 update 不应污染执行耗时
+            ),
+        )
+
+        # 2. 已完成但无有效结果（空数组）
+        t2 = observed_at - timedelta(hours=3)
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at)
+               VALUES ('rec-2', 'turn-2', 8801, 'chat', 'succeeded', '[]'::jsonb, 0, %s, %s)""",
+            (t2, t2 + timedelta(milliseconds=150)),
+        )
+
+        # 3. 执行失败
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at)
+               VALUES ('rec-3', 'turn-3', 8801, 'chat', 'failed', '[]'::jsonb, 0, %s)""",
+            (t2,),
+        )
+
+        # 4. 超时
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at)
+               VALUES ('rec-4', 'turn-4', 8801, 'chat', 'timeout', '[]'::jsonb, 0, %s)""",
+            (t2,),
+        )
+
+        # 5. 排队中
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at)
+               VALUES ('rec-5', 'turn-5', 8801, 'chat', 'queued', '[]'::jsonb, 0, %s)""",
+            (t2,),
+        )
+
+        # 6. 执行中
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at)
+               VALUES ('rec-6', 'turn-6', 8801, 'chat', 'running', '[]'::jsonb, 0, %s)""",
+            (t2,),
+        )
+
+        # 8. 事实表有记录，聊天表已清空（chat_cleared_at 非空，无 ai_chat_turn 行）
+        t8 = observed_at - timedelta(days=1, hours=1)
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at, chat_cleared_at)
+               VALUES ('rec-8', 'turn-8', 8802, 'chat', 'succeeded', %s, 1, %s, %s, %s)""",
+            (
+                Json([{"card_type": "achievement", "id": ach_id}]),
+                t8,
+                t8 + timedelta(milliseconds=500),
+                observed_at - timedelta(hours=1),
+            ),
+        )
+
+        # 9. 只有历史聊天记录（无 fact 行）+ 10/11/12 混合有效与无效卡片
+        t9 = datetime(2026, 12, 6, 16, 30, 0, tzinfo=UTC)  # 2026-12-07 00:30:00 Asia/Shanghai（跨业务午夜！）
+        mixed_cards = [
+            {"card_type": "achievement", "id": ach_id},
+            {"card_type": "achievement", "id": ach_id},  # 重复
+            {"card_type": "unknown", "id": ach_id},
+            {"card_type": "achievement", "id": 0},
+            {"card_type": "achievement", "id": -5},
+            {"card_type": "demand", "id": "123"},
+            {},
+            None,
+        ]
+        cur.execute(
+            """INSERT INTO ai_chat_turn
+                 (user_id, turn_id, recommendation_id, user_message, status, cards, created_at, completed_at)
+               VALUES (8801, 'turn-9', 'rec-9', 'q9', 'succeeded', %s, %s, %s)""",
+            (Json(mixed_cards), t9, t9 + timedelta(milliseconds=200)),
+        )
+
+        # 10b. 只有历史聊天记录但 cards 为非法 JSON（对象而非数组）与无效业务卡片 ID
+        cur.execute(
+            """INSERT INTO ai_chat_turn
+                 (user_id, turn_id, recommendation_id, user_message, status, cards, created_at, completed_at)
+               VALUES (8801, 'turn-10', 'rec-10', 'q10', 'succeeded', '{"bad": true}'::jsonb, %s, %s),
+                      (8801, 'turn-11', 'rec-11', 'q11', 'succeeded', '[{"card_type":"achievement","id":0}]'::jsonb, %s, %s)""",
+            (t1, t1 + timedelta(milliseconds=100), t1, t1 + timedelta(milliseconds=100)),
+        )
+
+        # 19. 超出查询截止时间的未来数据（>= observed_at），不得计入
+        future_ts = observed_at + timedelta(minutes=5)
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at)
+               VALUES ('rec-future', 'turn-future', 8801, 'chat', 'succeeded', %s, 1, %s, %s)""",
+            (Json([{"card_type": "achievement", "id": ach_id}]), future_ts, future_ts),
+        )
+
+        # 13-17. 曝光、合法点击、无前置曝光点击、合作归因、超窗事件
+        # rec-1（user 8801）：曝光 -> 合法点击 -> 合作归因（均在归因窗内）
+        imp_t1 = t1 + timedelta(minutes=1)
+        clk_t1 = t1 + timedelta(minutes=2)
+        coop_t1 = t1 + timedelta(minutes=3)
+        cur.execute(
+            """INSERT INTO ai_recommendation_impression (recommendation_id, user_id, target_type, target_id, position, created_at)
+               VALUES ('rec-1', 8801, 'achievement', %s, 1, %s)""",
+            (ach_id, imp_t1),
+        )
+        cur.execute(
+            """INSERT INTO product_event (event_name, actor_user_id, target_type, target_id, metadata, created_at)
+               VALUES ('ai_result_clicked', 8801, 'achievement', %s, %s, %s)""",
+            (ach_id, Json({"source": "api", "recommendationId": "rec-1"}), clk_t1),
+        )
+        cur.execute(
+            """INSERT INTO cooperation_intent (target_type, target_id, initiator_user_id, target_owner_user_id, created_at)
+               VALUES ('achievement', %s, 8801, 8801, %s) RETURNING id""",
+            (ach_id, coop_t1),
+        )
+        coop_id = cur.fetchone()[0]
+        cur.execute(
+            """INSERT INTO ai_cooperation_attribution (cooperation_id, recommendation_id, user_id, result_type, result_id, attribution_type, attributed_at)
+               VALUES (%s, 'rec-1', 8801, 'achievement', %s, 'direct', %s)""",
+            (coop_id, ach_id, coop_t1),
+        )
+
+        # rec-9（user 8801）：不满足前置曝光条件的点击（无 impression，仅 click），strict_clicks 不得计入
+        cur.execute(
+            """INSERT INTO product_event (event_name, actor_user_id, target_type, target_id, metadata, created_at)
+               VALUES ('ai_result_clicked', 8801, 'achievement', %s, %s, %s)""",
+            (ach_id, Json({"source": "api", "recommendationId": "rec-9"}), t9 + timedelta(minutes=1)),
+        )
+
+        # rec-8（user 8802）：超出归因窗口的事件（attr_days=1 时，t8+36h 超窗；且 > observed_at 被截断）
+        cur.execute(
+            """INSERT INTO ai_recommendation_impression (recommendation_id, user_id, target_type, target_id, position, created_at)
+               VALUES ('rec-8', 8802, 'achievement', %s, 1, %s)""",
+            (ach_id, observed_at + timedelta(minutes=1)),
+        )
+
+    # 验证统计结果
+    # 有效群体系：rec-1, rec-2, rec-3, rec-4, rec-5, rec-6, rec-8, rec-9, rec-10, rec-11 共 10 条
+    # 已完成：rec-1, rec-2, rec-8, rec-9, rec-10, rec-11 共 6 条
+    # 有效结果：rec-1, rec-8, rec-9 共 3 条
+    # 失败/超时：rec-3, rec-4 共 2 条
+    # 排队/执行中：rec-5, rec-6 共 2 条（既非完成也非失败）
+    ov = get_ai_overview(7, observed_at=observed_at)
+    assert ov["dataStatus"] == "ok"
+    assert ov["dataQuality"] == "consistent"
+    assert ov["timezone"] == "Asia/Shanghai"
+    assert ov["dateRange"] == {"start": "2026-12-01", "end": today_str}
+    assert ov["updatedAt"] == observed_at.isoformat()
+    assert ov["cooperationCollected"] is True
+
+    m = ov["metrics"]
+    assert m["requestCount"] == 10
+    assert m["completedCount"] == 6
+    assert m["withResultsCount"] == 3
+    assert m["failedCount"] == 2
+    assert m["successRate"] == round(6 / 10, 4)
+    assert m["withResultsRate"] == round(3 / 6, 4)
+    assert m["cooperationRate"] == round(1 / 10, 4)
+
+    # 验证每日趋势加总严格等于 KPI
+    tr = ov["trends"]
+    assert tr["dates"][-1] == today_str
+    assert tr["dates"][-2] == yesterday_str
+    assert sum(tr["requests"]) == m["requestCount"]
+    assert sum(tr["completed"]) == m["completedCount"]
+    assert sum(tr["withResults"]) == m["withResultsCount"]
+    assert sum(tr["failed"]) == m["failedCount"]
+    # rec-8 在 yesterday，其余 9 条（含跨午夜 t9）在 today
+    assert tr["requests"][-2] == 1
+    assert tr["requests"][-1] == 9
+
+    # 验证漏斗与 overview 群体严格一致
+    fn = get_ai_funnel(7, attribution_window_days=7, observed_at=observed_at)
+    assert fn["dataStatus"] == "ok"
+    assert fn["dataQuality"] == "consistent"
+    assert fn["dateRange"] == ov["dateRange"]
+    assert fn["timezone"] == ov["timezone"]
+    stages = {s["key"]: s for s in fn["stages"]}
+    assert stages["requested"]["count"] == 10
+    assert stages["completed"]["count"] == 6
+    assert stages["with_results"]["count"] == 3
+    assert stages["impression"]["count"] == 1
+    assert stages["clicked"]["count"] == 1
+    assert stages["cooperation"]["count"] == 1
+    assert all(s["collected"] is True for s in stages.values())
+    assert fn["rawCounts"]["clicks"] == 2  # rec-1 + rec-9（未曝光点击仅计入 rawCounts）
+
+    # 20. 零样本窗口（observed_at 在很久以前）
+    empty_ov = get_ai_overview(7, observed_at=datetime(2025, 1, 10, 12, 0, tzinfo=UTC))
+    assert empty_ov["dataStatus"] == "empty"
+    assert empty_ov["metrics"]["requestCount"] == 0
+    assert empty_ov["metrics"]["successRate"] is None
+    assert empty_ov["metrics"]["cooperationRate"] is None
+    assert empty_ov["trends"]["requests"] == [0] * 7
+
+    # HTTP 端点鉴权与契约验证
+    resp = authenticated_admin.get(f"{API}/admin/ai/overview?days=7")
+    assert resp.status_code == 200
+    assert resp.json()["data"]["metricBasis"] == "recommendation_created_date"
+
+
+def test_p9_chart_r1_p95_latency_semantics_pg(bound_migrated_db):
+    """H4: 验证 PostgreSQL percentile_disc(0.95) 与 Python nearest-rank P95 在边界样本下一致。"""
+    observed_at = datetime(2026, 12, 7, 10, 0, 0, tzinfo=UTC)
+    base_t = observed_at - timedelta(hours=1)
+
+    with bound_migrated_db, bound_migrated_db.cursor() as cur:
+        # 空集合
+        ov_empty = get_ai_overview(7, observed_at=observed_at)
+        assert ov_empty["metrics"]["p95LatencyMs"] is None
+        assert ov_empty["metrics"]["avgLatencyMs"] is None
+
+        # 构造 20 个已完成样本：含 0ms、重复耗时、极端长尾，以及应被排除的负耗时/未完成/NULL completed_at
+        durations_ms = [
+            0.0,
+            50.0,
+            50.0,
+            100.0,
+            120.0,
+            150.0,
+            200.0,
+            220.0,
+            250.0,
+            300.0,
+            320.0,
+            350.0,
+            400.0,
+            420.0,
+            450.0,
+            500.0,
+            600.0,
+            700.0,
+            800.0,
+            5000.0,
+        ]
+        for idx, d_ms in enumerate(durations_ms):
+            cur.execute(
+                """INSERT INTO ai_recommendation_fact
+                     (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at)
+                   VALUES (%s, %s, 1, 'chat', 'succeeded', '[]'::jsonb, 0, %s, %s)""",
+                (f"lat-{idx}", f"lat-t-{idx}", base_t, base_t + timedelta(milliseconds=d_ms)),
+            )
+        # 负耗时脏数据、NULL completed_at、非完成状态（failed）均不得干扰 P95
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at)
+               VALUES ('lat-neg', 'lat-t-neg', 1, 'chat', 'succeeded', '[]'::jsonb, 0, %s, %s),
+                      ('lat-null', 'lat-t-null', 1, 'chat', 'succeeded', '[]'::jsonb, 0, %s, NULL),
+                      ('lat-fail', 'lat-t-fail', 1, 'chat', 'failed', '[]'::jsonb, 0, %s, %s)""",
+            (
+                base_t,
+                base_t - timedelta(milliseconds=100),
+                base_t,
+                base_t,
+                base_t + timedelta(milliseconds=99999),
+            ),
+        )
+
+    ov = get_ai_overview(7, observed_at=observed_at)
+    expected_p95 = _py_nearest_rank_p95(durations_ms)
+    expected_avg = round(sum(durations_ms) / len(durations_ms), 1)
+    assert ov["metrics"]["p95LatencyMs"] == expected_p95
+    assert ov["metrics"]["avgLatencyMs"] == expected_avg
+    assert ov["latencyBasis"] == "completed_at_minus_created_at"
+
+
+def test_p9_chart_r1_table_missing_returns_null_not_zero(bound_migrated_db):
+    """C3: 真实 PostgreSQL 缺表时返回 requestCount=None 与 unavailable，不得伪造 0。"""
+    with bound_migrated_db, bound_migrated_db.cursor() as cur:
+        cur.execute("DROP TABLE IF EXISTS ai_recommendation_fact CASCADE")
+        cur.execute("DROP TABLE IF EXISTS ai_chat_turn CASCADE")
+
+    ov = get_ai_overview(7)
+    assert ov["dataStatus"] == "unavailable"
+    assert ov["unavailableReason"] == "table_missing"
+    assert ov["updatedAt"] is None
+    assert ov["metrics"]["requestCount"] is None
+    assert all(v is None for v in ov["trends"]["requests"])

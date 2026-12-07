@@ -21,7 +21,7 @@ const props = defineProps({
 const containerRef = ref(null)
 const optionRef = toRef(props, 'option')
 
-const { resize } = useChart(containerRef, optionRef, {
+const { chart, resize } = useChart(containerRef, optionRef, {
   autoresize: props.autoresize,
 })
 
@@ -29,7 +29,10 @@ const containerStyle = computed(() => ({
   height: typeof props.height === 'number' ? `${props.height}px` : props.height,
 }))
 
-defineExpose({ resize })
+defineExpose({
+  resize,
+  getChart: () => chart.value,
+})
 </script>
 
 <template>

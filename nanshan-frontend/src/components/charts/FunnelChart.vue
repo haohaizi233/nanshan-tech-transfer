@@ -15,11 +15,19 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  hasLoaded: {
+    type: Boolean,
+    default: true,
+  },
   error: {
     type: String,
     default: '',
   },
   dateRangeText: {
+    type: String,
+    default: '',
+  },
+  lastUpdatedText: {
     type: String,
     default: '',
   },
@@ -29,10 +37,16 @@ const emit = defineEmits(['retry', 'refresh'])
 
 const stages = computed(() => props.adapted?.stages || [])
 const hasStages = computed(() => stages.value.length > 0)
-const isInitialLoading = computed(() => props.loading && !hasStages.value)
-const isError = computed(
-  () => !isInitialLoading.value && (Boolean(props.error) || props.adapted?.state === CHART_STATES.ERROR),
+const isInitialLoading = computed(
+  () => props.loading && !hasStages.value && (!props.hasLoaded || props.adapted?.state === CHART_STATES.IDLE || props.adapted?.state !== CHART_STATES.EMPTY),
 )
+const isHardError = computed(
+  () => !isInitialLoading.value && !hasStages.value && (Boolean(props.error) || props.adapted?.state === CHART_STATES.ERROR),
+)
+const isStaleRefreshError = computed(
+  () => Boolean(props.error) && hasStages.value,
+)
+const isInconsistent = computed(() => props.adapted?.dataQuality === 'inconsistent')
 </script>
 
 <template>
@@ -43,7 +57,7 @@ const isError = computed(
     />
 
     <ChartError
-      v-else-if="isError"
+      v-else-if="isHardError"
       title="转化漏斗数据暂不可用"
       :message="error || '转化漏斗统计服务异常，请稍后重试。'"
       :height="190"
@@ -65,29 +79,68 @@ const isError = computed(
       v-else
       class="ns-funnel__body"
     >
+      <ChartError
+        v-if="isStaleRefreshError"
+        compact
+        title="漏斗刷新失败，当前展示上次成功数据"
+        :message="lastUpdatedText ? `上次成功更新：${lastUpdatedText}${dateRangeText ? ` · 窗口：${dateRangeText}` : ''} · ${error}` : error"
+        @retry="emit('retry')"
+      />
+
+      <div
+        v-if="isInconsistent"
+        class="ns-funnel__anomaly"
+        role="alert"
+      >
+        检测到漏斗阶段存在下游大于上游的统计口径异常，已停止计算误导性转化率并保留原始计数用于排查。
+      </div>
+
       <div class="ns-funnel__stages">
         <div
           v-for="stage in stages"
           :key="stage.key"
           class="ns-funnel__row"
+          :class="{ 'is-anomaly': stage.hasOrderAnomaly }"
         >
           <div class="ns-funnel__label-col">
             <span class="ns-funnel__stage-name">{{ stage.label }}</span>
             <span class="ns-funnel__stage-count">
-              {{ stage.collected ? `${formatNumber(stage.count)} 次` : '尚未采集' }}
+              {{
+                !stage.collected
+                  ? '尚未采集'
+                  : (stage.hasInvalidCount ? '数值异常' : `${formatNumber(stage.count)} 次`)
+              }}
             </span>
           </div>
 
           <div class="ns-funnel__bar-col">
-            <div class="ns-funnel__track">
-              <div
-                v-if="stage.collected"
-                class="ns-funnel__fill"
-                :style="{
-                  width: `${stage.barWidthPct}%`,
-                  background: stage.color,
-                }"
-              ></div>
+            <div
+              v-if="isInconsistent"
+              class="ns-funnel__anomaly-bar"
+              :title="`${stage.label}：${stage.collected ? formatNumber(stage.count) : '尚未采集'}`"
+            >
+              <span>{{ stage.hasOrderAnomaly ? '阶段顺序异常（下游 > 上游）' : '已保留原始计数，暂停递减条形绘制' }}</span>
+            </div>
+            <div
+              v-else
+              class="ns-funnel__track"
+              :title="stage.collected ? `${stage.label}：${formatNumber(stage.count)} 次（占基准 ${stage.barWidthPct}%）` : `${stage.label}：尚未采集`"
+            >
+              <template v-if="stage.collected">
+                <div
+                  class="ns-funnel__fill"
+                  :style="{
+                    width: `${stage.barWidthPct}%`,
+                    background: stage.color,
+                  }"
+                ></div>
+                <span
+                  v-if="stage.isTinyNonZero"
+                  class="ns-funnel__tiny-dot"
+                  :style="{ background: stage.color }"
+                  aria-label="极小非零样本标记"
+                ></span>
+              </template>
               <div
                 v-else
                 class="ns-funnel__uncollected-bar"
@@ -103,6 +156,9 @@ const isError = computed(
             </template>
             <template v-else-if="!stage.collected">
               <span class="ns-funnel__rate-pill is-muted">尚未采集</span>
+            </template>
+            <template v-else-if="stage.hasOrderAnomaly">
+              <span class="ns-funnel__rate-pill is-anomaly">口径异常</span>
             </template>
             <template v-else-if="stage.conversionFromPrev === null">
               <span class="ns-funnel__rate-pill is-muted">转化率：不可计算</span>
@@ -145,6 +201,16 @@ const isError = computed(
   width: 100%;
 }
 
+.ns-funnel__anomaly {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid #fecdd3;
+  background: #fff1f2;
+  color: #be123c;
+  font-size: 12.5px;
+}
+
 .ns-funnel__stages {
   display: flex;
   flex-direction: column;
@@ -160,6 +226,11 @@ const isError = computed(
   border-radius: 10px;
   border: 1px solid #edf3fc;
   background: #f9fbff;
+}
+
+.ns-funnel__row.is-anomaly {
+  border-color: #fecdd3;
+  background: #fff8f8;
 }
 
 .ns-funnel__label-col {
@@ -199,6 +270,29 @@ const isError = computed(
   height: 100%;
   border-radius: 999px;
   transition: width 0.28s ease;
+}
+
+.ns-funnel__tiny-dot {
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  box-shadow: 0 0 0 2px #ffffff;
+}
+
+.ns-funnel__anomaly-bar {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: #fff1f2;
+  border: 1px dashed #fda4af;
+  color: #be123c;
+  font-size: 11.5px;
 }
 
 .ns-funnel__uncollected-bar {
@@ -243,6 +337,11 @@ const isError = computed(
 .ns-funnel__rate-pill.is-muted {
   background: #f1f5f9;
   color: #64748b;
+}
+
+.ns-funnel__rate-pill.is-anomaly {
+  background: #ffe4e6;
+  color: #be123c;
 }
 
 .ns-funnel__drop {

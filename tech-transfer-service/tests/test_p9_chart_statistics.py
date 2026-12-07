@@ -73,7 +73,7 @@ def test_ai_overview_real_requests_and_consistency(monkeypatch):
     assert res["dataStatus"] == "ok"
     assert res["dataQuality"] == "consistent"
     assert res["timezone"] == "Asia/Shanghai"
-    assert res["metricBasis"] == "request_created_date"
+    assert res["metricBasis"] == "recommendation_created_date"
     assert res["updatedAt"] is not None
     assert res["metrics"]["requestCount"] == 5
     assert res["metrics"]["completedCount"] == 4
@@ -245,6 +245,9 @@ def test_admin_ai_overview_http_backward_compatible(monkeypatch):
         assert data["windowDays"] == 90
         assert data["dataStatus"] == "unavailable"
         assert data["unavailableReason"] == "table_missing"
+        assert data["metrics"]["requestCount"] is None
+        assert data["updatedAt"] is None
+        assert data["runtime"]["executionSlotsAvailable"] is None
         assert len(data["trends"]["labels"]) == 90
     finally:
         app.dependency_overrides.pop(admin_identity, None)

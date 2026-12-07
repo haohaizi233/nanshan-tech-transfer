@@ -1,17 +1,19 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useAbortable } from '../../../api/useAbortable'
 import ChartPanel from '../../../components/charts/ChartPanel.vue'
 import FunnelChart from '../../../components/charts/FunnelChart.vue'
 import TrendChart from '../../../components/charts/TrendChart.vue'
 import { adaptFunnelData, adaptTrendData } from '../../../utils/charts/chartDataAdapter.js'
 import {
+  DEFAULT_BUSINESS_TIMEZONE,
   formatDateRange,
   formatDateTime,
   formatMs,
   formatNumber,
   formatRate,
 } from '../../../utils/charts/chartFormatters.js'
+import { formatRuntimeSnapshot } from '../../../utils/charts/runtimeFormatters.js'
 import { CHART_COLORS } from '../../../utils/charts/chartTheme.js'
 
 const { createChannel } = useAbortable({ abortOnDeactivate: true })
@@ -19,59 +21,121 @@ const overviewChannel = createChannel('ai-overview')
 const funnelChannel = createChannel('ai-funnel')
 
 const days = ref(7)
-const activeWindowDays = ref(7)
 const overview = ref(null)
 const funnel = ref(null)
-const loading = ref(false)
-const funnelLoading = ref(false)
-const errorMsg = ref('')
-const funnelErrorMsg = ref('')
-let activeLoadSeq = 0
 
-const loadOverview = async () => {
-  const targetDays = days.value
-  const loadSeq = ++activeLoadSeq
-  loading.value = true
-  funnelLoading.value = true
-  errorMsg.value = ''
-  funnelErrorMsg.value = ''
+const overviewState = reactive({
+  targetDays: 7,
+  activeDays: 7,
+  dateRange: null,
+  timezone: DEFAULT_BUSINESS_TIMEZONE,
+  loading: false,
+  hasLoaded: false,
+  error: '',
+  lastUpdatedAt: '',
+  reqSeq: 0,
+  dataQuality: 'consistent',
+})
+
+const funnelState = reactive({
+  targetDays: 7,
+  activeDays: 7,
+  dateRange: null,
+  timezone: DEFAULT_BUSINESS_TIMEZONE,
+  loading: false,
+  hasLoaded: false,
+  error: '',
+  lastUpdatedAt: '',
+  reqSeq: 0,
+  dataQuality: 'consistent',
+})
+
+const loadOverviewData = async (targetDays = days.value) => {
+  const seq = ++overviewState.reqSeq
+  overviewState.targetDays = targetDays
+  overviewState.loading = true
+  overviewState.error = ''
 
   try {
-    const [ovRes, funRes] = await Promise.all([
-      overviewChannel.runDetailed('/admin/ai/overview', { params: { days: targetDays } }),
-      funnelChannel.runDetailed('/admin/ai/funnel', { params: { days: targetDays } }),
-    ])
+    const res = await overviewChannel.runDetailed('/admin/ai/overview', { params: { days: targetDays } })
+    if (seq !== overviewState.reqSeq) return
 
-    if (loadSeq !== activeLoadSeq) return
-
-    if (ovRes.status === 'ok' && ovRes.data) {
-      overview.value = ovRes.data
-      activeWindowDays.value = Number(ovRes.data.windowDays || targetDays)
-      errorMsg.value = ovRes.data.dataStatus === 'unavailable'
-        ? (ovRes.data.unavailableReason === 'table_missing' ? '统计数据源尚未初始化' : '推荐统计查询失败')
-        : ''
-    } else if (ovRes.status === 'error' || ovRes.status === 'timeout') {
-      errorMsg.value = ovRes.error?.message || 'AI 推荐概览加载失败'
-    }
-
-    if (funRes.status === 'ok' && funRes.data) {
-      funnel.value = funRes.data
-    } else if (funRes.status === 'error' || funRes.status === 'timeout') {
-      funnelErrorMsg.value = funRes.error?.message || '转化漏斗加载失败'
+    if (res.status === 'ok' && res.data) {
+      overview.value = res.data
+      overviewState.hasLoaded = true
+      overviewState.activeDays = Number(res.data.windowDays || targetDays)
+      overviewState.dateRange = res.data.dateRange || null
+      overviewState.timezone = res.data.timezone || DEFAULT_BUSINESS_TIMEZONE
+      overviewState.dataQuality = res.data.dataQuality || 'consistent'
+      if (res.data.dataStatus === 'unavailable') {
+        overviewState.error = res.data.unavailableReason === 'table_missing'
+          ? '统计数据源尚未初始化'
+          : '推荐统计查询失败'
+      } else {
+        overviewState.error = ''
+        if (res.data.updatedAt) {
+          overviewState.lastUpdatedAt = res.data.updatedAt
+        }
+      }
+    } else if (res.status === 'error' || res.status === 'timeout') {
+      overviewState.error = res.error?.message || 'AI 推荐概览加载失败'
     }
   } finally {
-    if (loadSeq === activeLoadSeq) {
-      loading.value = false
-      funnelLoading.value = false
+    if (seq === overviewState.reqSeq) {
+      overviewState.loading = false
     }
   }
 }
 
+const loadFunnelData = async (targetDays = days.value) => {
+  const seq = ++funnelState.reqSeq
+  funnelState.targetDays = targetDays
+  funnelState.loading = true
+  funnelState.error = ''
+
+  try {
+    const res = await funnelChannel.runDetailed('/admin/ai/funnel', { params: { days: targetDays } })
+    if (seq !== funnelState.reqSeq) return
+
+    if (res.status === 'ok' && res.data) {
+      funnel.value = res.data
+      funnelState.hasLoaded = true
+      funnelState.activeDays = Number(res.data.cohortWindowDays || res.data.windowDays || targetDays)
+      funnelState.dateRange = res.data.dateRange || null
+      funnelState.timezone = res.data.timezone || DEFAULT_BUSINESS_TIMEZONE
+      funnelState.dataQuality = res.data.dataQuality || 'consistent'
+      if (res.data.dataStatus === 'unavailable' || res.data.dataStatus === 'degraded') {
+        funnelState.error = res.data.unavailableReason === 'table_missing'
+          ? '转化漏斗数据源尚未初始化'
+          : '转化漏斗统计查询失败'
+      } else {
+        funnelState.error = ''
+        if (res.data.updatedAt) {
+          funnelState.lastUpdatedAt = res.data.updatedAt
+        }
+      }
+    } else if (res.status === 'error' || res.status === 'timeout') {
+      funnelState.error = res.error?.message || '转化漏斗加载失败'
+    }
+  } finally {
+    if (seq === funnelState.reqSeq) {
+      funnelState.loading = false
+    }
+  }
+}
+
+const loadAll = () => {
+  const targetDays = days.value
+  void loadOverviewData(targetDays)
+  void loadFunnelData(targetDays)
+}
+
 watch(days, () => {
-  void loadOverview()
+  loadAll()
 })
+
 onMounted(() => {
-  void loadOverview()
+  loadAll()
 })
 
 const metrics = computed(() => overview.value?.metrics || {})
@@ -79,8 +143,8 @@ const trends = computed(
   () => overview.value?.trends || { labels: [], dates: [], requests: [], completed: [], withResults: [], failed: [] },
 )
 
-const dateRangeText = computed(() => {
-  const dr = overview.value?.dateRange
+const overviewDateRangeText = computed(() => {
+  const dr = overviewState.dateRange || overview.value?.dateRange
   if (dr?.start && dr?.end) {
     return formatDateRange(dr.start, dr.end)
   }
@@ -91,18 +155,43 @@ const dateRangeText = computed(() => {
   return ''
 })
 
-const lastUpdatedText = computed(() => formatDateTime(overview.value?.updatedAt))
+const funnelDateRangeText = computed(() => {
+  const dr = funnelState.dateRange || funnel.value?.dateRange
+  if (dr?.start && dr?.end) {
+    return formatDateRange(dr.start, dr.end)
+  }
+  return ''
+})
+
+const lastUpdatedText = computed(() => formatDateTime(
+  overviewState.lastUpdatedAt || overview.value?.updatedAt,
+  { timezone: overviewState.timezone },
+))
+
+const funnelLastUpdatedText = computed(() => formatDateTime(
+  funnelState.lastUpdatedAt || funnel.value?.updatedAt,
+  { timezone: funnelState.timezone },
+))
 
 const trendSubtitle = computed(() => {
-  const tz = overview.value?.timezone || 'Asia/Shanghai'
+  const tz = overviewState.timezone || DEFAULT_BUSINESS_TIMEZONE
   return `统计口径：按推荐请求创建日期（${tz}）统计同群体执行结果`
+})
+
+const funnelSubtitle = computed(() => {
+  const tz = funnelState.timezone || DEFAULT_BUSINESS_TIMEZONE
+  const attrDays = funnel.value?.attributionWindowDays || funnelState.activeDays
+  return `统计口径：近 ${funnelState.activeDays} 日推荐请求群体（${tz}），叠加 ${attrDays} 天闭环归因窗口`
 })
 
 const adaptedTrend = computed(() => adaptTrendData({
   labels: trends.value.labels || [],
   dates: trends.value.dates || [],
-  dataStatus: overview.value?.dataStatus || 'ok',
+  hasLoaded: overviewState.hasLoaded,
+  dataStatus: overview.value?.dataStatus || (overviewState.hasLoaded ? 'ok' : 'idle'),
+  dataQuality: overview.value?.dataQuality || 'consistent',
   unavailableReason: overview.value?.unavailableReason || '',
+  error: !overview.value ? overviewState.error : '',
   series: [
     {
       key: 'requests',
@@ -137,9 +226,18 @@ const adaptedTrend = computed(() => adaptTrendData({
   ],
 }))
 
-const adaptedFunnel = computed(() => adaptFunnelData(funnel.value))
+const adaptedFunnel = computed(() => adaptFunnelData(funnel.value, { hasLoaded: funnelState.hasLoaded }))
 
-const zeroSummaryText = computed(() => `请求量：${formatNumber(metrics.value.requestCount ?? 0)}`)
+const zeroSummaryText = computed(() => `请求量：${formatNumber(metrics.value.requestCount)}`)
+
+const coopUncollected = computed(
+  () => overviewState.hasLoaded && overview.value?.cooperationCollected === false,
+)
+
+const runtimeChips = computed(() => formatRuntimeSnapshot(overview.value?.runtime, {
+  loaded: overviewState.hasLoaded,
+  error: Boolean(overviewState.error && !overview.value),
+}))
 </script>
 
 <template>
@@ -162,22 +260,22 @@ const zeroSummaryText = computed(() => `请求量：${formatNumber(metrics.value
         <button
           type="button"
           class="primary-btn"
-          :disabled="loading"
-          @click="loadOverview"
+          :disabled="overviewState.loading && funnelState.loading"
+          @click="loadAll"
         >
-          {{ loading ? '刷新中…' : '刷新' }}
+          {{ (overviewState.loading || funnelState.loading) ? '刷新中…' : '刷新' }}
         </button>
       </div>
     </div>
 
     <div
-      v-if="errorMsg && !overview"
+      v-if="overviewState.error && !overview"
       class="error-banner"
     >
-      <span>{{ errorMsg }}</span>
+      <span>{{ overviewState.error }}</span>
       <button
         type="button"
-        @click="loadOverview"
+        @click="loadOverviewData(days)"
       >
         重试
       </button>
@@ -187,7 +285,7 @@ const zeroSummaryText = computed(() => `请求量：${formatNumber(metrics.value
       <div class="kpi-card">
         <div class="kpi-label">AI 推荐请求量</div>
         <div class="kpi-value">{{ formatNumber(metrics.requestCount) }}</div>
-        <div class="kpi-sub">近 {{ activeWindowDays }} 天持久化的 AI 请求数</div>
+        <div class="kpi-sub">近 {{ overviewState.activeDays }} 天同口径推荐请求群体</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">推荐成功率</div>
@@ -199,22 +297,24 @@ const zeroSummaryText = computed(() => `请求量：${formatNumber(metrics.value
       <div class="kpi-card">
         <div class="kpi-label">有结果请求占比</div>
         <div class="kpi-value">{{ formatRate(metrics.withResultsRate) }}</div>
-        <div class="kpi-sub">至少返回 1 条卡片 / 已完成请求</div>
+        <div class="kpi-sub">返回有效卡片 / 已完成请求</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">请求点击率</div>
         <div class="kpi-value">{{ formatRate(metrics.requestClickRate) }}</div>
-        <div class="kpi-sub">曝光点击率：{{ formatRate(metrics.impressionClickRate) }}</div>
+        <div class="kpi-sub">曝光点击率（product_event 口径）：{{ formatRate(metrics.impressionClickRate) }}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">合作对接申请率</div>
         <div
           class="kpi-value"
-          :class="{ muted: metrics.cooperationRate === null || metrics.cooperationRate === undefined }"
+          :class="{ muted: coopUncollected || metrics.cooperationRate === null || metrics.cooperationRate === undefined }"
         >
-          {{ formatRate(metrics.cooperationRate, { uncollected: metrics.cooperationRate === null || metrics.cooperationRate === undefined }) }}
+          {{ formatRate(metrics.cooperationRate, { uncollected: coopUncollected }) }}
         </div>
-        <div class="kpi-sub">需归因闭环采集（Batch C）</div>
+        <div class="kpi-sub">
+          {{ coopUncollected ? '合作归因表暂不可用' : '同群体闭环归因（严格前置曝光+点击）' }}
+        </div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">P95 响应耗时</div>
@@ -224,13 +324,13 @@ const zeroSummaryText = computed(() => `请求量：${formatNumber(metrics.value
     </section>
 
     <ChartPanel
-      :title="`近 ${activeWindowDays} 日推荐趋势`"
+      :title="`近 ${overviewState.activeDays} 日推荐趋势`"
       :subtitle="trendSubtitle"
-      :date-range-text="dateRangeText"
+      :date-range-text="overviewDateRangeText"
     >
       <template #actions>
         <span
-          v-if="overview?.dataQuality === 'inconsistent'"
+          v-if="adaptedTrend.dataQuality === 'inconsistent' || overviewState.dataQuality === 'inconsistent'"
           class="quality-badge"
         >
           数据一致性异常
@@ -239,31 +339,43 @@ const zeroSummaryText = computed(() => `请求量：${formatNumber(metrics.value
 
       <TrendChart
         :adapted="adaptedTrend"
-        :loading="loading"
-        :error="errorMsg"
-        :window-days="activeWindowDays"
-        :date-range-text="dateRangeText"
+        :loading="overviewState.loading"
+        :has-loaded="overviewState.hasLoaded"
+        :error="overviewState.error"
+        :window-days="overviewState.activeDays"
+        :date-range-text="overviewDateRangeText"
         :last-updated-text="lastUpdatedText"
         :zero-summary-text="zeroSummaryText"
         empty-title="当前统计周期暂无推荐请求"
         empty-description="系统产生真实 AI 推荐请求后，将自动展示趋势数据。"
-        @retry="loadOverview"
-        @refresh="loadOverview"
+        @retry="loadOverviewData(days)"
+        @refresh="loadOverviewData(days)"
       />
     </ChartPanel>
 
     <ChartPanel
       title="推荐转化漏斗（同口径请求群体）"
-      subtitle="按同一推荐请求群体依次追踪转化与流失，未采集阶段不折算为 0% 转化率"
-      :date-range-text="dateRangeText"
+      :subtitle="funnelSubtitle"
+      :date-range-text="funnelDateRangeText"
     >
+      <template #actions>
+        <span
+          v-if="adaptedFunnel.dataQuality === 'inconsistent' || funnelState.dataQuality === 'inconsistent'"
+          class="quality-badge"
+        >
+          漏斗口径异常
+        </span>
+      </template>
+
       <FunnelChart
         :adapted="adaptedFunnel"
-        :loading="funnelLoading"
-        :error="funnelErrorMsg"
-        :date-range-text="dateRangeText"
-        @retry="loadOverview"
-        @refresh="loadOverview"
+        :loading="funnelState.loading"
+        :has-loaded="funnelState.hasLoaded"
+        :error="funnelState.error"
+        :date-range-text="funnelDateRangeText"
+        :last-updated-text="funnelLastUpdatedText"
+        @retry="loadFunnelData(days)"
+        @refresh="loadFunnelData(days)"
       />
     </ChartPanel>
 
@@ -273,24 +385,14 @@ const zeroSummaryText = computed(() => `请求量：${formatNumber(metrics.value
       </div>
       <div class="runtime-chips">
         <span
+          v-for="chip in runtimeChips"
+          :key="chip.key"
           class="r-chip"
-          :class="overview?.runtime?.readiness?.aiChatReady ? 'ok' : 'warn'"
+          :class="chip.tone"
+          :data-runtime-key="chip.key"
         >
-          AI 对话就绪：{{ overview?.runtime?.readiness?.aiChatReady ? '是' : '未就绪' }}
+          {{ chip.label }}：{{ chip.text }}
         </span>
-        <span
-          class="r-chip"
-          :class="overview?.runtime?.agentReachable ? 'ok' : 'warn'"
-        >
-          Agent 可达：{{ overview?.runtime?.agentReachable ? '正常' : '不可达' }}
-        </span>
-        <span
-          class="r-chip"
-          :class="overview?.runtime?.chatWorkerAlive ? 'ok' : 'warn'"
-        >
-          Chat Worker：{{ overview?.runtime?.chatWorkerAlive ? '存活' : '离线' }}
-        </span>
-        <span class="r-chip">可用执行槽位：{{ overview?.runtime?.executionSlotsAvailable ?? 0 }}</span>
       </div>
     </section>
   </div>
@@ -337,6 +439,11 @@ const zeroSummaryText = computed(() => `请求量：${formatNumber(metrics.value
   font-size: 13px;
 }
 
+.primary-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
 .error-banner {
   display: flex;
   justify-content: space-between;
@@ -367,20 +474,20 @@ const zeroSummaryText = computed(() => `请求量：${formatNumber(metrics.value
 }
 
 .kpi-card {
-  padding: 16px 18px;
+  padding: 14px 16px;
   border: 1px solid #e5ebf3;
   border-radius: 10px;
   background: #ffffff;
 }
 
 .kpi-label {
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   color: #64748b;
   font-size: 13px;
 }
 
 .kpi-value {
-  margin-bottom: 6px;
+  margin-bottom: 5px;
   color: #0f172a;
   font-size: 22px;
   font-weight: 700;
@@ -442,12 +549,28 @@ const zeroSummaryText = computed(() => `请求量：${formatNumber(metrics.value
   border-radius: 8px;
   background: #f1f5f9;
   color: #334155;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
 }
 
 .r-chip.ok { background: #ecfdf5; color: #059669; }
 .r-chip.warn { background: #fffbeb; color: #d97706; }
+.r-chip.danger { background: #fff1f2; color: #be123c; }
+.r-chip.unknown { background: #f1f5f9; color: #475569; }
+.r-chip.muted { background: #f8fafc; color: #64748b; border: 1px dashed #cbd5e1; }
+
+@media (max-width: 1400px) {
+  .kpi-grid {
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .kpi-card {
+    padding: 12px 14px;
+  }
+  .kpi-value {
+    font-size: 20px;
+  }
+}
 
 @media (max-width: 1180px) {
   .kpi-grid {

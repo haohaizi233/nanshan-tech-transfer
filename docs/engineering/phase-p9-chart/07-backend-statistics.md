@@ -27,3 +27,7 @@
 | `dataQuality` | 新增 | `consistent` / `inconsistent` / `unavailable` |
 | `timezone`, `metricBasis`, `dateRange` | 新增 | 业务时区、统计口径（`request_created_date`）、起止日期 |
 | `trends.dates` | 新增 | 完整 `YYYY-MM-DD` 业务日期序列 |
+
+> [!NOTE]
+> **Phase P9-Chart-R1 勘误（2026-12-07）**：
+> `get_ai_overview()` 与 `get_ai_funnel()` 已于 R1 统一迁移至 `modules/recommendation_ops/statistics/`（优先 `ai_recommendation_fact`，兼容去重 `ai_chat_turn`），统一采用业务自然日半开区间 `[start_at_utc, end_at_utc)`、等价有效卡片谓词 `VALID_CARD_SQL_PREDICATE` 与 `completed_at` 耗时口径；缺表时 `requestCount` 已修正为 `null`。详情见 `docs/engineering/phase-p9-chart-r1/02-statistics-cohort-contract.md`。

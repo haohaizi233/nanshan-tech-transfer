@@ -22,3 +22,7 @@
 1. **本地开发 `.env` 指向远端数据库不可直连**：本次后端单元测试通过 Mock Cursor 与 TestClient 验证，未能在当前机器直连远程 PostgreSQL 执行真实 SQL 回归；需在 CI PostgreSQL 服务或可连库环境运行全量集成测试。
 2. **`RecommendationOverview.vue` 路由级 KeepAlive**：当前 `AdminLayout.vue` 的 `KEEP_ALIVE_NAMES` 尚未包含 `RecommendationOverview`，若未来将其加入 KeepAlive 缓存，需同步确认 `useChart.js` 的 `onActivated`/`onDeactivated` 行为与后台刷新策略。
 3. **合作归因阶段采集**：当前后端 `funnel` 的 `cooperation` 阶段尚未接入生产归因闭环，前端已按契约如实展示「尚未采集」。
+
+> [!NOTE]
+> **Phase P9-Chart-R1 勘误（2026-12-07）**：
+> 原遗留风险中的「尚未执行真实 PostgreSQL 集成查询」「Tooltip/实例泄漏断言不足」「双数据源口径差异」均已在 Phase P9-Chart-R1 闭环解决。更新后的剩余风险见 `docs/engineering/phase-p9-chart-r1/10-residual-risks.md`。

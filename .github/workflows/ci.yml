@@ -146,12 +146,20 @@ jobs:
           REDIS_URL: redis://127.0.0.1:6379/12
         run: pytest tests/test_p5_least_privilege_pg.py tests/test_production_observability.py --junit-xml=p5p8r1-e-junit.xml -q
 
+      - name: PostgreSQL Statistics & Cohort Gate (P9-Chart-R1)
+        working-directory: tech-transfer-service
+        env:
+          SMS_TEST_POSTGRES_DSN: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
+          REDIS_ENABLED: "true"
+          REDIS_URL: redis://127.0.0.1:6379/12
+        run: pytest tests/test_p9_chart_r1_statistics_pg.py tests/test_p9_chart_r1_cohort_consistency_pg.py tests/test_p9_chart_r1_time_window_pg.py --junit-xml=p9chart-r1-pg-junit.xml -q
+
       - name: Verify release integration tests ran without skips
         working-directory: tech-transfer-service
         run: |
           python - <<'PY'
           import xml.etree.ElementTree as ET
-          for path in ("migrations-junit.xml", "p4r3-junit.xml", "p4r4-junit.xml", "p5p8r1-sec-junit.xml", "p5p8r1-pgvec-junit.xml", "p5p8r1-p7-junit.xml", "p5p8r1-p8-junit.xml", "p5p8r1-e-junit.xml"):
+          for path in ("migrations-junit.xml", "p4r3-junit.xml", "p4r4-junit.xml", "p5p8r1-sec-junit.xml", "p5p8r1-pgvec-junit.xml", "p5p8r1-p7-junit.xml", "p5p8r1-p8-junit.xml", "p5p8r1-e-junit.xml", "p9chart-r1-pg-junit.xml"):
               cases = list(ET.parse(path).iter("testcase"))
               if not cases or any(c.find(s) is not None for c in cases for s in ("skipped", "failure", "error")):
                   raise SystemExit(f"{path}: expected an executed and passing case for every collected test")

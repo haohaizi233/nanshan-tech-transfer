@@ -25,3 +25,7 @@
 | G21 | 现有权限和 API 测试通过 | PASS | `test_phase_p4_batch_a.py`、`test_phase_p4_full.py`、`test_p9_chart_statistics.py` 19/19 通过；`OPENAPI_CHECK=PASS` |
 | G22 | 全量 CI 门禁通过 | BLOCKED | 本地环境缺少实时 PostgreSQL/Redis 测试库及 Docker daemon，未能本地跑完 GitHub Actions 全量 PG 集成流水线；前端 lint/build/99 单测及后端相关单测/ruff/OpenAPI 均已本地通过 |
 | G23 | 工程文档完整 | PASS | `docs/engineering/phase-p9-chart/` 下 `00`–`12` 共 13 份文档及 `screenshots/` 均已交付 |
+
+> [!NOTE]
+> **Phase P9-Chart-R1 勘误（2026-12-07）**：
+> 基线 `8d3da024b28987fe8c7351f427b0e272e7d2aed3`（CI #236）已 6/6 全绿通过，原文档中的 `G22 CI BLOCKED` 状态已解除；R1 收口后的最新 30 项门禁验收矩阵见 `docs/engineering/phase-p9-chart-r1/11-final-acceptance.md`。

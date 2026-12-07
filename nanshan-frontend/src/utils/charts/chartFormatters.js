@@ -16,12 +16,21 @@ export function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (ch) => HTML_ESCAPE_MAP[ch])
 }
 
+export const DEFAULT_BUSINESS_TIMEZONE = 'Asia/Shanghai'
+
 export function isValidFiniteNumber(value) {
-  if (value === null || value === undefined || value === '' || typeof value === 'boolean') {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean' || Array.isArray(value) || typeof value === 'object') {
     return false
   }
   const n = Number(value)
   return Number.isFinite(n)
+}
+
+export function isValidNonNegativeInteger(value) {
+  if (typeof value !== 'number') {
+    return false
+  }
+  return Number.isFinite(value) && Number.isSafeInteger(value) && value >= 0
 }
 
 export function formatNumber(value, { fallback = '暂无数据', uncollected = false } = {}) {
@@ -57,11 +66,65 @@ export function formatMs(value, { fallback = '暂无数据' } = {}) {
   return `${Math.round(Number(value)).toLocaleString()} ms`
 }
 
-export function formatDateTime(value, { fallback = '未检测' } = {}) {
-  if (!value) return fallback
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+const TZ_FORMATTER_CACHE = new Map()
+
+function resolveIntlFormatter(timezone) {
+  const tz = String(timezone || DEFAULT_BUSINESS_TIMEZONE).trim() || DEFAULT_BUSINESS_TIMEZONE
+  if (TZ_FORMATTER_CACHE.has(tz)) {
+    return TZ_FORMATTER_CACHE.get(tz)
+  }
+  try {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+      hourCycle: 'h23',
+    })
+    TZ_FORMATTER_CACHE.set(tz, formatter)
+    return formatter
+  } catch {
+    if (tz !== DEFAULT_BUSINESS_TIMEZONE) {
+      return resolveIntlFormatter(DEFAULT_BUSINESS_TIMEZONE)
+    }
+    return null
+  }
+}
+
+export function formatDateTime(
+  value,
+  { timezone = DEFAULT_BUSINESS_TIMEZONE, fallback = '未检测', invalidFallback = '时间不可用' } = {},
+) {
+  if (value === null || value === undefined) return fallback
   const text = String(value).trim()
   if (!text) return fallback
-  return text.replace('T', ' ').slice(0, 19)
+  if (DATE_ONLY_PATTERN.test(text)) {
+    return text
+  }
+
+  const parsed = new Date(text)
+  if (Number.isNaN(parsed.getTime())) {
+    return invalidFallback
+  }
+
+  const formatter = resolveIntlFormatter(timezone)
+  if (!formatter) {
+    return invalidFallback
+  }
+
+  const parts = {}
+  for (const part of formatter.formatToParts(parsed)) {
+    if (part.type !== 'literal') {
+      parts[part.type] = part.value
+    }
+  }
+  const hour = parts.hour === '24' ? '00' : parts.hour
+  return `${parts.year}-${parts.month}-${parts.day} ${hour}:${parts.minute}:${parts.second}`
 }
 
 export function formatDateRange(start, end) {

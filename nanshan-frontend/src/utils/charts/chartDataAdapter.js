@@ -1,10 +1,10 @@
 /**
- * 业务数据到标准化图表数据的适配器（Batch A3 / C4 / D / F）。
- * 严格区分 0、null、缺失字段与未采集状态，禁止使用 `value || 0` 掩盖异常。
+ * 业务数据到标准化图表数据的适配器（Batch C / E）。
+ * 严格区分 0、null、非法值与未采集状态，禁止使用 `Math.max(0, Number(raw))` 掩盖异常。
  */
 
 import { FUNNEL_STAGE_COLORS } from './chartTheme.js'
-import { isValidFiniteNumber } from './chartFormatters.js'
+import { isValidFiniteNumber, isValidNonNegativeInteger } from './chartFormatters.js'
 
 export const CHART_STATES = Object.freeze({
   IDLE: 'idle',
@@ -13,11 +13,12 @@ export const CHART_STATES = Object.freeze({
   EMPTY: 'empty',
   PARTIAL: 'partial',
   ERROR: 'error',
+  REFRESHING: 'refreshing',
+  STALE: 'stale',
 })
 
 /**
  * 为非负整数请求量/计数坐标轴计算科学的 Nice Scale。
- * 保证：非负整数刻度、等距间隔对应等数值间隔、不强行设最小最大值为 10。
  */
 export function computeNiceScale(rawMaxValue) {
   const safeMax = isValidFiniteNumber(rawMaxValue) && Number(rawMaxValue) > 0
@@ -55,28 +56,64 @@ export function computeNiceScale(rawMaxValue) {
   }
 }
 
+function checkTrendInvariants(normalizedSeries, len) {
+  const byKey = new Map(normalizedSeries.map((s) => [s.key, s.data]))
+  const req = byKey.get('requests')
+  const comp = byKey.get('completed')
+  const res = byKey.get('withResults')
+  const fail = byKey.get('failed')
+  if (!req || !comp || !res || !fail) return []
+
+  const issues = []
+  for (let i = 0; i < len; i += 1) {
+    const r = req[i]
+    const c = comp[i]
+    const w = res[i]
+    const f = fail[i]
+    if (r === null || c === null || w === null || f === null) continue
+    if (r < c || c < w || r < f || (c + f) > r) {
+      issues.push(`daily_invariant_day_${i}`)
+      break
+    }
+  }
+  return issues
+}
+
 /**
  * 标准化时间序列趋势数据。
- * @param {object} input
- * @param {string[]} input.labels - X 轴展示标签（如 MM-DD）
- * @param {string[]} [input.dates] - 完整业务日期（YYYY-MM-DD）
- * @param {Array<{key:string, name:string, color:string, data:Array, isPrimary?:boolean, dashed?:boolean, unit?:string}>} input.series
- * @param {string} [input.dataStatus] - 后端返回的 dataStatus: ok | empty | partial | unavailable
- * @param {string} [input.unavailableReason]
- * @param {string} [input.error]
  */
 export function adaptTrendData({
   labels = [],
   dates = [],
   series = [],
   dataStatus = 'ok',
+  dataQuality = 'consistent',
   unavailableReason = '',
   error = '',
+  hasLoaded = true,
+  valueType = 'count',
 } = {}) {
   const safeLabels = Array.isArray(labels) ? labels.map((item) => String(item ?? '')) : []
   const safeDates = Array.isArray(dates) && dates.length === safeLabels.length
     ? dates.map((item) => String(item ?? ''))
     : safeLabels
+
+  if (!hasLoaded && !error && dataStatus !== 'unavailable') {
+    return {
+      state: CHART_STATES.IDLE,
+      labels: safeLabels,
+      dates: safeDates,
+      series: [],
+      hasMissingGaps: false,
+      hasLengthMismatch: false,
+      hasInvalidValues: false,
+      invalidCount: 0,
+      dataQuality: 'consistent',
+      dataQualityIssues: [],
+      totalPoints: 0,
+      errorMessage: '',
+    }
+  }
 
   if (error || dataStatus === 'unavailable') {
     return {
@@ -86,6 +123,10 @@ export function adaptTrendData({
       series: [],
       hasMissingGaps: false,
       hasLengthMismatch: false,
+      hasInvalidValues: false,
+      invalidCount: 0,
+      dataQuality: 'unavailable',
+      dataQualityIssues: [],
       totalPoints: 0,
       errorMessage: error || (unavailableReason === 'table_missing' ? '统计数据源尚未初始化' : '趋势数据暂不可用'),
     }
@@ -94,8 +135,12 @@ export function adaptTrendData({
   const len = safeLabels.length
   let hasLengthMismatch = false
   let hasMissingGaps = false
+  let hasInvalidValues = false
+  let invalidCount = 0
   let hasAnyFinite = false
   let hasNonZero = false
+
+  const isCountMode = valueType === 'count'
 
   const normalizedSeries = (Array.isArray(series) ? series : []).map((item) => {
     const rawArr = Array.isArray(item.data) ? item.data : []
@@ -108,8 +153,14 @@ export function adaptTrendData({
 
     for (let i = 0; i < len; i += 1) {
       const raw = i < rawArr.length ? rawArr[i] : undefined
-      if (isValidFiniteNumber(raw)) {
-        const num = Math.max(0, Number(raw))
+      if (raw === null || raw === undefined) {
+        values[i] = null
+        hasMissingGaps = true
+        continue
+      }
+      const valid = isCountMode ? isValidNonNegativeInteger(raw) : (isValidFiniteNumber(raw) && Number(raw) >= 0)
+      if (valid) {
+        const num = Number(raw)
         values[i] = num
         hasAnyFinite = true
         if (num > 0) {
@@ -119,6 +170,8 @@ export function adaptTrendData({
       } else {
         values[i] = null
         hasMissingGaps = true
+        hasInvalidValues = true
+        invalidCount += 1
       }
     }
 
@@ -134,7 +187,12 @@ export function adaptTrendData({
     }
   })
 
-  if (len === 0 || dataStatus === 'empty' || (!hasNonZero && hasAnyFinite && !hasMissingGaps)) {
+  const localQualityIssues = checkTrendInvariants(normalizedSeries, len)
+  const effectiveQuality = dataQuality === 'inconsistent' || localQualityIssues.length > 0
+    ? 'inconsistent'
+    : 'consistent'
+
+  if (!hasInvalidValues && !hasMissingGaps && (dataStatus === 'empty' || (len > 0 && !hasNonZero && hasAnyFinite))) {
     return {
       state: CHART_STATES.EMPTY,
       labels: safeLabels,
@@ -142,12 +200,16 @@ export function adaptTrendData({
       series: normalizedSeries,
       hasMissingGaps,
       hasLengthMismatch,
+      hasInvalidValues,
+      invalidCount,
+      dataQuality: effectiveQuality,
+      dataQualityIssues: localQualityIssues,
       totalPoints: len,
       errorMessage: '',
     }
   }
 
-  if (!hasAnyFinite) {
+  if (len === 0 || !hasAnyFinite) {
     return {
       state: CHART_STATES.ERROR,
       labels: safeLabels,
@@ -155,12 +217,16 @@ export function adaptTrendData({
       series: normalizedSeries,
       hasMissingGaps,
       hasLengthMismatch,
+      hasInvalidValues,
+      invalidCount,
+      dataQuality: effectiveQuality,
+      dataQualityIssues: localQualityIssues,
       totalPoints: len,
-      errorMessage: '统计数据全部缺失或格式异常',
+      errorMessage: hasInvalidValues ? '统计数据存在非法数值或格式异常' : '统计数据全部缺失或格式异常',
     }
   }
 
-  const isPartial = dataStatus === 'partial' || hasMissingGaps || hasLengthMismatch
+  const isPartial = dataStatus === 'partial' || hasMissingGaps || hasLengthMismatch || hasInvalidValues
 
   return {
     state: isPartial ? CHART_STATES.PARTIAL : CHART_STATES.SUCCESS,
@@ -169,32 +235,38 @@ export function adaptTrendData({
     series: normalizedSeries,
     hasMissingGaps,
     hasLengthMismatch,
+    hasInvalidValues,
+    invalidCount,
+    dataQuality: effectiveQuality,
+    dataQualityIssues: localQualityIssues,
     totalPoints: len,
     errorMessage: '',
   }
 }
 
 /**
- * 标准化推荐转化漏斗数据（Batch F）。
- * 严格区分同口径请求群体阶段与独立事件计数（rawCounts）。
- * 分母为 0 时转化率返回 null（不可计算），未采集阶段保留 collected: false。
+ * 标准化推荐转化漏斗数据（Batch E）。
+ * 严格区分同口径请求群体阶段与独立事件计数（rawCounts），
+ * 禁止通过 Math.max/Math.min 掩盖下游大于上游的数据异常，禁止强行放大极小非零条形宽度。
  */
-export function adaptFunnelData(funnel) {
-  if (!funnel || typeof funnel !== 'object') {
+export function adaptFunnelData(funnel, { hasLoaded = true } = {}) {
+  if (!hasLoaded || !funnel || typeof funnel !== 'object') {
     return {
       state: CHART_STATES.IDLE,
       stages: [],
       rawCounts: null,
       attributionWindowDays: 7,
       cohortWindowDays: 7,
-      dataStatus: 'unavailable',
+      dataStatus: 'idle',
+      dataQuality: 'consistent',
+      hasOrderAnomaly: false,
     }
   }
 
   const dataStatus = funnel.dataStatus || 'ok'
   const rawStages = Array.isArray(funnel.stages) ? funnel.stages : []
 
-  if (dataStatus === 'unavailable' || (dataStatus === 'degraded' && rawStages.length === 0)) {
+  if (dataStatus === 'unavailable' || dataStatus === 'degraded' || rawStages.length === 0) {
     return {
       state: CHART_STATES.ERROR,
       stages: [],
@@ -202,31 +274,46 @@ export function adaptFunnelData(funnel) {
       attributionWindowDays: funnel.attributionWindowDays || 7,
       cohortWindowDays: funnel.cohortWindowDays || funnel.windowDays || 7,
       dataStatus,
+      dataQuality: funnel.dataQuality || 'unavailable',
+      hasOrderAnomaly: false,
     }
   }
 
   let baseMax = 0
   for (const st of rawStages) {
-    if (st.collected && isValidFiniteNumber(st.count)) {
-      baseMax = Math.max(baseMax, Number(st.count))
+    if (st.collected && isValidNonNegativeInteger(st.count)) {
+      baseMax = Math.max(baseMax, st.count)
     }
   }
 
   let hasUncollected = false
+  let hasInvalidStage = false
+  let hasOrderAnomaly = false
   let prevCollectedCount = null
 
   const stages = rawStages.map((st, idx) => {
     const collected = Boolean(st.collected)
     if (!collected) hasUncollected = true
-    const count = collected && isValidFiniteNumber(st.count) ? Number(st.count) : null
+    const countValid = collected && isValidNonNegativeInteger(st.count)
+    if (collected && !countValid) hasInvalidStage = true
+    const count = countValid ? st.count : null
 
     let conversionFromPrev = null
     let dropOffFromPrev = null
+    let stageOrderAnomaly = false
+
     if (idx === 0) {
       conversionFromPrev = count !== null && count > 0 ? 1 : null
-    } else if (collected && count !== null && prevCollectedCount !== null && prevCollectedCount > 0) {
-      conversionFromPrev = count / prevCollectedCount
-      dropOffFromPrev = Math.max(0, 1 - conversionFromPrev)
+    } else if (collected && count !== null && prevCollectedCount !== null) {
+      if (count > prevCollectedCount) {
+        stageOrderAnomaly = true
+        hasOrderAnomaly = true
+        conversionFromPrev = null
+        dropOffFromPrev = null
+      } else if (prevCollectedCount > 0) {
+        conversionFromPrev = count / prevCollectedCount
+        dropOffFromPrev = 1 - conversionFromPrev
+      }
     }
 
     if (collected && count !== null) {
@@ -236,14 +323,18 @@ export function adaptFunnelData(funnel) {
     }
 
     const barWidthPct = collected && count !== null && baseMax > 0
-      ? Math.max(count > 0 ? 6 : 0, Math.round((count / baseMax) * 1000) / 10)
+      ? Math.round((count / baseMax) * 1000) / 10
       : 0
+    const isTinyNonZero = collected && count !== null && count > 0 && barWidthPct < 1.5
 
     return {
       key: st.key,
       label: st.label,
       count,
       collected,
+      hasInvalidCount: collected && !countValid,
+      hasOrderAnomaly: stageOrderAnomaly,
+      isTinyNonZero,
       color: FUNNEL_STAGE_COLORS[idx % FUNNEL_STAGE_COLORS.length],
       barWidthPct,
       conversionFromPrev,
@@ -252,13 +343,15 @@ export function adaptFunnelData(funnel) {
     }
   })
 
+  const dataQuality = hasOrderAnomaly || funnel.dataQuality === 'inconsistent'
+    ? 'inconsistent'
+    : 'consistent'
+
   const isEmpty = stages.length > 0 && stages.every((s) => s.collected && s.count === 0)
   let state = CHART_STATES.SUCCESS
-  if (dataStatus === 'degraded') {
-    state = CHART_STATES.ERROR
-  } else if (isEmpty) {
+  if (isEmpty) {
     state = CHART_STATES.EMPTY
-  } else if (hasUncollected) {
+  } else if (hasUncollected || hasInvalidStage) {
     state = CHART_STATES.PARTIAL
   }
 
@@ -269,5 +362,7 @@ export function adaptFunnelData(funnel) {
     attributionWindowDays: funnel.attributionWindowDays || 7,
     cohortWindowDays: funnel.cohortWindowDays || funnel.windowDays || 7,
     dataStatus,
+    dataQuality,
+    hasOrderAnomaly,
   }
 }
