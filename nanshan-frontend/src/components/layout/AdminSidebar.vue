@@ -3,6 +3,9 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { adminPermissionContext } from '../../utils/adminAccess'
 import { filterMenuByPermissions } from '../../utils/adminPermissions'
+import AdminMenuIcon from './AdminMenuIcon.vue'
+
+const SVG_MENU_ICONS = new Set(['workbench', 'ai', 'knowledgeGraph', 'content', 'log'])
 
 const MENU_ICONS = {
   overview: 0,
@@ -56,7 +59,7 @@ const menuList = [
   {
     name: '技术经理工作台',
     path: '/admin/transfer-workbench',
-    icon: 'cooperation'
+    icon: 'workbench'
   },
   {
     name: '资本对接管理',
@@ -86,7 +89,7 @@ const menuList = [
   {
     name: '科技知识图谱',
     path: '/admin/knowledge-graph',
-    icon: 'ai'
+    icon: 'knowledgeGraph'
   },
   {
     name: '内容生态治理',
@@ -167,7 +170,19 @@ const isActive = (path) => {
         :title="collapsed ? item.name : ''"
         @click="goPage(item.path)"
       >
-        <span class="menu-icon" :style="{ '--menu-art-index': MENU_ICONS[item.icon] }" aria-hidden="true"></span>
+        <span
+          v-if="SVG_MENU_ICONS.has(item.icon)"
+          class="menu-icon menu-icon-svg"
+          aria-hidden="true"
+        >
+          <AdminMenuIcon :name="item.icon" :size="20" />
+        </span>
+        <span
+          v-else
+          class="menu-icon"
+          :style="{ '--menu-art-index': MENU_ICONS[item.icon] }"
+          aria-hidden="true"
+        ></span>
 
         <span
           v-if="!collapsed"
@@ -520,6 +535,16 @@ const isActive = (path) => {
 
 :global(.admin-layout .menu-icon) {
   background: url('../../assets/integrations/sidebar-icons.png') calc(var(--menu-art-index) * -24px) 0 / 312px 24px no-repeat;
+}
+
+:global(.admin-layout .menu-icon.menu-icon-svg) {
+  background: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: #f6f9ff;
 }
 
 :global(.admin-layout .menu-text) {

@@ -537,7 +537,7 @@ onBeforeUnmount(() => {
     <AdminPageHeading
       title="科技知识图谱"
       description="探索科技成果、技术需求与机构间的多维关联"
-      :icon="9"
+      icon="knowledgeGraph"
     >
       <div class="kg-head-actions">
         <button type="button" class="primary-btn" :disabled="loading" @click="triggerBuild">自动构建</button>

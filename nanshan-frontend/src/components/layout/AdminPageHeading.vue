@@ -1,15 +1,29 @@
 <script setup>
+import AdminMenuIcon from './AdminMenuIcon.vue'
+
 defineProps({
   title: { type: String, required: true },
   description: { type: String, default: '' },
-  icon: { type: Number, required: true },
+  icon: { type: [Number, String], required: true },
 })
 </script>
 
 <template>
   <header class="admin-page-heading">
     <div class="heading-copy">
-      <span class="heading-icon" :style="{ '--heading-icon': icon }" aria-hidden="true"></span>
+      <span
+        v-if="typeof icon === 'string'"
+        class="heading-icon heading-icon-svg"
+        aria-hidden="true"
+      >
+        <AdminMenuIcon :name="icon" :size="28" />
+      </span>
+      <span
+        v-else
+        class="heading-icon"
+        :style="{ '--heading-icon': icon }"
+        aria-hidden="true"
+      ></span>
       <div>
         <h1>{{ title }}</h1>
         <p v-if="description">{{ description }}</p>
@@ -56,6 +70,14 @@ defineProps({
   height: 30px;
   background: url('../../assets/integrations/sidebar-icons.png') calc(var(--heading-icon) * -30px) 0 / 390px 30px no-repeat;
   content: '';
+}
+
+.heading-icon.heading-icon-svg {
+  color: #ffffff;
+}
+
+.heading-icon.heading-icon-svg::before {
+  display: none;
 }
 
 .admin-page-heading h1 {
