@@ -141,3 +141,21 @@ test('P9-R2: real Vue Router concurrent async navigation keeps explicit navId tr
   assert.equal(adminNavigationState.value.committedRoute, '/admin/overview')
   assert.equal(adminNavigationState.value.navigationStatus, 'committed')
 })
+
+test('P9-R3 P1-B: adoptOrBeginNavigation only adopts once and concurrent same-path navigations get distinct navIds', () => {
+  const sidebarId1 = beginNavigation('/admin/achievements', { source: 'sidebar' })
+  const adopted1 = adoptOrBeginNavigation('/admin/achievements')
+  assert.equal(adopted1, sidebarId1, 'first beforeEach adopts sidebar-initiated pending navId')
+
+  const concurrentSamePath = adoptOrBeginNavigation('/admin/achievements')
+  assert.notEqual(concurrentSamePath, sidebarId1, 'second concurrent same-path navigation must get a new navId')
+
+  // Stale navId failure must return false and never overwrite newer committed/pending nav
+  assert.equal(failNavigation('ChunkLoadError: old', sidebarId1), false)
+  assert.equal(adminNavigationState.value.navigationId, concurrentSamePath)
+  assert.equal(adminNavigationState.value.navigationStatus, 'pending')
+
+  assert.equal(commitNavigation('/admin/achievements', concurrentSamePath), true)
+  assert.equal(failNavigation('ChunkLoadError: stale after commit', sidebarId1), false)
+  assert.equal(adminNavigationState.value.navigationStatus, 'committed')
+})

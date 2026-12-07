@@ -1,7 +1,16 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
+import { execSync, spawn } from 'node:child_process'
 import { chromium } from '@playwright/test'
+
+function readCommitSha() {
+  try {
+    return execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim()
+  } catch {
+    return 'unknown'
+  }
+}
 
 const args = process.argv.slice(2)
 const getArg = (flag, fallback) => {
@@ -343,12 +352,16 @@ async function getHeapSnapshot(cdp) {
   const natMap = Object.fromEntries(natural.metrics.map((m) => [m.name, m.value]))
   await cdp.send('HeapProfiler.enable').catch(() => {})
   await cdp.send('HeapProfiler.collectGarbage').catch(() => {})
+  await new Promise((r) => setTimeout(r, 100))
+  await cdp.send('HeapProfiler.collectGarbage').catch(() => {})
   const forced = await cdp.send('Performance.getMetrics')
   const forcedMap = Object.fromEntries(forced.metrics.map((m) => [m.name, m.value]))
+  const domCounters = await cdp.send('Memory.getDOMCounters').catch(() => ({}))
   return {
     naturalHeapMB: Number(((natMap.JSHeapUsedSize || 0) / 1048576).toFixed(2)),
     forcedGcHeapMB: Number(((forcedMap.JSHeapUsedSize || 0) / 1048576).toFixed(2)),
-    domNodes: forcedMap.Nodes || natMap.Nodes || 0,
+    domNodes: domCounters.nodes || forcedMap.Nodes || natMap.Nodes || 0,
+    jsEventListeners: domCounters.jsEventListeners || forcedMap.JSEventListeners || 0,
   }
 }
 
@@ -435,6 +448,7 @@ async function main() {
           prevGraphRenders,
           { timeout: (cpuRate > 1 || mode === 'kg-scale') ? 90000 : 30000 }
         )
+        await page.locator('.kg-zoom-dock button[title="放大"]').click().catch(() => {})
       } else if (dataSelector) {
         await page.waitForSelector(dataSelector, { timeout: 15000 })
       }
@@ -581,6 +595,15 @@ async function main() {
       }
     }
 
+    const envMeta = {
+      commitSha: readCommitSha(),
+      browserVersion: browser.version(),
+      operatingSystem: `${os.platform()} ${os.release()} (${os.arch()})`,
+      cpuModel: os.cpus()?.[0]?.model || 'unknown',
+      totalMemGB: Number((os.totalmem() / (1024 ** 3)).toFixed(2)),
+      nodeVersion: process.version,
+    }
+    output = { ...envMeta, ...output }
     const json = JSON.stringify(output, null, 2)
     if (outputPath) {
       fs.mkdirSync(path.dirname(outputPath), { recursive: true })

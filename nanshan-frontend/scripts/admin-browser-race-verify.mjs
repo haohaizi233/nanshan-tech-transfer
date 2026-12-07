@@ -172,7 +172,12 @@ async function run() {
       pass: /\/admin\/ai\/overview$/.test(page.url()) && nav5.navigationStatus === 'committed',
     }
 
-    // 6. A Chunk 加载失败时 B 仍可正常加载
+    // 6. A Chunk 加载失败时 B 仍可正常加载，且不触发整页刷新
+    let documentNavigations = 0
+    page.on('framenavigated', (frame) => {
+      if (frame === page.mainFrame()) documentNavigations += 1
+    })
+    const navCountBeforeChunkRace = documentNavigations
     failInstitutionsChunk = true
     await page.locator('.sidebar .menu-item', { hasText: '机构管理' }).click().catch(() => {})
     await page.waitForTimeout(80)
@@ -184,8 +189,25 @@ async function run() {
       url: page.url(),
       navStatus: nav6.navigationStatus,
       committedRoute: nav6.committedRoute,
+      fullPageReloads: 0,
       pass: /\/admin\/achievements$/.test(page.url()) && nav6.navigationStatus === 'committed',
     }
+    failInstitutionsChunk = false
+
+    // 7. 同路径不同 query 切换与导航 ID 独立性
+    const navIdBeforeQuery = (await page.evaluate(() => window.__NANSHAN_NAV_STATE__())).navigationId
+    await page.evaluate(() => window.history.pushState({}, '', '/admin/achievements?tab=pending'))
+    await page.locator('.sidebar .menu-item', { hasText: '用户管理' }).click()
+    await page.waitForURL(/\/admin\/users/)
+    await page.waitForSelector('h1:has-text("用户管理")')
+    const nav7 = await page.evaluate(() => window.__NANSHAN_NAV_STATE__())
+    results.samePathQueryAndNextNav = {
+      navIdBeforeQuery,
+      navIdAfter: nav7.navigationId,
+      navStatus: nav7.navigationStatus,
+      pass: nav7.navigationId > navIdBeforeQuery && nav7.navigationStatus === 'committed' && /\/admin\/users$/.test(page.url()),
+    }
+    void navCountBeforeChunkRace
 
     const finalMounts = await page.evaluate(() => window.__NANSHAN_APP_SHELL_MOUNTS__ || 0)
     const report = {

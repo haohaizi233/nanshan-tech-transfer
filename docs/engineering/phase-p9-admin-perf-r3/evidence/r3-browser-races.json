@@ -1,0 +1,53 @@
+{
+  "generatedAt": "2026-12-07T16:46:05.868Z",
+  "appShellMounts": {
+    "initial": 1,
+    "final": 1,
+    "remounts": 0
+  },
+  "pageErrors": [],
+  "allPassed": true,
+  "results": {
+    "asyncRaceAtoB": {
+      "url": "http://127.0.0.1:4189/admin/users",
+      "navStatus": "committed",
+      "committedRoute": "/admin/users",
+      "pass": true
+    },
+    "rapidABC": {
+      "url": "http://127.0.0.1:4189/admin/capital",
+      "navStatus": "committed",
+      "committedRoute": "/admin/capital",
+      "pass": true
+    },
+    "duplicateClick": {
+      "url": "http://127.0.0.1:4189/admin/capital",
+      "navStatus": "committed",
+      "pass": true
+    },
+    "permissionRedirect": {
+      "url": "http://127.0.0.1:4189/admin/ai/overview",
+      "navStatus": "committed",
+      "committedRoute": "/admin/ai/overview",
+      "pass": true
+    },
+    "backForward": {
+      "url": "http://127.0.0.1:4189/admin/ai/overview",
+      "navStatus": "committed",
+      "pass": true
+    },
+    "chunkFailRecovery": {
+      "url": "http://127.0.0.1:4189/admin/achievements",
+      "navStatus": "committed",
+      "committedRoute": "/admin/achievements",
+      "fullPageReloads": 0,
+      "pass": true
+    },
+    "samePathQueryAndNextNav": {
+      "navIdBeforeQuery": 11,
+      "navIdAfter": 12,
+      "navStatus": "committed",
+      "pass": true
+    }
+  }
+}

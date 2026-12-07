@@ -25,6 +25,7 @@ export function beginNavigation(targetPath, { source = 'router' } = {}) {
     navigationStatus: 'pending',
     navigationError: '',
     source,
+    adopted: source === 'router',
   }
   markNavStart(id, targetPath)
   return id
@@ -33,7 +34,8 @@ export function beginNavigation(targetPath, { source = 'router' } = {}) {
 /**
  * 统一导航所有权：
  * 如果用户交互（如 AdminSidebar）刚为同一目标（或父级模块如 /admin/ai -> /admin/ai/overview）
- * 创建了 pending 导航编号，router.beforeEach 直接复用该编号，不再产生第二个导航编号。
+ * 创建了尚未被 router 认领的 pending 导航编号，router.beforeEach 仅认领一次并标记 adopted=true；
+ * 并发同路径或不同 query 导航永远分配新的独立 navigationId。
  */
 export function adoptOrBeginNavigation(targetPath) {
   const cur = adminNavigationState.value
@@ -41,15 +43,16 @@ export function adoptOrBeginNavigation(targetPath) {
   const pendingNorm = normalizePath(cur.pendingRoute)
   if (
     cur.navigationStatus === 'pending' &&
+    !cur.adopted &&
+    cur.source !== 'router' &&
     cur.navigationId > 0 &&
     pendingNorm &&
     (pendingNorm === targetNorm || targetNorm.startsWith(`${pendingNorm}/`) || pendingNorm.startsWith(`${targetNorm}/`))
   ) {
-    if (pendingNorm !== targetNorm) {
-      adminNavigationState.value = {
-        ...cur,
-        pendingRoute: String(targetPath || ''),
-      }
+    adminNavigationState.value = {
+      ...cur,
+      pendingRoute: String(targetPath || ''),
+      adopted: true,
     }
     return cur.navigationId
   }

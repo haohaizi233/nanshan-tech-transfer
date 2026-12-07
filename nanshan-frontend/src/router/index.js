@@ -442,7 +442,11 @@ router.onError((error, to) => {
     pendingRedirectNav = null
   }
   const msg = String(error?.message || '')
-  failNavigation(msg || '页面加载失败', navId)
+  const isCurrent = navId != null && failNavigation(msg || '页面加载失败', navId)
+  if (!isCurrent) {
+    // 过期/被取代的导航 chunk 错误严禁触发整页刷新或错误提示
+    return
+  }
   const isChunkError = /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk [\w-]+ failed|ChunkLoadError/i.test(msg)
   if (!isChunkError) return
   try {
