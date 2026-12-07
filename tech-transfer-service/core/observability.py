@@ -89,6 +89,7 @@ class MetricsRegistry:
         self._ai_stage_count: dict[str, int] = defaultdict(int)
         self._ai_degraded = 0
         self._ai_empty_results = 0
+        self._legacy_query_access_token_used = 0
 
     def enter_request(self) -> None:
         with self._lock:
@@ -117,6 +118,10 @@ class MetricsRegistry:
         safe_status = sanitize_metric_label("status", status)
         with self._lock:
             self._worker_tasks[(safe_worker, safe_status)] += 1
+
+    def record_legacy_query_access_token(self) -> None:
+        with self._lock:
+            self._legacy_query_access_token_used += 1
 
     def record_ai_stage(
         self, stage: str, duration_seconds: float, *, degraded: bool = False, empty: bool = False
@@ -195,6 +200,9 @@ class MetricsRegistry:
                     "# HELP nanshan_ai_empty_results_total Total empty AI retrieval responses.",
                     "# TYPE nanshan_ai_empty_results_total counter",
                     f"nanshan_ai_empty_results_total {self._ai_empty_results}",
+                    "# HELP nanshan_legacy_query_access_token_used_total Total file requests using deprecated query access_token.",
+                    "# TYPE nanshan_legacy_query_access_token_used_total counter",
+                    f"nanshan_legacy_query_access_token_used_total {self._legacy_query_access_token_used}",
                 ]
             )
         return "\n".join(lines) + "\n"

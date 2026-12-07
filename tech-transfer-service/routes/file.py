@@ -8,6 +8,8 @@ Source: extracted from app.py inline code (Phase A)
 走全局统一异常处理器，不再输出 {"code":1,"msg":...} 并行格式。
 """
 
+import re
+
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import FileResponse
 
@@ -16,6 +18,7 @@ from core import middleware as _middleware
 from core.errors import TT_FILE_40001, TT_FILE_40401, TT_FILE_50201, BizError
 from core.file_token import generate_file_token, verify_file_token
 from core.middleware import identity, identity_from_access_token, optional_identity
+from core.observability import metrics
 from core.response import success
 from modules.file.service import (
     FileProxyError,
@@ -115,9 +118,16 @@ def _can_review_import_media(actor_id: int | None) -> bool:
         return cur.fetchone() is not None
 
 
+def _sanitize_download_filename(name: str | None) -> str:
+    raw = str(name or "file")
+    cleaned = re.sub(r'[\x00-\x1f\x7f"\\;]+', "_", raw).strip()
+    return (cleaned[:180] or "file")
+
+
 @router.get("/api/tech-transfer/v1/files/{file_id}", summary="读取已授权上传文件")
 def get_uploaded(request: Request, file_id: int, variant: str = "", user: dict = Depends(optional_identity)):
     actor = user
+    used_legacy_query_token = False
     if actor.get("userId") is None:
         # L3: 优先校验短时效 file_token（HMAC 签名，5 分钟过期，不进日志）
         file_token = request.query_params.get("file_token") or ""
@@ -130,12 +140,14 @@ def get_uploaded(request: Request, file_id: int, variant: str = "", user: dict =
             if raw_query_tok:
                 import logging
 
+                metrics.record_legacy_query_access_token()
                 logging.getLogger("nanshan.deprecation").warning(
                     "legacy query access_token used on path=%s", request.url.path
                 )
             queried = identity_from_access_token(raw_query_tok)
             if queried:
                 actor = queried
+                used_legacy_query_token = True
     actor_id = actor.get("userId")
     can_review_import_media = _can_review_import_media(actor_id)
     path, mime, name = get_uploaded_file(
@@ -152,10 +164,17 @@ def get_uploaded(request: Request, file_id: int, variant: str = "", user: dict =
             path, mime = get_uploaded_thumbnail(path, mime, file_id, card_preview=True)
         else:
             path, mime = get_uploaded_thumbnail(path, mime, file_id)
-    response = FileResponse(path, media_type=mime, filename=name, content_disposition_type="inline")
+    response = FileResponse(
+        path,
+        media_type=mime,
+        filename=_sanitize_download_filename(name),
+        content_disposition_type="inline",
+    )
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
+    if used_legacy_query_token:
+        response.headers["Deprecation"] = "true"
     return response
 
 
@@ -166,10 +185,10 @@ def delete_uploaded(file_id: int, user: dict = Depends(identity)):
 
 
 @router.post("/api/tech-transfer/v1/files/{file_id}/token", summary="生成短时效文件访问 token（L3）")
-def create_file_token(file_id: int, user: dict = Depends(identity)):
+def create_file_token(file_id: int, purpose: str = "download", user: dict = Depends(identity)):
     """生成 5 分钟有效的 HMAC 签名 token，用于 <image> 等无法设置请求头的场景。
     签发前必须验证当前用户对该文件的读取权限，避免为未授权文件签发凭据。"""
     can_review = _can_review_import_media(user["userId"])
     get_uploaded_file(file_id, user["userId"], can_review_import_media=can_review)
-    token = generate_file_token(user["userId"], file_id, ttl_seconds=300)
+    token = generate_file_token(user["userId"], file_id, ttl_seconds=300, purpose=purpose)
     return success({"fileToken": token, "expiresIn": 300}, "ok")

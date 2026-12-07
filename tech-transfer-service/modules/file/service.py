@@ -418,7 +418,17 @@ def _proxy_lock(fid: str) -> threading.Lock:
 
 def _is_forbidden_ip(ip_str: str) -> bool:
     ip = ipaddress.ip_address(ip_str)
-    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (
+        not ip.is_global
+        or ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
 
 
 def _allowed_proxy_hosts(source_url: str) -> set[str]:
@@ -472,10 +482,14 @@ def _validate_proxy_url(
             )
         except OSError:
             raise FileProxyError(502, "代理目标域名解析失败") from None
+        if not infos:
+            raise FileProxyError(502, "代理目标域名无可用解析地址")
         for info in infos:
             addr = info[4][0].split("%", 1)[0]
             if _is_forbidden_ip(addr):
                 raise FileProxyError(502, "禁止代理内网或回环地址")
+        if parsed.port is not None and parsed.port not in (80, 443):
+            raise FileProxyError(400, "代理目标端口不在允许范围内")
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
