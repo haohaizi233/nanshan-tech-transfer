@@ -241,21 +241,26 @@ class TestAdminDashboardFixed:
         assert isinstance(result, dict)
         assert result["days"] == 30
 
-    @patch("modules.admin.service.dashboard_summary")
-    def test_notification_summary_platform(self, mock_ds):
-        mock_ds.return_value = {
-            "pendingAchievements": 2,
-            "pendingDemands": 1,
-            "pendingCooperations": 0,
-            "pendingOrganizationApplications": 0,
-            "pendingOrganizationAdminApplications": 0,
-            "pendingMembershipApplications": 1,
+    @patch("modules.admin.service.get_cursor")
+    def test_notification_summary_platform(self, mock_gc):
+        cur = mock_gc.return_value.__enter__.return_value
+        cur.fetchone.return_value = {
+            "pending_achievements": 2,
+            "pending_demands": 1,
+            "pending_cooperations": 0,
+            "pending_organization_applications": 0,
+            "pending_organization_admin_applications": 0,
+            "pending_membership_applications": 1,
         }
         from modules.admin.service import notification_summary
 
         result = notification_summary({"isPlatformAdmin": True})
-        assert result["total"] == 4
-        assert "categories" in result
+        assert result == {
+            "total": 4,
+            "categories": {"review": 3, "cooperation": 0, "organization": 0, "membership": 1},
+            "reviewBreakdown": {"achievement": 2, "demand": 1},
+        }
+        cur.execute.assert_called_once()
 
     @patch("modules.admin.service._coop_org_visibility_sql", return_value=("1=1", []))
     @patch("modules.admin.service._sql_in", return_value=("1=1", [1]))
