@@ -1,65 +1,303 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { api } from '../../api/client'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import AdminPageHeading from '../../components/layout/AdminPageHeading.vue'
+import GraphCanvas from '../../components/knowledge-graph/GraphCanvas.vue'
+import GraphToolbar from '../../components/knowledge-graph/GraphToolbar.vue'
+import GraphLegend from '../../components/knowledge-graph/GraphLegend.vue'
+import GraphEntityPanel from '../../components/knowledge-graph/GraphEntityPanel.vue'
+import GraphEdgePanel from '../../components/knowledge-graph/GraphEdgePanel.vue'
+import GraphPathPanel from '../../components/knowledge-graph/GraphPathPanel.vue'
+import GraphRelationReview from '../../components/knowledge-graph/GraphRelationReview.vue'
+import GraphIndustryAnalysis from '../../components/knowledge-graph/GraphIndustryAnalysis.vue'
+import {
+  buildKgFromDb,
+  fetchIndustryIntelligence,
+  fetchKgEdges,
+  fetchKgEntityDetail,
+  fetchKgNeighbors,
+  fetchKgStats,
+  fetchKgSubgraph,
+  findKgPaths,
+  reviewKgEdge,
+  revokeKgEdge,
+  searchKgEntities,
+} from '../../api/knowledgeGraph'
+import { adaptSubgraphToG6, mergeSubgraphs } from '../../utils/knowledge-graph/graphAdapter'
+import { getRelationLabel } from '../../utils/knowledge-graph/graphConstants'
+
+const activeTab = ref('explore')
+const rightTab = ref('detail')
+const sideCollapsed = ref(false)
+const isFullscreen = ref(false)
 
 const entityType = ref('achievement')
 const entityId = ref('')
 const hops = ref(2)
 const searchKeyword = ref('')
 const searchResults = ref([])
+const relationFilter = ref('')
+const layoutType = ref('force')
+
 const loading = ref(false)
+const detailLoading = ref(false)
+const pathLoading = ref(false)
 const errorMsg = ref('')
 const noticeMsg = ref('')
 const buildStats = ref(null)
+const graphStats = ref(null)
+
 const subgraph = ref(null)
-const intelligence = ref(null)
-const domainFilter = ref('')
+const selectedNodeId = ref(null)
+const selectedEdgeId = ref(null)
+const selectedEntityDetail = ref(null)
+const hiddenNodeIds = ref(new Set())
+const highlightNodeIds = ref(new Set())
+const highlightEdgeIds = ref(new Set())
+
+const pathStart = ref(null)
+const pathEnd = ref(null)
+const pathMode = ref('bfs')
+const pathMaxHops = ref(3)
+const pathResult = ref(null)
+
 const edges = ref([])
 const edgeStatusFilter = ref('pending')
+const intelligence = ref(null)
+const intelligenceDays = ref(90)
 
-const SOURCE_LABELS = {
-  confirmed_fact: '已核验事实',
-  rule_inferred: '规则推断',
-  ai_suggested: 'AI 建议（待核验）',
-}
+const canvasRef = ref(null)
+const workspaceRef = ref(null)
 
-const filteredDomains = computed(() => {
-  const list = intelligence.value?.domains || []
-  const kw = domainFilter.value.trim().toLowerCase()
-  if (!kw) return list
-  return list.filter(item => String(item.domain || '').toLowerCase().includes(kw))
+let subgraphAbort = null
+let detailAbort = null
+let searchTimer = null
+
+const focusNodeId = computed(() => {
+  if (subgraph.value?.root) return subgraph.value.root
+  if (entityType.value && entityId.value) return `${entityType.value}:${entityId.value}`
+  return null
 })
 
-async function searchEntities() {
+const relationOptions = computed(() => {
+  const seen = new Set()
+  const opts = []
+  for (const e of subgraph.value?.edges || []) {
+    if (!e.relationType || seen.has(e.relationType)) continue
+    seen.add(e.relationType)
+    opts.push({ value: e.relationType, label: getRelationLabel(e.relationType, e.relationLabel) })
+  }
+  return opts
+})
+
+const adaptedGraphData = computed(() =>
+  adaptSubgraphToG6(subgraph.value, {
+    focusNodeId: focusNodeId.value,
+    selectedNodeId: selectedNodeId.value,
+    selectedEdgeId: selectedEdgeId.value,
+    highlightNodeIds: highlightNodeIds.value,
+    highlightEdgeIds: highlightEdgeIds.value,
+    hiddenNodeIds: hiddenNodeIds.value,
+    relationFilter: relationFilter.value,
+  }),
+)
+
+const selectedNode = computed(
+  () => (subgraph.value?.nodes || []).find((n) => n.id === selectedNodeId.value) || null,
+)
+
+const selectedEdge = computed(
+  () => (subgraph.value?.edges || []).find((e) => e.id === selectedEdgeId.value) || null,
+)
+
+function clearAlerts() {
   errorMsg.value = ''
-  loading.value = true
+  noticeMsg.value = ''
+}
+
+async function runEntitySearch() {
+  clearAlerts()
   try {
-    const res = await api('/admin/knowledge-graph/entities/search', {
-      params: { entityType: entityType.value, keyword: searchKeyword.value.trim(), limit: 15 },
+    const res = await searchKgEntities({
+      entityType: entityType.value,
+      keyword: searchKeyword.value.trim(),
+      limit: 15,
     })
     searchResults.value = res?.list || []
   } catch (err) {
     errorMsg.value = err?.message || '实体搜索失败'
+  }
+}
+
+function handleSearchKeywordUpdate(val) {
+  searchKeyword.value = val
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    if (searchKeyword.value.trim().length >= 1) runEntitySearch()
+    else searchResults.value = []
+  }, 260)
+}
+
+async function pickEntity(item) {
+  searchResults.value = []
+  entityType.value = item.entityType
+  entityId.value = String(item.entityId)
+  activeTab.value = 'explore'
+  await querySubgraph()
+}
+
+async function querySubgraph() {
+  clearAlerts()
+  if (!entityId.value) return
+  if (subgraphAbort) subgraphAbort.abort()
+  subgraphAbort = new AbortController()
+  loading.value = true
+  hiddenNodeIds.value = new Set()
+  highlightNodeIds.value = new Set()
+  highlightEdgeIds.value = new Set()
+  try {
+    const res = await fetchKgSubgraph(
+      {
+        entityType: entityType.value,
+        entityId: Number(entityId.value),
+        hops: hops.value,
+      },
+      { signal: subgraphAbort.signal },
+    )
+    subgraph.value = res || null
+    const rootId = res?.root || `${entityType.value}:${entityId.value}`
+    selectedNodeId.value = rootId
+    selectedEdgeId.value = null
+    await loadNodeDetail(rootId)
+  } catch (err) {
+    if (err?.name !== 'AbortError') {
+      errorMsg.value = err?.message || '查询知识图谱失败'
+    }
   } finally {
     loading.value = false
   }
 }
 
-function pickEntity(item) {
-  entityType.value = item.entityType
-  entityId.value = String(item.entityId)
-  querySubgraph()
+async function loadNodeDetail(nodeId) {
+  const [et, eid] = String(nodeId || '').split(':')
+  if (!et || !eid) return
+  if (detailAbort) detailAbort.abort()
+  detailAbort = new AbortController()
+  detailLoading.value = true
+  try {
+    const res = await fetchKgEntityDetail(et, Number(eid), { signal: detailAbort.signal })
+    selectedEntityDetail.value = res || null
+  } catch (err) {
+    if (err?.name !== 'AbortError') {
+      selectedEntityDetail.value = null
+    }
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+async function handleNodeClick(nodeId) {
+  selectedNodeId.value = nodeId
+  selectedEdgeId.value = null
+  rightTab.value = 'detail'
+  if (sideCollapsed.value) sideCollapsed.value = false
+  await loadNodeDetail(nodeId)
+}
+
+async function handleNodeDblClick(nodeId) {
+  const [et, eid] = String(nodeId || '').split(':')
+  if (!et || !eid) return
+  loading.value = true
+  try {
+    const extra = await fetchKgNeighbors({ entityType: et, entityId: Number(eid), limit: 25 })
+    subgraph.value = mergeSubgraphs(subgraph.value, extra)
+    noticeMsg.value = `已增量展开 ${et}#${eid} 的一跳关联`
+  } catch (err) {
+    errorMsg.value = err?.message || '增量展开失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+function handleEdgeClick(edgeId) {
+  selectedEdgeId.value = edgeId
+  selectedNodeId.value = null
+  rightTab.value = 'detail'
+  if (sideCollapsed.value) sideCollapsed.value = false
+}
+
+function handleContextAction({ action, nodeId }) {
+  const node = (subgraph.value?.nodes || []).find((n) => n.id === nodeId)
+  if (!node) return
+  if (action === 'detail') {
+    handleNodeClick(nodeId)
+  } else if (action === 'center') {
+    entityType.value = node.entityType
+    entityId.value = String(node.entityId)
+    querySubgraph()
+  } else if (action === 'expand') {
+    handleNodeDblClick(nodeId)
+  } else if (action === 'pathStart') {
+    pathStart.value = node
+    rightTab.value = 'path'
+    sideCollapsed.value = false
+  } else if (action === 'pathEnd') {
+    pathEnd.value = node
+    rightTab.value = 'path'
+    sideCollapsed.value = false
+  } else if (action === 'hide') {
+    const next = new Set(hiddenNodeIds.value)
+    next.add(nodeId)
+    hiddenNodeIds.value = next
+  }
+}
+
+async function runShortestPath() {
+  if (!pathStart.value || !pathEnd.value) return
+  clearAlerts()
+  pathLoading.value = true
+  try {
+    const res = await findKgPaths({
+      srcType: pathStart.value.entityType,
+      srcId: Number(pathStart.value.entityId),
+      dstType: pathEnd.value.entityType,
+      dstId: Number(pathEnd.value.entityId),
+      maxHops: pathMaxHops.value,
+      mode: pathMode.value,
+    })
+    pathResult.value = res || null
+    if (res?.found && res.paths?.length) {
+      applyPathHighlight(res.paths[0])
+    } else {
+      highlightNodeIds.value = new Set()
+      highlightEdgeIds.value = new Set()
+    }
+  } catch (err) {
+    errorMsg.value = err?.message || '最短路径分析失败'
+  } finally {
+    pathLoading.value = false
+  }
+}
+
+function applyPathHighlight(path) {
+  highlightNodeIds.value = new Set(path.nodeIds || [])
+  highlightEdgeIds.value = new Set(path.edgeIds || [])
+}
+
+function clearPathHighlight() {
+  pathResult.value = null
+  highlightNodeIds.value = new Set()
+  highlightEdgeIds.value = new Set()
 }
 
 async function triggerBuild() {
-  errorMsg.value = ''
-  noticeMsg.value = ''
+  clearAlerts()
   loading.value = true
   try {
-    const res = await api('/admin/knowledge-graph/build', { method: 'POST' })
+    const res = await buildKgFromDb()
     buildStats.value = res || null
     noticeMsg.value = '知识图谱已同步构建'
-    await loadEdges()
+    await Promise.all([loadEdges(), loadStats()])
+    if (entityId.value) await querySubgraph()
   } catch (err) {
     errorMsg.value = err?.message || '知识图谱构建失败'
   } finally {
@@ -67,232 +305,446 @@ async function triggerBuild() {
   }
 }
 
-async function querySubgraph() {
-  errorMsg.value = ''
-  if (!entityId.value) {
-    errorMsg.value = '请输入节点 ID'
-    return
-  }
-  loading.value = true
-  try {
-    const res = await api('/admin/knowledge-graph/subgraph', {
-      params: {
-        entityType: entityType.value,
-        entityId: Number(entityId.value),
-        hops: hops.value,
-      },
-    })
-    subgraph.value = res || null
-  } catch (err) {
-    errorMsg.value = err?.message || '查询知识图谱失败'
-  } finally {
-    loading.value = false
-  }
-}
-
 async function loadEdges() {
-  errorMsg.value = ''
   try {
-    const res = await api('/admin/knowledge-graph/edges', {
-      params: edgeStatusFilter.value ? { reviewStatus: edgeStatusFilter.value } : undefined,
-    })
+    const res = await fetchKgEdges(edgeStatusFilter.value ? { reviewStatus: edgeStatusFilter.value } : undefined)
     edges.value = res?.list || []
   } catch (err) {
     errorMsg.value = err?.message || '加载关系边失败'
   }
 }
 
-async function reviewEdge(edgeId, decision) {
-  errorMsg.value = ''
-  noticeMsg.value = ''
+async function handleReviewEdge(edgeId, decision) {
+  clearAlerts()
   try {
-    await api(`/admin/knowledge-graph/edges/${edgeId}/review`, {
-      method: 'POST',
-      body: { decision },
-    })
+    await reviewKgEdge(edgeId, decision)
     noticeMsg.value = `关系边 #${edgeId} 已${decision === 'approved' ? '通过' : '驳回'}`
-    await loadEdges()
+    await Promise.all([loadEdges(), loadStats()])
+    if (entityId.value) await querySubgraph()
   } catch (err) {
     errorMsg.value = err?.message || '审核关系边失败'
   }
 }
 
-async function revokeEdge(edgeId) {
-  errorMsg.value = ''
-  noticeMsg.value = ''
+async function handleRevokeEdge(edgeId) {
+  clearAlerts()
   try {
-    await api(`/admin/knowledge-graph/edges/${edgeId}/revoke`, { method: 'POST' })
+    await revokeKgEdge(edgeId)
     noticeMsg.value = `关系边 #${edgeId} 已撤销`
-    await loadEdges()
+    await Promise.all([loadEdges(), loadStats()])
+    if (entityId.value) await querySubgraph()
   } catch (err) {
     errorMsg.value = err?.message || '撤销关系边失败'
   }
 }
 
 async function loadIntelligence() {
-  errorMsg.value = ''
-  loading.value = true
   try {
-    const res = await api('/admin/knowledge-graph/industry-intelligence')
+    const res = await fetchIndustryIntelligence({ days: intelligenceDays.value })
     intelligence.value = res || null
   } catch (err) {
     errorMsg.value = err?.message || '加载产业情报失败'
-  } finally {
-    loading.value = false
   }
 }
 
-onMounted(() => {
-  loadEdges()
-  loadIntelligence()
+async function loadStats() {
+  try {
+    graphStats.value = await fetchKgStats()
+  } catch {
+    graphStats.value = null
+  }
+}
+
+async function bootstrapInitialEntity() {
+  try {
+    const res = await searchKgEntities({ entityType: 'achievement', keyword: '', limit: 5 })
+    const first = (res?.list || []).find((item) => item.status === 'published') || (res?.list || [])[0]
+    if (first) {
+      entityType.value = first.entityType
+      entityId.value = String(first.entityId)
+      await querySubgraph()
+    }
+  } catch {
+    // Keep clean empty state if search fails
+  }
+}
+
+function resetCanvas() {
+  hiddenNodeIds.value = new Set()
+  highlightNodeIds.value = new Set()
+  highlightEdgeIds.value = new Set()
+  relationFilter.value = ''
+  canvasRef.value?.fitView()
+}
+
+function toggleFullscreen() {
+  const el = workspaceRef.value
+  if (!el) return
+  if (!document.fullscreenElement) {
+    el.requestFullscreen?.().then(() => {
+      isFullscreen.value = true
+    }).catch(() => {})
+  } else {
+    document.exitFullscreen?.().then(() => {
+      isFullscreen.value = false
+    }).catch(() => {})
+  }
+}
+
+onMounted(async () => {
+  await Promise.all([loadEdges(), loadIntelligence(), loadStats(), bootstrapInitialEntity()])
+})
+
+onBeforeUnmount(() => {
+  if (subgraphAbort) subgraphAbort.abort()
+  if (detailAbort) detailAbort.abort()
+  if (searchTimer) clearTimeout(searchTimer)
 })
 </script>
 
 <template>
   <div class="kg-page">
-    <section class="kg-card">
-      <div class="kg-head">
-        <h2>科技知识图谱与多跳关系查询</h2>
-        <button type="button" :disabled="loading" @click="triggerBuild">自动构建 / 同步图谱</button>
+    <!-- 第一层：统一页面标题卡片 -->
+    <AdminPageHeading
+      title="科技知识图谱"
+      description="探索科技成果、技术需求与机构间的多维关联"
+      :icon="9"
+    >
+      <div class="kg-head-actions">
+        <button type="button" class="primary-btn" :disabled="loading" @click="triggerBuild">自动构建</button>
+        <button type="button" class="default-btn" :disabled="loading" @click="querySubgraph">同步图谱</button>
       </div>
+    </AdminPageHeading>
 
-      <p v-if="buildStats" class="kg-hint">
-        本次同步：新增/更新边 {{ buildStats.upsertedEdges }} 条，机构别名 {{ buildStats.upsertedAliases }} 条，清理失效边 {{ buildStats.cleanedEdges }} 条
-      </p>
-
-      <div class="kg-controls">
-        <select v-model="entityType">
-          <option value="achievement">成果</option>
-          <option value="demand">需求</option>
-          <option value="institution">机构</option>
-          <option value="inventor">发明人</option>
-          <option value="technology">技术主题</option>
-        </select>
-        <input v-model="searchKeyword" placeholder="按名称搜索实体" />
-        <button type="button" :disabled="loading" @click="searchEntities">搜索实体</button>
-        <input v-model="entityId" type="number" min="1" placeholder="输入实体 ID" />
-        <select v-model.number="hops">
-          <option :value="1">1 跳</option>
-          <option :value="2">2 跳</option>
-          <option :value="3">3 跳</option>
-        </select>
-        <button type="button" :disabled="loading" @click="querySubgraph">查询子图</button>
-        <button type="button" :disabled="loading" @click="loadIntelligence">刷新产业情报</button>
+    <!-- 第二层：业务模块 Tabs -->
+    <div class="kg-tabs-bar">
+      <nav class="kg-tabs" aria-label="知识图谱模块">
+        <button type="button" :class="{ active: activeTab === 'explore' }" @click="activeTab = 'explore'">图谱探索</button>
+        <button type="button" :class="{ active: activeTab === 'governance' }" @click="activeTab = 'governance'">关系治理</button>
+        <button type="button" :class="{ active: activeTab === 'intelligence' }" @click="activeTab = 'intelligence'">产业供需分析</button>
+      </nav>
+      <div v-if="graphStats" class="kg-stats-pills">
+        <span>已生效边 {{ graphStats.approvedEdges }}</span>
+        <span>待审核 AI 边 {{ graphStats.pendingEdges }}</span>
+        <span>公开成果 {{ graphStats.publishedAchievements }} / 需求 {{ graphStats.publishedDemands }}</span>
       </div>
+    </div>
 
-      <div v-if="searchResults.length" class="kg-search-list">
-        <button
-          v-for="item in searchResults"
-          :key="`${item.entityType}-${item.entityId}`"
-          type="button"
-          class="kg-chip"
-          @click="pickEntity(item)"
-        >
-          {{ item.entityType }}#{{ item.entityId }} {{ item.label }}
-        </button>
-      </div>
+    <p v-if="buildStats" class="kg-banner info">
+      本次同步：新增/更新边 {{ buildStats.upsertedEdges }} 条，机构别名 {{ buildStats.upsertedAliases }} 条，清理失效边 {{ buildStats.cleanedEdges }} 条
+    </p>
+    <p v-if="errorMsg" class="kg-banner error">{{ errorMsg }}</p>
+    <p v-if="noticeMsg" class="kg-banner success">{{ noticeMsg }}</p>
 
-      <p v-if="errorMsg" class="kg-error">{{ errorMsg }}</p>
-      <p v-if="noticeMsg" class="kg-notice">{{ noticeMsg }}</p>
+    <!-- 第三层：图谱探索主工作区（75% 画布 + 25% 侧栏） -->
+    <div v-show="activeTab === 'explore'" ref="workspaceRef" :class="['kg-workspace', { collapsed: sideCollapsed }]">
+      <section class="panel kg-main-card">
+        <GraphToolbar
+          :entity-type="entityType"
+          :search-keyword="searchKeyword"
+          :search-results="searchResults"
+          :hops="hops"
+          :relation-filter="relationFilter"
+          :relation-options="relationOptions"
+          :layout-type="layoutType"
+          :loading="loading"
+          :is-fullscreen="isFullscreen"
+          @update:entity-type="entityType = $event"
+          @update:search-keyword="handleSearchKeywordUpdate"
+          @update:hops="(v) => { hops = v; querySubgraph() }"
+          @update:relation-filter="relationFilter = $event"
+          @search="runEntitySearch"
+          @pick-entity="pickEntity"
+          @switch-layout="layoutType = $event"
+          @reset="resetCanvas"
+          @toggle-fullscreen="toggleFullscreen"
+        />
 
-      <div v-if="subgraph" class="kg-result">
-        <p>节点数：{{ subgraph.nodes?.length || 0 }}，关系边数：{{ subgraph.edges?.length || 0 }}</p>
-        <ul v-if="subgraph.edges?.length">
-          <li v-for="(edge, idx) in subgraph.edges" :key="idx">
-            {{ edge.srcType }}#{{ edge.srcId }} —[{{ edge.relationType }}]→ {{ edge.dstType }}#{{ edge.dstId }}
-            <span class="kg-badge">{{ SOURCE_LABELS[edge.relationSource] || edge.relationSource }}</span>
-          </li>
-        </ul>
-      </div>
-    </section>
+        <GraphCanvas
+          ref="canvasRef"
+          :graph-data="adaptedGraphData"
+          :focus-node-id="focusNodeId"
+          :loading="loading"
+          :has-error="Boolean(errorMsg && !subgraph)"
+          :error-msg="errorMsg"
+          :layout-type="layoutType"
+          @node-click="handleNodeClick"
+          @node-dbl-click="handleNodeDblClick"
+          @edge-click="handleEdgeClick"
+          @search-default="runEntitySearch"
+          @build-graph="triggerBuild"
+          @switch-layout="layoutType = $event"
+          @context-action="handleContextAction"
+        />
 
-    <section class="kg-card">
-      <div class="kg-head">
-        <h3>关系边治理与 AI 建议审核</h3>
-        <div class="kg-controls">
-          <select v-model="edgeStatusFilter" @change="loadEdges">
-            <option value="">全部状态</option>
-            <option value="pending">待审核（AI建议）</option>
-            <option value="approved">已生效</option>
-            <option value="rejected">已驳回/撤销</option>
-          </select>
-          <button type="button" @click="loadEdges">刷新</button>
+        <!-- 第四层：图谱图例与运行信息 -->
+        <GraphLegend
+          :node-count="adaptedGraphData.nodes.length"
+          :edge-count="adaptedGraphData.edges.length"
+          :truncated="Boolean(subgraph?.truncated)"
+        />
+      </section>
+
+      <aside v-if="!sideCollapsed" class="panel kg-side-card">
+        <header class="kg-side-head">
+          <div class="kg-side-tabs">
+            <button type="button" :class="{ active: rightTab === 'detail' }" @click="rightTab = 'detail'">节点详情</button>
+            <button type="button" :class="{ active: rightTab === 'path' }" @click="rightTab = 'path'">路径分析</button>
+          </div>
+          <button type="button" class="kg-collapse-btn" title="收起侧栏" @click="sideCollapsed = true">×</button>
+        </header>
+
+        <div class="kg-side-scroll">
+          <template v-if="rightTab === 'detail'">
+            <GraphEdgePanel
+              v-if="selectedEdge"
+              :edge="selectedEdge"
+              @review-edge="handleReviewEdge"
+              @revoke-edge="handleRevokeEdge"
+            />
+            <GraphEntityPanel
+              v-else
+              :entity="selectedNode"
+              :detail="selectedEntityDetail"
+              :loading="detailLoading"
+              @expand-neighbors="(n) => handleNodeDblClick(n.id)"
+              @focus-center="(n) => { entityType = n.entityType; entityId = String(n.entityId); querySubgraph() }"
+              @set-path-start="(n) => { pathStart = n; rightTab = 'path' }"
+              @set-path-end="(n) => { pathEnd = n; rightTab = 'path' }"
+            />
+          </template>
+          <GraphPathPanel
+            v-else-if="rightTab === 'path'"
+            :path-start="pathStart"
+            :path-end="pathEnd"
+            :mode="pathMode"
+            :max-hops="pathMaxHops"
+            :path-result="pathResult"
+            :loading="pathLoading"
+            @update:mode="pathMode = $event"
+            @update:max-hops="pathMaxHops = $event"
+            @run-path="runShortestPath"
+            @clear-path="clearPathHighlight"
+            @highlight-path="applyPathHighlight"
+          />
         </div>
-      </div>
-      <table v-if="edges.length" class="kg-table">
-        <thead>
-          <tr>
-            <th>ID</th>
-            <th>关系三元组</th>
-            <th>来源</th>
-            <th>置信度</th>
-            <th>状态</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="e in edges" :key="e.id">
-            <td>#{{ e.id }}</td>
-            <td>{{ e.srcType }}#{{ e.srcId }} —[{{ e.relationType }}]→ {{ e.dstType }}#{{ e.dstId }}</td>
-            <td>{{ SOURCE_LABELS[e.relationSource] || e.relationSource }}</td>
-            <td>{{ e.confidence }}</td>
-            <td>{{ e.reviewStatus }}</td>
-            <td class="kg-actions">
-              <button v-if="e.reviewStatus === 'pending'" type="button" @click="reviewEdge(e.id, 'approved')">通过</button>
-              <button v-if="e.reviewStatus === 'pending'" type="button" @click="reviewEdge(e.id, 'rejected')">驳回</button>
-              <button v-if="e.reviewStatus === 'approved'" type="button" @click="revokeEdge(e.id)">撤销</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <p v-else class="kg-hint">当前筛选下暂无图谱关系边</p>
-    </section>
+      </aside>
 
-    <section v-if="intelligence" class="kg-card">
-      <div class="kg-head">
-        <h3>产业供需缺口分析</h3>
-        <input v-model="domainFilter" placeholder="按领域名称过滤" />
-      </div>
-      <p class="kg-disclaimer">
-        口径：{{ intelligence.disclaimer?.coverageScope }}（{{ intelligence.disclaimer?.period }}）—
-        {{ intelligence.disclaimer?.definition }}（{{ intelligence.disclaimer?.freshnessNote }}）
-      </p>
-      <table class="kg-table">
-        <thead>
-          <tr>
-            <th>领域</th>
-            <th>成果数</th>
-            <th>需求数</th>
-            <th>供需缺口指数</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in filteredDomains" :key="row.domain">
-            <td>{{ row.domain }}</td>
-            <td>{{ row.achievementCount }}</td>
-            <td>{{ row.demandCount }}</td>
-            <td>{{ row.gapIndex }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
+      <button
+        v-else
+        type="button"
+        class="default-btn kg-expand-side-btn"
+        @click="sideCollapsed = false"
+      >
+        展开详情
+      </button>
+    </div>
+
+    <GraphRelationReview
+      v-if="activeTab === 'governance'"
+      :edges="edges"
+      :status-filter="edgeStatusFilter"
+      :loading="loading"
+      @update:status-filter="(v) => { edgeStatusFilter = v; loadEdges() }"
+      @refresh="loadEdges"
+      @review-edge="handleReviewEdge"
+      @revoke-edge="handleRevokeEdge"
+      @inspect-entity="pickEntity"
+    />
+
+    <GraphIndustryAnalysis
+      v-if="activeTab === 'intelligence'"
+      :intelligence="intelligence"
+      :days="intelligenceDays"
+      :loading="loading"
+      @update:days="(v) => { intelligenceDays = v; loadIntelligence() }"
+      @refresh="loadIntelligence"
+      @explore-domain="(d) => { entityType = 'technology'; searchKeyword = d; activeTab = 'explore'; runEntitySearch() }"
+    />
   </div>
 </template>
 
 <style scoped>
-.kg-page { display: flex; flex-direction: column; gap: 16px; }
-.kg-card { background: #fff; border-radius: 8px; padding: 16px; border: 1px solid #e5e7eb; }
-.kg-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
-.kg-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.kg-controls input, .kg-controls select, .kg-head input { padding: 6px 10px; border: 1px solid #d1d5db; border-radius: 6px; }
-.kg-controls button, .kg-head button, .kg-actions button { padding: 6px 12px; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; cursor: pointer; }
-.kg-search-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.kg-chip { padding: 4px 10px; border-radius: 999px; border: 1px solid #bfdbfe; background: #eff6ff; color: #1d4ed8; cursor: pointer; font-size: 12px; }
-.kg-badge { margin-left: 8px; padding: 2px 6px; border-radius: 4px; background: #f1f5f9; font-size: 12px; }
-.kg-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
-.kg-table th, .kg-table td { border-bottom: 1px solid #e5e7eb; padding: 8px 10px; text-align: left; }
-.kg-actions { display: flex; gap: 6px; }
-.kg-error { color: #b91c1c; margin-top: 8px; }
-.kg-notice { color: #047857; margin-top: 8px; }
-.kg-hint, .kg-disclaimer { color: #64748b; font-size: 13px; margin: 6px 0; }
+.kg-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.kg-head-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.kg-head-actions button {
+  padding: 9px 16px;
+  font-size: 13px;
+}
+
+.kg-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kg-tabs {
+  display: inline-flex;
+  gap: 6px;
+  padding: 5px;
+  border: 1px solid var(--admin-border);
+  border-radius: 14px;
+  background: var(--admin-surface);
+  box-shadow: var(--admin-shadow);
+}
+
+.kg-tabs button {
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--admin-muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kg-tabs button.active {
+  background: var(--admin-primary);
+  color: #fff;
+  box-shadow: 0 4px 10px #1868e738;
+}
+
+.kg-stats-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--admin-muted);
+}
+
+.kg-stats-pills span {
+  padding: 5px 10px;
+  border: 1px solid var(--admin-border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.kg-banner {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.kg-banner.info {
+  background: #eff6ff;
+  color: #1e40af;
+}
+
+.kg-banner.error {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.kg-banner.success {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.kg-workspace {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 14px;
+  align-items: stretch;
+}
+
+.kg-workspace.collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.kg-main-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--admin-border);
+}
+
+.kg-side-card {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 220px);
+  overflow: hidden;
+  border: 1px solid var(--admin-border);
+}
+
+.kg-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--admin-border);
+}
+
+.kg-side-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.kg-side-tabs button {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--admin-muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kg-side-tabs button.active {
+  background: #e8f1ff;
+  color: #0868f5;
+}
+
+.kg-collapse-btn {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--admin-muted);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.kg-collapse-btn:hover {
+  background: #eef5ff;
+}
+
+.kg-side-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+}
+
+.kg-expand-side-btn {
+  position: absolute;
+  top: 62px;
+  right: 14px;
+  z-index: 20;
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+@media (max-width: 1180px) {
+  .kg-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kg-side-card {
+    max-height: none;
+  }
+}
 </style>
