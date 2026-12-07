@@ -121,7 +121,7 @@ def _can_review_import_media(actor_id: int | None) -> bool:
 def _sanitize_download_filename(name: str | None) -> str:
     raw = str(name or "file")
     cleaned = re.sub(r'[\x00-\x1f\x7f"\\;]+', "_", raw).strip()
-    return (cleaned[:180] or "file")
+    return cleaned[:180] or "file"
 
 
 @router.get("/api/tech-transfer/v1/files/{file_id}", summary="读取已授权上传文件")

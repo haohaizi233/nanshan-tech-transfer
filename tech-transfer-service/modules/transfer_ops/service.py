@@ -375,10 +375,7 @@ def compute_bidirectional_matches(
         raise bad_request("source_type 必须为 achievement 或 demand")
 
     source_owner = source_item.get("owner_user_id")
-    src_fields = [
-        str(source_item.get(k) or "")
-        for k in ("title", "tech_intro", "description", "region")
-    ]
+    src_fields = [str(source_item.get(k) or "") for k in ("title", "tech_intro", "description", "region")]
     for list_key in ("application_fields", "innovation_points", "coop_mode"):
         val = source_item.get(list_key)
         if isinstance(val, (list, tuple)):
@@ -398,10 +395,7 @@ def compute_bidirectional_matches(
         if not budget_ok:
             continue
 
-        cand_fields = [
-            str(cand.get(k) or "")
-            for k in ("title", "tech_intro", "description", "region")
-        ]
+        cand_fields = [str(cand.get(k) or "") for k in ("title", "tech_intro", "description", "region")]
         for list_key in ("application_fields", "innovation_points", "coop_mode"):
             val = cand.get(list_key)
             if isinstance(val, (list, tuple)):

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from core.observability import MetricsRegistry
-from tools.generate_sbom import build_sbom
+from tools.generate_sbom import build_sbom, build_workspace_inventory
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -31,12 +31,15 @@ def test_g02_prometheus_emits_cross_process_worker_queue_tasks():
 
 
 def test_g03_sbom_generator_covers_all_four_packages():
-    sbom = build_sbom()
-    assert set(sbom["packages"].keys()) == {
+    inv = build_workspace_inventory()
+    assert set(inv["packages"].keys()) == {
         "tech-transfer-service",
         "nanshan-ai-agent",
         "nanshan-frontend",
         "nanshan-miniapp",
     }
-    assert len(sbom["packages"]["tech-transfer-service"]["dependencies"]) > 0
-    assert len(sbom["packages"]["nanshan-ai-agent"]["dependencies"]) > 0
+    assert len(inv["packages"]["tech-transfer-service"]["dependencies"]) > 0
+    assert len(inv["packages"]["nanshan-ai-agent"]["dependencies"]) > 0
+    sbom = build_sbom([REPO_ROOT / "tech-transfer-service" / "requirements.lock.txt"])
+    assert sbom["bomFormat"] == "CycloneDX"
+    assert len(sbom["components"]) > 0

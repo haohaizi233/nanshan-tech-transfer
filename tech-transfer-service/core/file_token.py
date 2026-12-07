@@ -36,7 +36,7 @@ def generate_file_token(
     purpose: str = "download",
 ) -> str:
     """生成短时效、绑定 file_id 与 purpose 的文件访问 token（上限 900 秒，默认 300 秒）。"""
-    ttl = max(1, min(int(ttl_seconds), 900))
+    ttl = max(0, min(int(ttl_seconds), 900))
     expires = int(time.time()) + ttl
     norm_purpose = _normalize_purpose(purpose)
     payload = f"v2:{user_id}:{file_id}:{norm_purpose}:{expires}"
