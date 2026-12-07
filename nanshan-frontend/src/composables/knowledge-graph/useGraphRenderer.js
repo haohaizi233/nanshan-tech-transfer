@@ -48,29 +48,36 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
   const isReady = ref(false)
 
   function applyZoomLod() {
-    if (!graph) return
-    const data = graph.getData?.() || {}
-    const nodes = data.nodes || []
-    const edges = data.edges || []
-    const zoom = typeof graph.getZoom === 'function' ? Number(graph.getZoom() || 1) : 1
-    const compact = zoom < 0.65 && nodes.length > 30
-    if (compact === lastLodCompact) return
-    lastLodCompact = compact
-    const nextNodes = nodes.map((n) => ({
-      id: n.id,
-      style: {
-        labelOpacity: compact && n.id !== lastCenterId ? 0 : 1,
-      },
-    }))
-    const nextEdges = edges.map((e) => ({
-      id: e.id,
-      style: {
-        labelOpacity: compact ? 0 : 0.92,
-      },
-    }))
-    if (nextNodes.length || nextEdges.length) {
-      graph.updateData?.({ nodes: nextNodes, edges: nextEdges })
-      graph.draw?.()
+    // aftertransform 可能在 graph.destroy() 期间触发：G6 内部 canvas 已拆除，
+    // 此时调用 getZoom/updateData 会抛错。LOD 仅属视觉优化，失败必须静默返回，
+    // 避免产生 unhandledrejection 打断页面运行。
+    if (!graph || !isReady.value || graph.destroyed) return
+    try {
+      const data = graph.getData?.() || {}
+      const nodes = data.nodes || []
+      const edges = data.edges || []
+      const zoom = typeof graph.getZoom === 'function' ? Number(graph.getZoom() || 1) : 1
+      const compact = zoom < 0.65 && nodes.length > 30
+      if (compact === lastLodCompact) return
+      lastLodCompact = compact
+      const nextNodes = nodes.map((n) => ({
+        id: n.id,
+        style: {
+          labelOpacity: compact && n.id !== lastCenterId ? 0 : 1,
+        },
+      }))
+      const nextEdges = edges.map((e) => ({
+        id: e.id,
+        style: {
+          labelOpacity: compact ? 0 : 0.92,
+        },
+      }))
+      if (nextNodes.length || nextEdges.length) {
+        graph.updateData?.({ nodes: nextNodes, edges: nextEdges })
+        graph.draw?.()
+      }
+    } catch {
+      // 忽略销毁竞态或 G6 内部状态异常，LOD 不影响图谱主流程。
     }
   }
 
@@ -170,20 +177,30 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
     if (!g) return
     lastCenterId = centerId
     lastLodCompact = null
-    g.setData(data || { nodes: [], edges: [] })
-    if (relayout) {
-      g.setLayout(buildLayoutConfig(currentLayout.value, centerId))
+    try {
+      g.setData(data || { nodes: [], edges: [] })
+      if (relayout) {
+        g.setLayout(buildLayoutConfig(currentLayout.value, centerId))
+      }
+      await g.render()
+      if (!isReady.value || graph !== g) return
+      applyZoomLod()
+    } catch {
+      // 组件卸载或布局重排期间 G6 实例可能已销毁，忽略此类竞态异常。
     }
-    await g.render()
-    applyZoomLod()
   }
 
   async function switchLayout(layoutType, centerId = null) {
     currentLayout.value = layoutType
     if (!graph) return
-    graph.setLayout(buildLayoutConfig(layoutType, centerId))
-    await graph.layout()
-    await graph.fitView()
+    const g = graph
+    try {
+      g.setLayout(buildLayoutConfig(layoutType, centerId))
+      await g.layout()
+      await g.fitView()
+    } catch {
+      // 同上：销毁竞态下忽略 G6 异常。
+    }
   }
 
   function zoomIn() {
