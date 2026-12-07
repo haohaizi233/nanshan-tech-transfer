@@ -1,0 +1,49 @@
+{
+  "generatedAt": "2026-12-07T15:57:49.307Z",
+  "mode": "memory-kg",
+  "appShellMounts": 1,
+  "consoleErrors": [],
+  "pageErrors": [],
+  "checkpoints": [
+    {
+      "cycles": 0,
+      "naturalHeapMB": 11.94,
+      "forcedGcHeapMB": 10.88,
+      "domNodes": 1175,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0
+    },
+    {
+      "cycles": 10,
+      "naturalHeapMB": 22.66,
+      "forcedGcHeapMB": 13.66,
+      "domNodes": 4195,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0
+    },
+    {
+      "cycles": 30,
+      "naturalHeapMB": 44.35,
+      "forcedGcHeapMB": 16.44,
+      "domNodes": 10235,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0
+    },
+    {
+      "cycles": 60,
+      "naturalHeapMB": 27.56,
+      "forcedGcHeapMB": 19.67,
+      "domNodes": 19295,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0
+    },
+    {
+      "cycles": 100,
+      "naturalHeapMB": 38.67,
+      "forcedGcHeapMB": 24.76,
+      "domNodes": 31375,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0
+    }
+  ]
+}

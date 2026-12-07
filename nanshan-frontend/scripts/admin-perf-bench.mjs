@@ -273,14 +273,18 @@ async function measureStep(page, cdp, tracker, fn) {
 
   const mAfter = await cdp.send('Performance.getMetrics')
   const mapAfter = Object.fromEntries(mAfter.metrics.map((m) => [m.name, m.value]))
-  const lt = await page.evaluate(() => (window.__perfLongTasks || []).length)
+  const ltInfo = await page.evaluate(() => {
+    const arr = window.__perfLongTasks || []
+    return { count: arr.length, max: arr.length ? Number(Math.max(...arr).toFixed(2)) : 0 }
+  })
 
   return {
     elapsed,
     split: split || {},
     permCalls: tracker.permissionCalls - beforePerm,
     totalCalls: tracker.totalCalls - beforeTotal,
-    longTasks: lt,
+    longTasks: ltInfo.count,
+    maxBlockingMs: ltInfo.max,
     layoutCount: Math.max(0, (mapAfter.LayoutCount || 0) - (mapBefore.LayoutCount || 0)),
     layoutDurationMs: Number((((mapAfter.LayoutDuration || 0) - (mapBefore.LayoutDuration || 0)) * 1000).toFixed(2)),
     recalcStyleMs: Number((((mapAfter.RecalcStyleDuration || 0) - (mapBefore.RecalcStyleDuration || 0)) * 1000).toFixed(2)),
@@ -291,10 +295,12 @@ async function runScenario(page, cdp, tracker, name, fn, count) {
   const durations = []
   const feedbackTimes = []
   const commitTimes = []
+  const shellReadyTimes = []
   const dataReadyTimes = []
   const permCalls = []
   const totalCalls = []
   const longTasks = []
+  const maxBlocking = []
   const layoutCounts = []
   const layoutDurations = []
   const recalcDurations = []
@@ -304,10 +310,12 @@ async function runScenario(page, cdp, tracker, name, fn, count) {
     durations.push(r.elapsed)
     if (r.split.visualFeedbackMs != null) feedbackTimes.push(r.split.visualFeedbackMs)
     if (r.split.routeCommitMs != null) commitTimes.push(r.split.routeCommitMs)
+    if (r.split.shellReadyMs != null) shellReadyTimes.push(r.split.shellReadyMs)
     if (r.split.dataReadyMs != null) dataReadyTimes.push(r.split.dataReadyMs)
     permCalls.push(r.permCalls)
     totalCalls.push(r.totalCalls)
     longTasks.push(r.longTasks)
+    maxBlocking.push(r.maxBlockingMs)
     layoutCounts.push(r.layoutCount)
     layoutDurations.push(r.layoutDurationMs)
     recalcDurations.push(r.recalcStyleMs)
@@ -318,10 +326,12 @@ async function runScenario(page, cdp, tracker, name, fn, count) {
     durationMs: summarize(durations),
     visualFeedbackMs: summarize(feedbackTimes),
     routeCommitMs: summarize(commitTimes),
+    shellReadyMs: summarize(shellReadyTimes),
     dataReadyMs: summarize(dataReadyTimes),
     permissionCalls: summarize(permCalls),
     totalApiCalls: summarize(totalCalls),
     longTasks: summarize(longTasks),
+    maxBlockingMs: summarize(maxBlocking),
     layoutCount: summarize(layoutCounts),
     layoutDurationMs: summarize(layoutDurations),
     recalcStyleMs: summarize(recalcDurations),
@@ -373,6 +383,15 @@ async function main() {
     })
 
     const page = await context.newPage()
+    const consoleErrors = []
+    const pageErrors = []
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text())
+    })
+    page.on('pageerror', (err) => {
+      pageErrors.push(err?.message || String(err))
+    })
+
     const cdp = await context.newCDPSession(page)
     await cdp.send('Performance.enable')
     if (cpuRate > 1) {
@@ -380,22 +399,48 @@ async function main() {
     }
 
     const coldT0 = performance.now()
-    await page.goto(`${BASE_URL}/admin/overview`, { waitUntil: 'domcontentloaded' })
+    await page.goto(`${BASE_URL}/admin/overview?perf=1`, { waitUntil: 'domcontentloaded' })
     await page.waitForSelector('h1:has-text("数据概览")', { timeout: 15000 })
     const coldMs = Number((performance.now() - coldT0).toFixed(2))
     const initialSnap = await getHeapSnapshot(cdp)
 
     const clickNav = async (label, headingSelector, urlRegex, dataSelector, t0) => {
+      const prevGraphRenders = await page.evaluate(() => window.__NANSHAN_PERF__?.getSnapshot?.().counters?.graphRenders || 0)
       const btn = page.locator('.sidebar .menu-item', { hasText: label })
       await btn.click()
+      // 真实测量点击到视觉反馈（pending 或 active 类出现）
+      await page.waitForFunction(
+        (txt) => {
+          const items = Array.from(document.querySelectorAll('.sidebar .menu-item'))
+          const target = items.find((el) => el.textContent?.includes(txt))
+          return Boolean(target && (target.classList.contains('pending') || target.classList.contains('active')))
+        },
+        label,
+        { timeout: 5000 }
+      )
       const visualFeedbackMs = Number((performance.now() - t0).toFixed(2))
       if (urlRegex) await page.waitForURL(urlRegex, { timeout: 15000 })
       const routeCommitMs = Number((performance.now() - t0).toFixed(2))
       await page.waitForSelector(headingSelector, { timeout: 15000 })
-      if (dataSelector) await page.waitForSelector(dataSelector, { timeout: 15000 })
+      const shellReadyMs = Number((performance.now() - t0).toFixed(2))
+      if (dataSelector === '.kg-g6-container canvas') {
+        await page.waitForSelector(dataSelector, { timeout: 15000 })
+        await page.waitForFunction(
+          (prev) => {
+            const cur = window.__NANSHAN_PERF__?.getSnapshot?.().counters?.graphRenders || 0
+            const c = document.querySelector('.kg-g6-container canvas')
+            const rect = c?.getBoundingClientRect()
+            return cur > prev && Boolean(rect && rect.width > 100 && rect.height > 100)
+          },
+          prevGraphRenders,
+          { timeout: (cpuRate > 1 || mode === 'kg-scale') ? 90000 : 30000 }
+        )
+      } else if (dataSelector) {
+        await page.waitForSelector(dataSelector, { timeout: 15000 })
+      }
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
       const dataReadyMs = Number((performance.now() - t0).toFixed(2))
-      return { visualFeedbackMs, routeCommitMs, dataReadyMs }
+      return { visualFeedbackMs, routeCommitMs, shellReadyMs, dataReadyMs }
     }
 
     let output = {}
@@ -417,6 +462,32 @@ async function main() {
         kgResults.push({ nodes, edges, ...split, interactiveMs })
       }
       output = { generatedAt: new Date().toISOString(), mode, config: { apiLatencyMs, cpuRate }, scales: kgResults }
+    } else if (mode === 'memory-kg') {
+      // 预热一次知识图谱后，按 0 / 10 / 30 / 60 / 100 次进入-交互-退出循环采样
+      await clickNav('科技知识图谱', 'h1:has-text("科技知识图谱")', /\/admin\/knowledge-graph/, '.kg-g6-container canvas', performance.now())
+      await clickNav('成果管理', 'h1:has-text("成果管理")', /\/admin\/achievements/, 'table tbody tr', performance.now())
+
+      const checkpoints = []
+      const targets = [0, 10, 30, 60, 100]
+      let completed = 0
+      for (const target of targets) {
+        while (completed < target) {
+          await clickNav('科技知识图谱', 'h1:has-text("科技知识图谱")', /\/admin\/knowledge-graph/, '.kg-g6-container canvas', performance.now())
+          await page.locator('.kg-zoom-dock button[title="放大"]').click().catch(() => {})
+          await clickNav('成果管理', 'h1:has-text("成果管理")', /\/admin\/achievements/, 'table tbody tr', performance.now())
+          completed += 1
+        }
+        const snap = await getHeapSnapshot(cdp)
+        const perfCounters = await page.evaluate(() => window.__NANSHAN_PERF__?.getSnapshot?.().counters || {})
+        checkpoints.push({
+          cycles: target,
+          ...snap,
+          activeGraphInstances: perfCounters.activeGraphInstances ?? 0,
+          pendingGraphRafs: perfCounters.pendingGraphRafs ?? 0,
+        })
+      }
+      const appShellMounts = await page.evaluate(() => window.__NANSHAN_APP_SHELL_MOUNTS__ || 0)
+      output = { generatedAt: new Date().toISOString(), mode, appShellMounts, consoleErrors, pageErrors, checkpoints }
     } else if (mode === 'memory') {
       const checkpoints = []
       const cycleRoutes = [
@@ -483,6 +554,10 @@ async function main() {
       }, Math.min(iterations, 20)))
 
       const finalSnap = await getHeapSnapshot(cdp)
+      const runtimeMeta = await page.evaluate(() => ({
+        appShellMounts: window.__NANSHAN_APP_SHELL_MOUNTS__ || 0,
+        counters: window.__NANSHAN_PERF__?.getSnapshot?.().counters || {},
+      }))
       output = {
         generatedAt: new Date().toISOString(),
         mode,
@@ -494,6 +569,11 @@ async function main() {
         finalHeapMB: finalSnap.naturalHeapMB,
         initialForcedGcHeapMB: initialSnap.forcedGcHeapMB,
         finalForcedGcHeapMB: finalSnap.forcedGcHeapMB,
+        appShellMounts: runtimeMeta.appShellMounts,
+        activeGraphInstances: runtimeMeta.counters.activeGraphInstances ?? 0,
+        pendingGraphRafs: runtimeMeta.counters.pendingGraphRafs ?? 0,
+        consoleErrors,
+        pageErrors,
         apiCountsTotal: tracker.totalCalls,
         permissionCallsTotal: tracker.permissionCalls,
         unmatchedPaths: tracker.unmatchedPaths,
