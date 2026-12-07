@@ -347,6 +347,9 @@ const router = createRouter({
   routes
 })
 
+const routeNavIds = new WeakMap()
+let pendingRedirectNav = null
+
 router.beforeEach(async (to) => {
   const isAdminPath = to.path === '/admin' || to.path.startsWith('/admin/')
   if (!isAdminPath) {
@@ -360,7 +363,16 @@ router.beforeEach(async (to) => {
     return { path: '/login', query: { redirect: to.fullPath } }
   }
 
-  const navId = adoptOrBeginNavigation(to.path)
+  let navId
+  if (pendingRedirectNav && pendingRedirectNav.path === to.path) {
+    navId = pendingRedirectNav.navId
+    pendingRedirectNav = null
+  } else {
+    pendingRedirectNav = null
+    navId = adoptOrBeginNavigation(to.path)
+  }
+  routeNavIds.set(to, navId)
+
   const context = await ensureAdminAccess()
   if (context.loadState === PERMISSION_STATES.EXPIRED) {
     failNavigation('登录已过期', navId)
@@ -372,6 +384,7 @@ router.beforeEach(async (to) => {
     const target = firstAccessibleAdminPath(context)
     if (target && target !== normalized) {
       updateNavigationTarget(navId, target)
+      pendingRedirectNav = { path: target, navId }
       return { path: target }
     }
     return
@@ -380,6 +393,7 @@ router.beforeEach(async (to) => {
     const target = firstAccessibleChild(normalized, context) || firstAccessibleAdminPath(context)
     if (target && target !== normalized) {
       updateNavigationTarget(navId, target)
+      pendingRedirectNav = { path: target, navId }
       return { path: target }
     }
     return
@@ -388,28 +402,33 @@ router.beforeEach(async (to) => {
     const fallback = firstAccessibleAdminPath(context)
     if (fallback && fallback !== normalized) {
       updateNavigationTarget(navId, fallback)
+      pendingRedirectNav = { path: fallback, navId }
       return { path: fallback }
     }
   }
 })
 
 router.afterEach((to, _from, failure) => {
+  const navId = routeNavIds.get(to)
+  if (pendingRedirectNav && pendingRedirectNav.navId === navId) {
+    pendingRedirectNav = null
+  }
   if (!failure) {
-    commitNavigation(to.path)
+    commitNavigation(to.path, navId)
     return
   }
   if (isNavigationFailure(failure, NavigationFailureType.duplicated)) {
-    cancelNavigation(undefined, 'duplicated')
+    cancelNavigation(navId, 'duplicated')
     return
   }
   if (
     isNavigationFailure(failure, NavigationFailureType.aborted) ||
     isNavigationFailure(failure, NavigationFailureType.cancelled)
   ) {
-    cancelNavigation(undefined, 'cancelled')
+    cancelNavigation(navId, 'cancelled')
     return
   }
-  failNavigation(String(failure.message || '导航失败'))
+  failNavigation(String(failure.message || '导航失败'), navId)
 })
 
 function extractFailedChunkId(msg) {
@@ -418,8 +437,12 @@ function extractFailedChunkId(msg) {
 }
 
 router.onError((error, to) => {
+  const navId = to ? routeNavIds.get(to) : undefined
+  if (pendingRedirectNav && pendingRedirectNav.navId === navId) {
+    pendingRedirectNav = null
+  }
   const msg = String(error?.message || '')
-  failNavigation(msg || '页面加载失败')
+  failNavigation(msg || '页面加载失败', navId)
   const isChunkError = /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk [\w-]+ failed|ChunkLoadError/i.test(msg)
   if (!isChunkError) return
   try {

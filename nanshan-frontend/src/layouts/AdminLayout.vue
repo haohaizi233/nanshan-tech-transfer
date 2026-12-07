@@ -208,6 +208,9 @@ const onNotificationRefreshEvent = () => {
 
 onMounted(() => {
   layoutDisposed = false
+  if (typeof window !== 'undefined') {
+    window.__NANSHAN_APP_SHELL_MOUNTS__ = (window.__NANSHAN_APP_SHELL_MOUNTS__ || 0) + 1
+  }
   void refreshNotification()
   scheduleNotificationPoll()
   document.addEventListener('visibilitychange', handleVisibility)

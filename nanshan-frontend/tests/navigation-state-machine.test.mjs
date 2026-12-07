@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createMemoryHistory, createRouter, isNavigationFailure } from 'vue-router'
 
 const {
   adminNavigationState,
@@ -51,5 +52,92 @@ test('old navigation failure/cancellation/commit never clears newer navigation p
   // New navB commits cleanly
   assert.equal(commitNavigation('/admin/requirements', navB), true)
   assert.equal(adminNavigationState.value.committedRoute, '/admin/requirements')
+  assert.equal(adminNavigationState.value.navigationStatus, 'committed')
+
+  // Unqualified commit/cancel while a newer transaction is pending must be ignored
+  const navC = beginNavigation('/admin/users', { source: 'sidebar' })
+  assert.equal(commitNavigation('/admin/requirements'), false)
+  assert.equal(cancelNavigation(undefined, 'late'), false)
+  assert.equal(adminNavigationState.value.navigationStatus, 'pending')
+  assert.equal(adminNavigationState.value.navigationId, navC)
+  assert.equal(commitNavigation('/admin/users', navC), true)
+})
+
+test('P9-R2: real Vue Router concurrent async navigation keeps explicit navId transactions isolated', async () => {
+  resetNavigation('/admin/overview')
+
+  let resolveChunkA
+  let rejectChunkFail
+  const routeNavIds = new WeakMap()
+
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/admin/overview', component: { template: '<div/>' } },
+      {
+        path: '/admin/slow-a',
+        component: () => new Promise((resolve) => { resolveChunkA = () => resolve({ template: '<div/>' }) }),
+      },
+      {
+        path: '/admin/fast-b',
+        component: async () => {
+          await new Promise((r) => setTimeout(r, 15))
+          return { template: '<div/>' }
+        },
+      },
+      {
+        path: '/admin/fail-a',
+        component: () => new Promise((_, reject) => { rejectChunkFail = () => reject(new Error('chunk failed')) }),
+      },
+    ],
+  })
+
+  router.beforeEach((to) => {
+    const navId = adoptOrBeginNavigation(to.path)
+    routeNavIds.set(to, navId)
+  })
+  router.afterEach((to, _from, failure) => {
+    const navId = routeNavIds.get(to)
+    if (!failure) {
+      commitNavigation(to.path, navId)
+      return
+    }
+    if (isNavigationFailure(failure)) {
+      cancelNavigation(navId, 'cancelled')
+    }
+  })
+  router.onError((err, to) => {
+    const navId = to ? routeNavIds.get(to) : undefined
+    failNavigation(err.message, navId)
+  })
+
+  await router.push('/admin/overview')
+  assert.equal(adminNavigationState.value.committedRoute, '/admin/overview')
+
+  // 1. Start slow-a, immediately click fast-b while slow-a is loading
+  beginNavigation('/admin/slow-a', { source: 'sidebar' })
+  const pA = router.push('/admin/slow-a').catch((e) => e)
+  await new Promise((r) => setTimeout(r, 5))
+  beginNavigation('/admin/fast-b', { source: 'sidebar' })
+  const pB = router.push('/admin/fast-b')
+  await pB
+  resolveChunkA()
+  await pA
+
+  assert.equal(router.currentRoute.value.path, '/admin/fast-b')
+  assert.equal(adminNavigationState.value.committedRoute, '/admin/fast-b')
+  assert.equal(adminNavigationState.value.navigationStatus, 'committed')
+
+  // 2. Start fail-a, immediately click fast-b (or overview), then fail-a rejects -> must NOT clobber newer nav
+  beginNavigation('/admin/fail-a', { source: 'sidebar' })
+  const pFail = router.push('/admin/fail-a').catch((e) => e)
+  await new Promise((r) => setTimeout(r, 5))
+  beginNavigation('/admin/overview', { source: 'sidebar' })
+  const pOv = router.push('/admin/overview')
+  rejectChunkFail()
+  await Promise.all([pFail, pOv])
+
+  assert.equal(router.currentRoute.value.path, '/admin/overview')
+  assert.equal(adminNavigationState.value.committedRoute, '/admin/overview')
   assert.equal(adminNavigationState.value.navigationStatus, 'committed')
 })

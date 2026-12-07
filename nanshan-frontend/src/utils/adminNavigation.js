@@ -65,24 +65,34 @@ export function updateNavigationTarget(navId, nextPath) {
   }
 }
 
-export function commitNavigation(committedPath, navId = adminNavigationState.value.navigationId) {
-  if (navId && navId < adminNavigationState.value.navigationId) return false
-  const resolvedId = navId || adminNavigationState.value.navigationId
+export function commitNavigation(committedPath, navId) {
+  const cur = adminNavigationState.value
+  if (navId != null) {
+    if (navId !== cur.navigationId) return false
+  } else if (cur.navigationStatus === 'pending') {
+    // 未显式传入 navId 时不得覆盖正在进行的事务
+    return false
+  }
+  const resolvedId = navId ?? cur.navigationId
   markNavCommit(resolvedId, committedPath)
   adminNavigationState.value = {
     pendingRoute: '',
     committedRoute: String(committedPath || ''),
-    navigationId: adminNavigationState.value.navigationId,
+    navigationId: cur.navigationId,
     navigationStatus: 'committed',
     navigationError: '',
   }
   return true
 }
 
-export function cancelNavigation(navId = adminNavigationState.value.navigationId, reason = '') {
-  if (navId && navId < adminNavigationState.value.navigationId) return false
+export function cancelNavigation(navId, reason = '') {
   const cur = adminNavigationState.value
-  const resolvedId = navId || cur.navigationId
+  if (navId != null) {
+    if (navId !== cur.navigationId) return false
+  } else if (cur.navigationStatus === 'pending') {
+    return false
+  }
+  const resolvedId = navId ?? cur.navigationId
   cancelNavMark(resolvedId)
   if (cur.navigationStatus !== 'pending') return false
   adminNavigationState.value = {
@@ -95,17 +105,22 @@ export function cancelNavigation(navId = adminNavigationState.value.navigationId
   return true
 }
 
-export function failNavigation(errorMessage = '', navId = adminNavigationState.value.navigationId) {
-  if (navId && navId < adminNavigationState.value.navigationId) return false
-  const resolvedId = navId || adminNavigationState.value.navigationId
+export function failNavigation(errorMessage = '', navId) {
+  const cur = adminNavigationState.value
+  if (navId != null && navId !== cur.navigationId) return false
+  const resolvedId = navId ?? cur.navigationId
   markNavFail(resolvedId)
   adminNavigationState.value = {
-    ...adminNavigationState.value,
+    ...cur,
     pendingRoute: '',
     navigationStatus: 'failed',
     navigationError: String(errorMessage || ''),
   }
   return true
+}
+
+if (typeof window !== 'undefined') {
+  window.__NANSHAN_NAV_STATE__ = () => ({ ...adminNavigationState.value })
 }
 
 export function resetNavigation(committedPath = '') {
