@@ -1,0 +1,52 @@
+{
+  "commitSha": "79849a4",
+  "browserVersion": "159.0.8154.6",
+  "operatingSystem": "win32 10.0.19045 (x64)",
+  "cpuModel": "12th Gen Intel(R) Core(TM) i7-12700K",
+  "totalMemGB": 31.77,
+  "nodeVersion": "v26.13.0",
+  "generatedAt": "2026-12-08T00:03:33.900Z",
+  "mode": "kg-scale",
+  "config": {
+    "apiLatencyMs": 0,
+    "cpuRate": 1
+  },
+  "scales": [
+    {
+      "nodes": 80,
+      "edges": 200,
+      "visualFeedbackMs": 37.23,
+      "routeCommitMs": 103.57,
+      "shellReadyMs": 119.67,
+      "dataReadyMs": 418.08,
+      "interactiveMs": 418.08
+    },
+    {
+      "nodes": 200,
+      "edges": 500,
+      "visualFeedbackMs": 43.07,
+      "routeCommitMs": 43.18,
+      "shellReadyMs": 44.25,
+      "dataReadyMs": 486.95,
+      "interactiveMs": 486.96
+    },
+    {
+      "nodes": 500,
+      "edges": 1500,
+      "visualFeedbackMs": 42.47,
+      "routeCommitMs": 42.59,
+      "shellReadyMs": 43.65,
+      "dataReadyMs": 1162.4,
+      "interactiveMs": 1162.43
+    },
+    {
+      "nodes": 1000,
+      "edges": 3000,
+      "visualFeedbackMs": 44.17,
+      "routeCommitMs": 44.28,
+      "shellReadyMs": 45.22,
+      "dataReadyMs": 2147.11,
+      "interactiveMs": 2147.12
+    }
+  ]
+}

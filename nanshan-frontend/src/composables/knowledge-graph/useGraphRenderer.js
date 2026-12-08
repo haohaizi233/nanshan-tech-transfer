@@ -1,10 +1,15 @@
 import { Graph } from '@antv/g6'
 import { onBeforeUnmount, ref } from 'vue'
+import { getSessionIdentity } from '../../api/client'
+import { authorizationEpoch } from '../../utils/adminAccess'
 import { recordGraphRender, registerGraphInstance, registerGraphRaf } from '../../utils/adminPerfMonitor'
 import {
   computeInteractionStateDelta,
   createSerialRenderScheduler,
 } from '../../utils/knowledge-graph/graphRenderScheduler'
+import { LAYOUT_PROTOCOL_VERSION, LAYOUT_STATUS, computeGraphSignature } from './graphLayoutProtocol'
+import { buildPositionCacheKey, getCachedPositions, setCachedPositions } from './graphPositionCache'
+import { useGraphLayoutWorker } from './useGraphLayoutWorker'
 
 export { computeInteractionStateDelta, createSerialRenderScheduler }
 
@@ -82,6 +87,7 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
   }
   const currentLayout = ref('force')
   const isReady = ref(false)
+  const layoutWorker = useGraphLayoutWorker()
 
   async function applyZoomLod({ force = false } = {}) {
     const g = graph
@@ -277,11 +283,88 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
           highlightEdgeSet: new Set(),
           hasHighlight: false,
         }
-        g.setOptions?.({ animation: false })
-        g.setData(task.data || { nodes: [], edges: [] })
-        if (task.relayout) {
-          g.setLayout(buildLayoutConfig(currentLayout.value, task.centerId, { tier }))
+
+        let renderData = task.data || { nodes: [], edges: [] }
+        let workerElapsedMs = 0
+        let fromCache = false
+        let usedWorker = false
+        let tLayoutReady = tStart
+
+        if (currentLayout.value === 'force' && nodes.length > 0 && task.relayout !== false) {
+          const graphSig = computeGraphSignature(nodes, edges, task.centerId, 'force')
+          const cacheKey = buildPositionCacheKey({
+            sessionIdentity: getSessionIdentity(),
+            authzEpoch: authorizationEpoch.value,
+            layoutVersion: LAYOUT_PROTOCOL_VERSION,
+            layoutType: 'force',
+            centerId: task.centerId,
+            graphSignature: graphSig,
+          })
+          let posMap = getCachedPositions(cacheKey)
+          if (posMap) {
+            fromCache = true
+          } else {
+            const existingNodes = g.getData?.()?.nodes || []
+            const initialPositions = new Map()
+            for (const en of existingNodes) {
+              const x = en?.style?.x
+              const y = en?.style?.y
+              if (Number.isFinite(x) && Number.isFinite(y)) {
+                initialPositions.set(String(en.id), { x, y })
+              }
+            }
+            const el = containerRef.value
+            const w = Math.max(320, el?.clientWidth || 800)
+            const h = Math.max(420, el?.clientHeight || 620)
+            const tierWorkerOpts = {
+              S: { alphaDecay: 0.1, alphaMin: 0.025, velocityDecay: 0.45, manyBodyStrength: -300, useCollide: true, maxIterations: 140 },
+              M: { alphaDecay: 0.18, alphaMin: 0.05, velocityDecay: 0.55, manyBodyStrength: -220, useCollide: true, maxIterations: 100 },
+              L: { alphaDecay: 0.32, alphaMin: 0.12, velocityDecay: 0.65, manyBodyStrength: -160, useCollide: false, maxIterations: 65 },
+            }[tier]
+            const layoutRes = await layoutWorker.computeLayout({
+              nodes,
+              edges,
+              centerId: task.centerId,
+              layoutType: 'force',
+              layoutOptions: tierWorkerOpts,
+              initialPositions,
+              maxIterations: tierWorkerOpts.maxIterations,
+              deadlineMs: 2500,
+              width: w,
+              height: h,
+            })
+            if (disposed || g.destroyed || graph !== g || isStale() || layoutRes.status === LAYOUT_STATUS.CANCELLED) {
+              return
+            }
+            workerElapsedMs = layoutRes.elapsedMs || 0
+            usedWorker = Boolean(layoutRes.usedWorker)
+            if (layoutRes.positions) {
+              posMap = layoutRes.positions
+              setCachedPositions(cacheKey, posMap)
+            }
+          }
+          tLayoutReady = performance.now()
+          if (posMap) {
+            renderData = {
+              nodes: nodes.map((n) => {
+                const pos = posMap.get(String(n.id))
+                if (!pos) return n
+                return { ...n, style: { ...(n.style || {}), x: pos.x, y: pos.y } }
+              }),
+              edges,
+            }
+          }
+          g.setOptions?.({ animation: false, layout: undefined })
+          g.setData(renderData)
+        } else {
+          g.setOptions?.({ animation: false })
+          g.setData(renderData)
+          if (task.relayout) {
+            g.setLayout(buildLayoutConfig(currentLayout.value, task.centerId, { tier }))
+          }
+          tLayoutReady = performance.now()
         }
+
         const tAfterData = performance.now()
         await g.render()
         if (disposed || g.destroyed || graph !== g || isStale()) return
@@ -295,8 +378,12 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
             tier,
             nodeCount: nodes.length,
             edgeCount: edges.length,
-            setDataMs: Number((tAfterData - tStart).toFixed(2)),
-            layoutAndRenderMs: Number((tAfterRender - tAfterData).toFixed(2)),
+            fromCache,
+            usedWorker,
+            workerElapsedMs,
+            layoutReadyMs: Number((tLayoutReady - tStart).toFixed(2)),
+            setDataMs: Number((tAfterData - tLayoutReady).toFixed(2)),
+            renderAndDrawMs: Number((tAfterRender - tAfterData).toFixed(2)),
             lodMs: Number((tEnd - tAfterRender).toFixed(2)),
             totalMs: Number((tEnd - tStart).toFixed(2)),
           }
@@ -393,6 +480,7 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
       registerGraphRaf(-1)
     }
     scheduler.dispose()
+    layoutWorker.dispose()
     if (resizeObserver) {
       resizeObserver.disconnect()
       resizeObserver = null
