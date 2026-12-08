@@ -1,0 +1,82 @@
+{
+  "commitSha": "521a46e",
+  "scriptVersion": "p9-r4",
+  "browserVersion": "159.0.8154.6",
+  "operatingSystem": "win32 10.0.19045 (x64)",
+  "cpuModel": "12th Gen Intel(R) Core(TM) i7-12700K",
+  "totalMemGB": 31.77,
+  "nodeVersion": "v26.13.0",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "warmupIterations": 1,
+  "sampleCount": 30,
+  "generatedAt": "2026-12-08T00:06:55.431Z",
+  "mode": "memory-kg",
+  "appShellMounts": 1,
+  "consoleErrors": [],
+  "pageErrors": [],
+  "checkpoints": [
+    {
+      "cycles": 0,
+      "naturalHeapMB": 15.52,
+      "forcedGcHeapMB": 9.92,
+      "domNodes": 876,
+      "jsEventListeners": 216,
+      "liveDomNodes": 423,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0
+    },
+    {
+      "cycles": 10,
+      "naturalHeapMB": 35.81,
+      "forcedGcHeapMB": 11.67,
+      "domNodes": 876,
+      "jsEventListeners": 246,
+      "liveDomNodes": 423,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0
+    },
+    {
+      "cycles": 30,
+      "naturalHeapMB": 35.35,
+      "forcedGcHeapMB": 11.96,
+      "domNodes": 876,
+      "jsEventListeners": 306,
+      "liveDomNodes": 423,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0
+    },
+    {
+      "cycles": 60,
+      "naturalHeapMB": 24.55,
+      "forcedGcHeapMB": 12.25,
+      "domNodes": 876,
+      "jsEventListeners": 396,
+      "liveDomNodes": 423,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0
+    },
+    {
+      "cycles": 100,
+      "naturalHeapMB": 17.38,
+      "forcedGcHeapMB": 12.44,
+      "domNodes": 876,
+      "jsEventListeners": 516,
+      "liveDomNodes": 423,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0
+    },
+    {
+      "cycles": 300,
+      "naturalHeapMB": 26.17,
+      "forcedGcHeapMB": 13.12,
+      "domNodes": 876,
+      "jsEventListeners": 1116,
+      "liveDomNodes": 423,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0
+    }
+  ]
+}
