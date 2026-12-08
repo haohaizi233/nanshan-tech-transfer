@@ -230,6 +230,7 @@ async function installMockApi(context, tracker) {
     if (apiPath === '/admin/knowledge-graph/edges' || apiPath === '/admin/knowledge-graph/industry-intelligence') {
       return ok({ list: [], domains: [] })
     }
+    let listVersion = 0
     if (
       apiPath === '/admin/achievements' ||
       apiPath === '/admin/demands' ||
@@ -240,9 +241,10 @@ async function installMockApi(context, tracker) {
       apiPath === '/admin/audit-logs' ||
       apiPath === '/admin/institution-registrations'
     ) {
+      listVersion += 1
       const page = Number(url.searchParams.get('page') || 1)
       const pageSize = Number(url.searchParams.get('pageSize') || 10)
-      return ok({ list: makeRows('', Math.min(pageSize, 10)), total: 25, page, pageSize, totalPages: 3 })
+      return ok({ list: makeRows(`[v${listVersion}] `, Math.min(pageSize, 10)), total: 25, page, pageSize, totalPages: 3 })
     }
     if (apiPath === '/admin/ai/overview') {
       return ok({ runtime: { readiness: { aiChatReady: true }, chatWorkerCapacity: 2, executionSlotsAvailable: 2 } })
@@ -306,6 +308,7 @@ async function measureStep(page, cdp, tracker, fn) {
 async function runScenario(page, cdp, tracker, name, fn, count) {
   const durations = []
   const feedbackTimes = []
+  const browserFeedbackTimes = []
   const commitTimes = []
   const shellReadyTimes = []
   const dataReadyTimes = []
@@ -321,6 +324,7 @@ async function runScenario(page, cdp, tracker, name, fn, count) {
     const r = await measureStep(page, cdp, tracker, (t0) => fn(i, t0))
     durations.push(r.elapsed)
     if (r.split.visualFeedbackMs != null) feedbackTimes.push(r.split.visualFeedbackMs)
+    if (r.split.browserVisualFeedbackMs != null) browserFeedbackTimes.push(r.split.browserVisualFeedbackMs)
     if (r.split.routeCommitMs != null) commitTimes.push(r.split.routeCommitMs)
     if (r.split.shellReadyMs != null) shellReadyTimes.push(r.split.shellReadyMs)
     if (r.split.dataReadyMs != null) dataReadyTimes.push(r.split.dataReadyMs)
@@ -335,11 +339,19 @@ async function runScenario(page, cdp, tracker, name, fn, count) {
 
   return {
     scenario: name,
+    sampleCount: count,
     durationMs: summarize(durations),
     visualFeedbackMs: summarize(feedbackTimes),
+    browserVisualFeedbackMs: summarize(browserFeedbackTimes),
     routeCommitMs: summarize(commitTimes),
     shellReadyMs: summarize(shellReadyTimes),
     dataReadyMs: summarize(dataReadyTimes),
+    rawSamples: {
+      durations,
+      visualFeedbackMs: feedbackTimes,
+      browserVisualFeedbackMs: browserFeedbackTimes,
+      dataReadyMs: dataReadyTimes,
+    },
     permissionCalls: summarize(permCalls),
     totalApiCalls: summarize(totalCalls),
     longTasks: summarize(longTasks),
@@ -385,6 +397,24 @@ async function main() {
       localStorage.setItem('nanshan_admin_token', 'perf-test-jwt-token')
       localStorage.setItem('nanshan_admin_user', JSON.stringify({ id: 1, username: 'perf_admin', roles: ['admin'] }))
       window.__perfLongTasks = []
+      window.__perfPointerDownAt = 0
+      window.__perfBrowserFeedbackMs = null
+      window.addEventListener(
+        'pointerdown',
+        () => {
+          const downAt = performance.now()
+          window.__perfPointerDownAt = downAt
+          window.__perfBrowserFeedbackMs = null
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              if (window.__perfPointerDownAt === downAt) {
+                window.__perfBrowserFeedbackMs = Number((performance.now() - downAt).toFixed(2))
+              }
+            })
+          })
+        },
+        true
+      )
       if (typeof PerformanceObserver !== 'undefined') {
         try {
           new PerformanceObserver((list) => {
@@ -451,13 +481,14 @@ async function main() {
           prevGraphRenders,
           { timeout: (cpuRate > 1 || mode === 'kg-scale') ? 90000 : 30000 }
         )
-        await page.locator('.kg-zoom-dock button[title="放大"]').click().catch(() => {})
+        await page.locator('.kg-zoom-dock button[title="放大"]').click()
       } else if (dataSelector) {
         await page.locator(dataSelector).first().waitFor({ state: 'visible', timeout: 15000 })
       }
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
       const dataReadyMs = Number((performance.now() - t0).toFixed(2))
-      return { visualFeedbackMs, routeCommitMs, shellReadyMs, dataReadyMs }
+      const browserVisualFeedbackMs = await page.evaluate(() => window.__perfBrowserFeedbackMs)
+      return { visualFeedbackMs, browserVisualFeedbackMs, routeCommitMs, shellReadyMs, dataReadyMs }
     }
 
     let output = {}
@@ -501,7 +532,7 @@ async function main() {
         const target = targets[ti]
         while (completed < target) {
           await clickNav('科技知识图谱', 'h1:has-text("科技知识图谱")', /\/admin\/knowledge-graph/, '.kg-g6-container canvas', performance.now())
-          await page.locator('.kg-zoom-dock button[title="放大"]').click().catch(() => {})
+          await page.locator('.kg-zoom-dock button[title="放大"]').click()
           await clickNav('成果管理', 'h1:has-text("成果管理")', /\/admin\/achievements/, 'table tbody tr', performance.now())
           completed += 1
         }
@@ -616,11 +647,15 @@ async function main() {
 
     const envMeta = {
       commitSha: readCommitSha(),
+      scriptVersion: 'p9-r4',
       browserVersion: browser.version(),
       operatingSystem: `${os.platform()} ${os.release()} (${os.arch()})`,
       cpuModel: os.cpus()?.[0]?.model || 'unknown',
       totalMemGB: Number((os.totalmem() / (1024 ** 3)).toFixed(2)),
       nodeVersion: process.version,
+      viewport: { width: 1440, height: 900 },
+      warmupIterations: 1,
+      sampleCount: iterations,
     }
     output = { ...envMeta, ...output }
     const json = JSON.stringify(output, null, 2)
