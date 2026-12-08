@@ -35,6 +35,7 @@ const {
   api,
   saveSession,
   clearSession,
+  clearSessionIfCurrent,
   getToken,
   getRefreshToken,
   getSessionGeneration,
@@ -337,4 +338,32 @@ test('P9-R3 P0-B: atomic session record keeps token/refresh consistent and trans
   // 503 临时故障不得清空有效会话
   assert.equal(getToken(), 'acc-atomic-1')
   assert.ok(localStorage.getItem('nanshan_admin_session_record'))
+})
+
+test('P9-R4 P0-D: clearSessionIfCurrent refuses to clear after credentialRevision rotates & logout tombstone blocks legacy resurrection', async () => {
+  localStorage.clear()
+  saveSession('acc-cond-1', { id: 101, userNo: 'U101' }, 'ref-cond-1')
+  const loginId = getLoginSessionIdentity()
+  const rev1 = getCredentialRevision()
+  assert.equal(rev1, 1)
+
+  // Sibling tab rotates credentialRevision in the SAME loginSessionId
+  saveSession('acc-cond-2', { id: 101, userNo: 'U101' }, 'ref-cond-2', { isTokenRotation: true })
+  assert.equal(getCredentialRevision(), 2)
+
+  // Old refresh failure with rev1 must NOT clear the rotated rev2 session
+  const resStale = await clearSessionIfCurrent(loginId, rev1)
+  assert.equal(resStale.cleared, false)
+  assert.equal(resStale.reason, 'credential_rotated')
+  assert.equal(getToken(), 'acc-cond-2')
+
+  // Current rev2 clear succeeds and writes logout tombstone
+  const resCurrent = await clearSessionIfCurrent(loginId, 2)
+  assert.equal(resCurrent.cleared, true)
+  assert.equal(getToken(), '')
+  assert.equal(localStorage.getItem('nanshan_admin_session_logged_out'), '1')
+
+  // Stale legacy token key left behind cannot resurrect cleared session while tombstone is set
+  localStorage.setItem('nanshan_admin_token', 'stale-legacy-token')
+  assert.equal(getToken(), '')
 })

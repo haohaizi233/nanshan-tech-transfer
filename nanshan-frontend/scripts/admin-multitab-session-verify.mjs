@@ -278,6 +278,38 @@ async function run() {
       pass: finalShellMountsA >= 1 && pageErrors.length === 0,
     }
 
+    // 7. Three-tab deterministic race: Tab A refresh fails with 401 while Tab B rotates token -> Tab C & A adopt Tab B without clearing
+    const pageC = await context.newPage()
+    pageC.on('pageerror', (e) => pageErrors.push(`C:${e.message}`))
+    await seedPageSession(pageA, {
+      token: 'tok-3tab-1',
+      refreshToken: 'ref-3tab-1',
+      user: { id: 1, userNo: 'A001', roleCode: 'super_admin' },
+      loginSessionId: 'ls_3tab_race',
+    })
+    await pageA.goto(`${BASE_URL}/admin/overview`, { waitUntil: 'networkidle' })
+    await pageB.goto(`${BASE_URL}/admin/overview`, { waitUntil: 'networkidle' })
+    await pageC.goto(`${BASE_URL}/admin/overview`, { waitUntil: 'networkidle' })
+
+    activeValidToken = 'tok-3tab-expired'
+    refreshCallCount = 0
+    refreshMode = 'delayed-a-fail-b-succeed'
+    await Promise.all([
+      pageA.locator('.sidebar .menu-item', { hasText: '成果管理' }).click(),
+      pageB.locator('.sidebar .menu-item', { hasText: '需求管理' }).click(),
+    ])
+    await pageA.waitForURL(/\/admin\/achievements/, { timeout: 10000 })
+    await pageB.waitForURL(/\/admin\/requirements/, { timeout: 10000 })
+    await pageC.waitForTimeout(200)
+    const tokenInC = await pageC.evaluate(() => localStorage.getItem('nanshan_admin_token'))
+    const revInC = await pageC.evaluate(() => Number(localStorage.getItem('nanshan_admin_cred_rev') || 0))
+    results.threeTabDelayedRefreshBarrier = {
+      tokenInC,
+      revInC,
+      pass: tokenInC === 'tok-rot-2' && revInC >= 2 && pageErrors.length === 0,
+    }
+    await pageC.close()
+
     void slowReqResolver
     const allPassed = Object.values(results).every((r) => r.pass) && pageErrors.length === 0
     const report = {

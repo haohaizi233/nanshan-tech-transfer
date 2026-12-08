@@ -1,0 +1,36 @@
+{
+  "generatedAt": "2026-12-08T00:02:04.919Z",
+  "pageErrors": [],
+  "allPassed": true,
+  "results": {
+    "dualTab401AndNoRemount": {
+      "refreshCallCount": 1,
+      "tokenAfterDualA": "tok-rot-2",
+      "tokenAfterDualB": "tok-rot-2",
+      "shellMountsInitial": 1,
+      "shellMountsAfterRotate": 1,
+      "pass": true
+    },
+    "logoutSyncAcrossTabs": {
+      "tokenInAAfterBLogout": null,
+      "pass": true
+    },
+    "sameUserReloginCrossTab": {
+      "loginIdInA": "ls_tab_test_2",
+      "pass": true
+    },
+    "accountSwitchCrossTab": {
+      "userIdInA": 2,
+      "pass": true
+    },
+    "crossTabPermissionChange": {
+      "finalShellMountsA": 1,
+      "pass": true
+    },
+    "threeTabDelayedRefreshBarrier": {
+      "tokenInC": "tok-rot-2",
+      "revInC": 3,
+      "pass": true
+    }
+  }
+}

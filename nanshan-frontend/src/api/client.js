@@ -12,6 +12,7 @@ const AUTHZ_VER_KEY = 'nanshan_admin_authz_version'
 const LOGIN_SESSION_KEY = 'nanshan_admin_login_session_id'
 const CRED_REV_KEY = 'nanshan_admin_cred_rev'
 const SESSION_RECORD_KEY = 'nanshan_admin_session_record'
+const LOGOUT_TOMBSTONE_KEY = 'nanshan_admin_session_logged_out'
 
 let sessionGeneration = 1
 let lastObservedToken = typeof localStorage !== 'undefined' ? (localStorage.getItem(TOKEN_KEY) || '') : ''
@@ -19,6 +20,8 @@ let lastObservedUserIdentity = ''
 let currentLoginSessionId = typeof localStorage !== 'undefined' ? (localStorage.getItem(LOGIN_SESSION_KEY) || '') : ''
 let lastObservedCredRev = typeof localStorage !== 'undefined' ? Number(localStorage.getItem(CRED_REV_KEY) || 0) : 0
 let currentSessionIdentity = ''
+let cachedSessionRaw = null
+let cachedSessionRecord = null
 
 const sessionChannel =
   typeof BroadcastChannel === 'function' ? new BroadcastChannel('nanshan_admin_session') : null
@@ -28,24 +31,35 @@ if (sessionChannel && typeof sessionChannel.unref === 'function') {
 
 function readAtomicSessionRecord() {
   if (typeof localStorage === 'undefined') return null
+  const raw = localStorage.getItem(SESSION_RECORD_KEY)
   const legacyToken = localStorage.getItem(TOKEN_KEY) || ''
-  try {
-    const raw = localStorage.getItem(SESSION_RECORD_KEY)
-    if (raw) {
+  if (!raw && localStorage.getItem(LOGOUT_TOMBSTONE_KEY) === '1') {
+    cachedSessionRaw = null
+    cachedSessionRecord = null
+    return null
+  }
+  if (raw) {
+    if (raw === cachedSessionRaw && cachedSessionRecord) {
+      if (!legacyToken && cachedSessionRecord.accessToken) return null
+      if (!legacyToken || !cachedSessionRecord.accessToken || legacyToken === cachedSessionRecord.accessToken) {
+        return cachedSessionRecord
+      }
+    }
+    try {
       const parsed = JSON.parse(raw)
       if (parsed && typeof parsed === 'object') {
-        // 如果外部/旧代码清除了 TOKEN_KEY，则以空会话为准
         if (!legacyToken && parsed.accessToken) return null
-        // 如果外部/旧测试直接覆盖了 TOKEN_KEY 且与 record 不一致，则回退到 legacy keys
         if (legacyToken && parsed.accessToken && legacyToken !== parsed.accessToken) {
           // fall through to legacy reconstruction
         } else {
+          cachedSessionRaw = raw
+          cachedSessionRecord = parsed
           return parsed
         }
       }
+    } catch {
+      // ignore malformed JSON
     }
-  } catch {
-    // ignore malformed JSON
   }
   if (!legacyToken) return null
   let user = null
@@ -80,7 +94,11 @@ function writeAtomicSessionRecord(record) {
     authzVersion: record.authzVersion ?? (localStorage.getItem(AUTHZ_VER_KEY) || ''),
     updatedAt: Date.now(),
   }
-  localStorage.setItem(SESSION_RECORD_KEY, JSON.stringify(payload))
+  const serialized = JSON.stringify(payload)
+  cachedSessionRaw = serialized
+  cachedSessionRecord = payload
+  localStorage.removeItem(LOGOUT_TOMBSTONE_KEY)
+  localStorage.setItem(SESSION_RECORD_KEY, serialized)
   localStorage.setItem(TOKEN_KEY, payload.accessToken)
   localStorage.setItem(USER_KEY, JSON.stringify(payload.user))
   if (payload.refreshToken) {
@@ -339,6 +357,9 @@ export function clearSession(expectedLoginSessionId) {
   if (expectedLoginSessionId && currentLoginSessionId && expectedLoginSessionId !== currentLoginSessionId) {
     return false
   }
+  cachedSessionRaw = null
+  cachedSessionRecord = null
+  localStorage.setItem(LOGOUT_TOMBSTONE_KEY, '1')
   localStorage.removeItem(SESSION_RECORD_KEY)
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
@@ -357,6 +378,27 @@ export function clearSession(expectedLoginSessionId) {
   dispatchSessionEvent('nanshan-admin-session-cleared', { sessionGeneration })
   broadcastSessionMessage('session-cleared', { sessionGeneration })
   return true
+}
+
+export async function clearSessionIfCurrent(expectedLoginSessionId, expectedCredentialRevision) {
+  const executeClear = () => {
+    syncSessionStateFromStorage()
+    const rec = readAtomicSessionRecord()
+    const liveLoginId = rec?.loginSessionId || currentLoginSessionId || ''
+    const liveCredRev = Number(rec?.credentialRevision ?? getCredentialRevision())
+    if (expectedLoginSessionId && liveLoginId && expectedLoginSessionId !== liveLoginId) {
+      return { cleared: false, reason: 'session_changed' }
+    }
+    if (expectedCredentialRevision != null && liveCredRev > expectedCredentialRevision) {
+      return { cleared: false, reason: 'credential_rotated' }
+    }
+    const cleared = clearSession(expectedLoginSessionId)
+    return { cleared, reason: cleared ? 'cleared' : 'session_changed' }
+  }
+  if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+    return navigator.locks.request('nanshan_admin_auth_refresh', executeClear)
+  }
+  return executeClear()
 }
 
 let refreshFlight = null
@@ -617,6 +659,7 @@ async function doRequest(url, { method, body, extraHeaders, skipAuthRefresh, sig
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData
   const reqSessionGen = getSessionGeneration()
   const reqLoginSessionId = currentLoginSessionId
+  const reqCredRev = getCredentialRevision()
   const startedAuthenticated = Boolean(getToken())
 
   const makeStaleSessionError = () => {
@@ -732,7 +775,10 @@ async function doRequest(url, { method, body, extraHeaders, skipAuthRefresh, sig
         // 公共列表/详情页：静默降级为游客视图，不强制跳登录。
         return null
       }
-      clearSession(reqLoginSessionId)
+      const clearResult = await clearSessionIfCurrent(reqLoginSessionId, reqCredRev)
+      if (!clearResult?.cleared) {
+        throw makeStaleSessionError()
+      }
       if (typeof window !== 'undefined' && window.location?.pathname && !window.location.pathname.startsWith('/login') && typeof window.location.assign === 'function') {
         window.location.assign('/login')
       }
