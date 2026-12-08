@@ -22,6 +22,7 @@ from modules.recommendation_ops.statistics.cohort import (
     build_attribution_ctes,
     build_unified_cohort_cte,
     detect_cohort_sources,
+    effective_completed_sql,
     normalize_status,
     resolve_cohort_source,
 )
@@ -49,6 +50,7 @@ __all__ = [
     "build_unified_cohort_cte",
     "clamp_window_days",
     "detect_cohort_sources",
+    "effective_completed_sql",
     "evaluate_funnel_quality",
     "evaluate_overview_quality",
     "log_statistics_event",

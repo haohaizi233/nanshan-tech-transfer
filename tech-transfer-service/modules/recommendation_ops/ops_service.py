@@ -1312,12 +1312,16 @@ def get_ai_funnel(
     observed_at: datetime | None = None,
 ) -> dict[str, Any]:
     """真正基于同一推荐请求 Cohort (`recommendation_id`) 与统一业务自然日窗口的递进转化漏斗。"""
+    import logging
+
     from modules.recommendation_ops.statistics import (
         build_business_time_window,
         clamp_window_days,
+        log_statistics_event,
         query_ai_funnel_aggregates,
     )
 
+    t0 = time.perf_counter()
     window = build_business_time_window(
         days,
         observed_at=observed_at,
@@ -1332,7 +1336,9 @@ def get_ai_funnel(
     unavailable_reason: str | None = "query_failed"
     cohort_source = "unavailable"
     snapshot_isolation = "unavailable"
+    live_collection_enabled = False
     collection_status: dict[str, str] = {}
+    collection_health: dict[str, str] = {}
     data_quality = "unavailable"
     quality_issues: list[str] = []
     cooperation_collected = False
@@ -1368,7 +1374,9 @@ def get_ai_funnel(
             unavailable_reason = res.get("unavailable_reason")
             cohort_source = str(res.get("cohort_source") or "unavailable")
             snapshot_isolation = str(res.get("snapshot_isolation") or "cursor_default")
+            live_collection_enabled = bool(res.get("live_collection_enabled", True))
             collection_status = dict(res.get("collection_status") or {})
+            collection_health = dict(res.get("collection_health") or {})
             data_quality = res["data_quality"]
             quality_issues = res["quality_issues"]
             cooperation_collected = bool(res.get("cooperation_collected"))
@@ -1377,10 +1385,39 @@ def get_ai_funnel(
             raw_counts = res["raw_counts"]
             if data_status in ("ok", "empty", "partial"):
                 updated_at = window.observed_at_utc.isoformat()
-    except Exception:
+            if data_status in ("partial", "unavailable") or data_quality == "inconsistent":
+                log_statistics_event(
+                    logging.WARNING,
+                    "AI funnel completed with degradation or anomaly",
+                    window_days=window_days,
+                    data_source=cohort_source,
+                    data_status=data_status,
+                    error_category=unavailable_reason or data_quality,
+                    duration_ms=(time.perf_counter() - t0) * 1000.0,
+                    extra={
+                        "attribution_window_days": attr_days,
+                        "snapshot_isolation": snapshot_isolation,
+                        "degraded_reason": quality_issues or unavailable_reason,
+                    },
+                )
+    except Exception as exc:
         data_status = "degraded"
         unavailable_reason = "query_failed"
         updated_at = None
+        log_statistics_event(
+            logging.ERROR,
+            "AI funnel query failed",
+            window_days=window_days,
+            data_source=cohort_source,
+            data_status=data_status,
+            error_category=type(exc).__name__,
+            duration_ms=(time.perf_counter() - t0) * 1000.0,
+            extra={
+                "attribution_window_days": attr_days,
+                "snapshot_isolation": snapshot_isolation,
+                "degraded_reason": "query_exception",
+            },
+        )
 
     return {
         **window.to_metadata(),
@@ -1391,7 +1428,10 @@ def get_ai_funnel(
         "unavailableReason": unavailable_reason,
         "cohortSource": cohort_source,
         "snapshotIsolation": snapshot_isolation,
+        "completionBoundary": "completed_at_lte_observed_at",
+        "liveCollectionEnabled": live_collection_enabled,
         "collectionStatus": collection_status,
+        "collectionHealth": collection_health,
         "dataQuality": data_quality,
         "dataQualityIssues": quality_issues,
         "cooperationCollected": cooperation_collected,

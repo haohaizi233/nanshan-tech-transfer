@@ -65,14 +65,6 @@ const loadOverviewData = async (targetDays = days.value) => {
         const msg = res.data.unavailableReason === 'table_missing'
           ? '统计数据源尚未初始化'
           : '推荐统计查询失败'
-        if (!overview.value) {
-          overview.value = res.data
-          overviewState.hasLoaded = true
-          overviewState.activeDays = Number(res.data.windowDays || targetDays)
-          overviewState.dateRange = res.data.dateRange || null
-          overviewState.timezone = res.data.timezone || DEFAULT_BUSINESS_TIMEZONE
-          overviewState.dataQuality = res.data.dataQuality || 'unavailable'
-        }
         overviewState.error = msg
         return
       }
@@ -112,14 +104,6 @@ const loadFunnelData = async (targetDays = days.value) => {
         const msg = res.data.unavailableReason === 'table_missing'
           ? '转化漏斗数据源尚未初始化'
           : '转化漏斗统计查询失败'
-        if (!funnel.value) {
-          funnel.value = res.data
-          funnelState.hasLoaded = true
-          funnelState.activeDays = Number(res.data.cohortWindowDays || res.data.windowDays || targetDays)
-          funnelState.dateRange = res.data.dateRange || null
-          funnelState.timezone = res.data.timezone || DEFAULT_BUSINESS_TIMEZONE
-          funnelState.dataQuality = res.data.dataQuality || 'unavailable'
-        }
         funnelState.error = msg
         return
       }
@@ -204,35 +188,63 @@ const funnelSubtitle = computed(() => {
   return `统计口径：近 ${funnelState.activeDays} 日推荐请求群体（${tz}），叠加 ${attrDays} 天闭环归因窗口`
 })
 
-const successRateView = computed(() => evaluateStrictRate(
-  metrics.value.successRate,
-  { denominator: metrics.value.requestCount },
-))
-const withResultsRateView = computed(() => evaluateStrictRate(
-  metrics.value.withResultsRate,
-  { denominator: metrics.value.completedCount },
-))
-const requestClickRateView = computed(() => evaluateStrictRate(
-  metrics.value.requestClickRate,
-  {
-    collected: overview.value?.clickCollected !== false,
-    denominator: metrics.value.requestCount,
-  },
-))
-const exposedRequestClickRateView = computed(() => evaluateStrictRate(
-  metrics.value.exposedRequestClickRate,
-  {
-    collected: overview.value?.clickCollected !== false && overview.value?.impressionCollected !== false,
-    denominator: metrics.value.exposedCount,
-  },
-))
-const cooperationRateView = computed(() => evaluateStrictRate(
-  metrics.value.cooperationRate,
-  {
-    collected: overview.value?.cooperationCollected !== false,
-    denominator: metrics.value.requestCount,
-  },
-))
+const metricDefs = computed(() => overview.value?.metricDefinitions || {})
+
+const successRateView = computed(() => {
+  const def = metricDefs.value.successRate || {}
+  return evaluateStrictRate(metrics.value.successRate, {
+    numerator: def.numerator ?? metrics.value.completedCount,
+    denominator: def.denominator ?? metrics.value.requestCount,
+    collected: def.collected !== false,
+    collectionHealth: def.collectionHealth ?? null,
+  })
+})
+const withResultsRateView = computed(() => {
+  const def = metricDefs.value.withResultsRate || {}
+  return evaluateStrictRate(metrics.value.withResultsRate, {
+    numerator: def.numerator ?? metrics.value.withResultsCount,
+    denominator: def.denominator ?? metrics.value.completedCount,
+    collected: def.collected !== false,
+    collectionHealth: def.collectionHealth ?? null,
+  })
+})
+const requestClickRateView = computed(() => {
+  const def = metricDefs.value.requestClickRate || {}
+  return evaluateStrictRate(metrics.value.requestClickRate, {
+    collected: def.collected ?? (overview.value?.clickCollected !== false),
+    collectionHealth: def.collectionHealth ?? overview.value?.collectionHealth?.click ?? null,
+    numerator: def.numerator ?? metrics.value.clickedCount,
+    denominator: def.denominator ?? metrics.value.requestCount,
+  })
+})
+const exposedRequestClickRateView = computed(() => {
+  const def = metricDefs.value.exposedRequestClickRate || {}
+  return evaluateStrictRate(metrics.value.exposedRequestClickRate, {
+    collected: def.collected ?? (overview.value?.clickCollected !== false && overview.value?.impressionCollected !== false),
+    collectionHealth: def.collectionHealth ?? overview.value?.collectionHealth?.click ?? null,
+    numerator: def.numerator ?? metrics.value.clickedCount,
+    denominator: def.denominator ?? metrics.value.exposedCount,
+  })
+})
+const cooperationRateView = computed(() => {
+  const def = metricDefs.value.cooperationRate || {}
+  return evaluateStrictRate(metrics.value.cooperationRate, {
+    collected: def.collected ?? (overview.value?.cooperationCollected !== false),
+    collectionHealth: def.collectionHealth ?? overview.value?.collectionHealth?.cooperation ?? null,
+    numerator: def.numerator ?? metrics.value.cooperationCount,
+    denominator: def.denominator ?? metrics.value.requestCount,
+  })
+})
+
+function rateTooltip(view, label) {
+  if (!view) return label
+  if (view.status === 'anomaly') return `${label}：数据校验异常（${view.reason}）`
+  if (view.status === 'uncollected') return `${label}：埋点尚未采集或数据源不可用`
+  if (view.status === 'uncomputable') return `${label}：当前分母为空，暂无可计算样本`
+  if (view.collectionHealth === 'disabled') return `${label}：实时采集已关闭，当前仅展示历史数据`
+  if (view.collectionHealth === 'ready') return `${label}：采集通道就绪，暂无触发事件`
+  return `${label}：统计口径校验通过`
+}
 
 const cohortSourceNotice = computed(() => {
   const src = overview.value?.cohortSource
@@ -247,10 +259,12 @@ const cohortSourceNotice = computed(() => {
 
 const latencySubtext = computed(() => {
   const avg = formatMs(metrics.value.avgLatencyMs)
+  const exact = overview.value?.exactLatencySampleCount ?? 0
+  const estimated = overview.value?.estimatedLatencySampleCount ?? 0
   const status = overview.value?.latencyDataStatus
-  if (status === 'estimated_only') return `平均：${avg}（仅历史估算样本）`
-  if (status === 'partial') return `平均：${avg}（已排除历史估算，精确 ${overview.value?.exactLatencySampleCount ?? 0} 条）`
-  return `平均耗时：${avg}`
+  if (status === 'estimated_only') return `平均：${avg}（仅历史估算样本 ${estimated} 条）`
+  if (status === 'partial') return `平均：${avg}（精确 ${exact} 条，已排除历史估算 ${estimated} 条）`
+  return `平均耗时：${avg}（精确样本 ${exact} 条）`
 })
 
 const adaptedTrend = computed(() => adaptTrendData({
@@ -365,6 +379,7 @@ const runtimeChips = computed(() => formatRuntimeSnapshot(overview.value?.runtim
         <div
           class="kpi-value"
           :class="{ anomaly: successRateView.isAnomaly, muted: successRateView.status === 'uncomputable' }"
+          :title="rateTooltip(successRateView, '推荐成功率')"
         >
           {{ successRateView.text }}
         </div>
@@ -377,6 +392,7 @@ const runtimeChips = computed(() => formatRuntimeSnapshot(overview.value?.runtim
         <div
           class="kpi-value"
           :class="{ anomaly: withResultsRateView.isAnomaly, muted: withResultsRateView.status === 'uncomputable' }"
+          :title="rateTooltip(withResultsRateView, '有结果请求占比')"
         >
           {{ withResultsRateView.text }}
         </div>
@@ -392,6 +408,7 @@ const runtimeChips = computed(() => formatRuntimeSnapshot(overview.value?.runtim
             anomaly: requestClickRateView.isAnomaly,
             muted: requestClickRateView.status === 'uncollected' || requestClickRateView.status === 'uncomputable',
           }"
+          :title="rateTooltip(requestClickRateView, '推荐请求点击率')"
         >
           {{ requestClickRateView.text }}
         </div>
@@ -407,6 +424,7 @@ const runtimeChips = computed(() => formatRuntimeSnapshot(overview.value?.runtim
             anomaly: cooperationRateView.isAnomaly,
             muted: cooperationRateView.status === 'uncollected' || cooperationRateView.status === 'uncomputable',
           }"
+          :title="rateTooltip(cooperationRateView, '合作对接申请率')"
         >
           {{ cooperationRateView.text }}
         </div>

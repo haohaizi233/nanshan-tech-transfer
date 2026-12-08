@@ -149,7 +149,9 @@ def get_ai_overview(days: Any = 7, *, observed_at: datetime | None = None) -> di
         impression_collected = False
         click_collected = False
         cooperation_collected = False
+        live_collection_enabled = False
         collection_status = {"impression": "unavailable", "click": "unavailable", "cooperation": "unavailable"}
+        collection_health = {"impression": "unavailable", "click": "unavailable", "cooperation": "unavailable"}
         latency_sample_count = 0
         exact_latency_sample_count = 0
         estimated_latency_sample_count = 0
@@ -192,7 +194,12 @@ def get_ai_overview(days: Any = 7, *, observed_at: datetime | None = None) -> di
         impression_collected = bool(agg.get("impression_collected"))
         click_collected = bool(agg.get("click_collected"))
         cooperation_collected = bool(agg.get("cooperation_collected"))
+        live_collection_enabled = bool(agg.get("live_collection_enabled", True))
         collection_status = dict(agg.get("collection_status") or {})
+        collection_health = dict(agg.get("collection_health") or {})
+        for comp in agg.get("degraded_components") or []:
+            if comp not in degraded_components:
+                degraded_components.append(comp)
         latency_sample_count = int(agg.get("latency_sample_count") or 0)
         exact_latency_sample_count = int(agg.get("exact_latency_sample_count") or 0)
         estimated_latency_sample_count = int(agg.get("estimated_latency_sample_count") or 0)
@@ -257,12 +264,14 @@ def get_ai_overview(days: Any = 7, *, observed_at: datetime | None = None) -> di
                 "numerator": clicked_count if click_collected else None,
                 "denominator": request_count,
                 "collected": click_collected,
+                "collectionHealth": collection_health.get("click"),
             },
             "exposedRequestClickRate": {
                 "basis": "exposed_request_cohort",
                 "numerator": clicked_count if click_collected else None,
                 "denominator": exposed_count if impression_collected else None,
                 "collected": click_collected and impression_collected,
+                "collectionHealth": collection_health.get("click"),
             },
             "impressionClickRate": {
                 "basis": "event_impression_ctr",
@@ -276,6 +285,7 @@ def get_ai_overview(days: Any = 7, *, observed_at: datetime | None = None) -> di
                 "numerator": cooperation_count if cooperation_collected else None,
                 "denominator": request_count,
                 "collected": cooperation_collected,
+                "collectionHealth": collection_health.get("cooperation"),
             },
         }
 
@@ -286,6 +296,7 @@ def get_ai_overview(days: Any = 7, *, observed_at: datetime | None = None) -> di
         "degradedComponents": degraded_components,
         "cohortSource": cohort_source,
         "snapshotIsolation": snapshot_isolation,
+        "completionBoundary": "completed_at_lte_observed_at",
         "dataQuality": data_quality,
         "dataQualityIssues": quality_issues,
         "latencyBasis": "request_completion",
@@ -296,7 +307,9 @@ def get_ai_overview(days: Any = 7, *, observed_at: datetime | None = None) -> di
         "impressionCollected": impression_collected,
         "clickCollected": click_collected,
         "cooperationCollected": cooperation_collected,
+        "liveCollectionEnabled": live_collection_enabled,
         "collectionStatus": collection_status,
+        "collectionHealth": collection_health,
         "updatedAt": updated_at,
         "metrics": metrics_payload,
         "metricDefinitions": metric_definitions,

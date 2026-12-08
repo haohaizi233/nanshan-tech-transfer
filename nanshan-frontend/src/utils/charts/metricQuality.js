@@ -5,24 +5,85 @@
  * - 独立区分 uncollected（尚未采集）与 uncomputable（分母为 0 或缺失 -> 暂无数据）。
  */
 
-import { isValidFiniteNumber } from './chartFormatters.js'
+import { isValidFiniteNumber, isValidNonNegativeInteger } from './chartFormatters.js'
 
-export function evaluateStrictRate(value, { collected = true, denominator = null } = {}) {
+export function evaluateStrictRate(
+  value,
+  {
+    collected = true,
+    collectionHealth = null,
+    numerator = undefined,
+    denominator = undefined,
+    requireDenominator = true,
+    tolerance = 0.0002,
+  } = {},
+) {
   if (collected === false) {
     return {
       status: 'uncollected',
-      text: '尚未采集',
+      text: collectionHealth === 'unavailable' ? '统计暂不可用' : '尚未采集',
       isAnomaly: false,
       rawValue: null,
+      reason: collectionHealth === 'unavailable' ? 'collection_unavailable' : 'not_collected',
+      collectionHealth: collectionHealth || 'unavailable',
     }
   }
 
-  if (value === null || value === undefined) {
+  const hasValue = value !== null && value !== undefined
+  const hasDenominator = denominator !== undefined && denominator !== null
+  const hasNumerator = numerator !== undefined && numerator !== null
+
+  if (hasDenominator && !isValidNonNegativeInteger(denominator)) {
+    return {
+      status: 'anomaly',
+      text: '数据异常',
+      isAnomaly: true,
+      rawValue: hasValue ? value : null,
+      reason: 'invalid_denominator',
+      collectionHealth,
+    }
+  }
+
+  if (hasNumerator && !isValidNonNegativeInteger(numerator)) {
+    return {
+      status: 'anomaly',
+      text: '数据异常',
+      isAnomaly: true,
+      rawValue: hasValue ? value : null,
+      reason: 'invalid_numerator',
+      collectionHealth,
+    }
+  }
+
+  if (hasNumerator && hasDenominator && Number(numerator) > Number(denominator)) {
+    return {
+      status: 'anomaly',
+      text: '数据异常',
+      isAnomaly: true,
+      rawValue: hasValue ? value : null,
+      reason: 'numerator_gt_denominator',
+      collectionHealth,
+    }
+  }
+
+  if (!hasValue) {
+    if (hasDenominator && Number(denominator) > 0 && hasNumerator) {
+      return {
+        status: 'anomaly',
+        text: '数据异常',
+        isAnomaly: true,
+        rawValue: null,
+        reason: 'missing_rate_with_counts',
+        collectionHealth,
+      }
+    }
     return {
       status: 'uncomputable',
       text: '暂无数据',
       isAnomaly: false,
       rawValue: null,
+      reason: hasDenominator && Number(denominator) === 0 ? 'zero_denominator' : 'missing_value',
+      collectionHealth,
     }
   }
 
@@ -32,6 +93,8 @@ export function evaluateStrictRate(value, { collected = true, denominator = null
       text: '数据异常',
       isAnomaly: true,
       rawValue: value,
+      reason: 'non_finite_value',
+      collectionHealth,
     }
   }
 
@@ -42,15 +105,42 @@ export function evaluateStrictRate(value, { collected = true, denominator = null
       text: '数据异常',
       isAnomaly: true,
       rawValue: num,
+      reason: 'out_of_range',
+      collectionHealth,
     }
   }
 
-  if (denominator !== null && denominator !== undefined && (!isValidFiniteNumber(denominator) || Number(denominator) <= 0)) {
+  if (!hasDenominator) {
+    if (requireDenominator) {
+      return {
+        status: 'anomaly',
+        text: '数据异常',
+        isAnomaly: true,
+        rawValue: num,
+        reason: 'missing_denominator',
+        collectionHealth,
+      }
+    }
+  } else if (Number(denominator) <= 0) {
     return {
-      status: 'uncomputable',
-      text: '暂无数据',
-      isAnomaly: false,
-      rawValue: null,
+      status: 'anomaly',
+      text: '数据异常',
+      isAnomaly: true,
+      rawValue: num,
+      reason: 'zero_denominator_with_value',
+      collectionHealth,
+    }
+  } else if (hasNumerator) {
+    const expected = Number(numerator) / Number(denominator)
+    if (Math.abs(num - expected) > tolerance) {
+      return {
+        status: 'anomaly',
+        text: '数据异常',
+        isAnomaly: true,
+        rawValue: num,
+        reason: 'rate_mismatch',
+        collectionHealth,
+      }
     }
   }
 
@@ -59,5 +149,7 @@ export function evaluateStrictRate(value, { collected = true, denominator = null
     text: `${(num * 100).toFixed(1)}%`,
     isAnomaly: false,
     rawValue: num,
+    reason: 'ok',
+    collectionHealth,
   }
 }

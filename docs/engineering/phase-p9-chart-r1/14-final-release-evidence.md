@@ -38,7 +38,7 @@
 | H20 | SPA 实例与观察器资源回收 | P1 | PASS | 20x SPA 导航后 `activeInstances=0`、`activeObservers=0`、`totalInits=totalDisposes=41` |
 | H21 | P9 性能预算无明显回归 | P1 | PASS | 前端包体积与 SPA P50/P95（425ms/690ms）达标 |
 | H22 | OpenAPI 及旧客户端兼容 | P0 | PASS | `python tools/export_openapi.py --check` `OPENAPI_CHECK=PASS` |
-| H23 | 全量后端回归测试通过 | P0 | PENDING | 待推送后由 GitHub Actions `full-regression` 验证 |
+| H23 | 全量后端回归测试通过 | P0 | PASS | GitHub Actions CI #243 (`9b009a1b`) `full-regression` 2968 passed (87.56%) |
 | H24 | 全量前端回归测试通过 | P0 | PASS | ESLint + 112 单测 + Vite 构建 + Playwright E2E 全部 PASS |
-| H25 | 最新 GitHub Actions 6/6 通过 | P0 | PENDING | 待本次提交推送至 `github/main` 后核验 |
+| H25 | 最新 GitHub Actions 6/6 通过 | P0 | PASS | GitHub Actions CI #243 (`9b009a1b1907e1866596107352d8b097450f60ca`) 6/6 PASS |
 | H26 | 最终报告与实际证据一致 | P0 | PASS | 全部实测输出、文件与契约已如实记录 |

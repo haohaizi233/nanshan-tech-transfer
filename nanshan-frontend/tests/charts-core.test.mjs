@@ -376,3 +376,52 @@ test('23. 严格 KPI 比例质量校验：拒绝 113.1% / 120% / -5% 等异常�
   assert.equal(badNaN.status, 'anomaly')
   assert.equal(badNaN.text, '数据异常')
 })
+
+test('24. 严格 KPI 分子/分母交叉校验矩阵（16 项边界与数学一致性）', () => {
+  // 1. 正常比例
+  assert.deepEqual(
+    { status: evaluateStrictRate(0.65, { denominator: 100 }).status, text: evaluateStrictRate(0.65, { denominator: 100 }).text },
+    { status: 'ok', text: '65.0%' },
+  )
+  // 2. 真实 0%
+  assert.equal(evaluateStrictRate(0, { numerator: 0, denominator: 100 }).text, '0.0%')
+  // 3. null + 分母 100 -> 暂无数据
+  assert.equal(evaluateStrictRate(null, { denominator: 100 }).text, '暂无数据')
+  // 4. 有比例但分母为 0 -> 数据异常
+  assert.equal(evaluateStrictRate(0.65, { denominator: 0 }).status, 'anomaly')
+  // 5. 有比例但分母为 null -> 不得显示 65.0%
+  const missNull = evaluateStrictRate(0.65, { denominator: null })
+  assert.equal(missNull.status, 'anomaly')
+  assert.equal(missNull.reason, 'missing_denominator')
+  // 6. 有比例但分母为 undefined -> 不得显示 65.0%
+  const missUndef = evaluateStrictRate(0.65, { denominator: undefined })
+  assert.equal(missUndef.status, 'anomaly')
+  assert.equal(missUndef.reason, 'missing_denominator')
+  // 7-10. 越界 / NaN / Infinity
+  assert.equal(evaluateStrictRate(1.131, { denominator: 100 }).status, 'anomaly')
+  assert.equal(evaluateStrictRate(-0.05, { denominator: 100 }).status, 'anomaly')
+  assert.equal(evaluateStrictRate(NaN, { denominator: 100 }).status, 'anomaly')
+  assert.equal(evaluateStrictRate(Infinity, { denominator: 100 }).status, 'anomaly')
+  // 11. 分子/分母交叉一致
+  assert.equal(evaluateStrictRate(0.65, { numerator: 65, denominator: 100 }).text, '65.0%')
+  // 12. 分子/分母与比例不一致（65/100 != 0.95）
+  const mismatch = evaluateStrictRate(0.95, { numerator: 65, denominator: 100 })
+  assert.equal(mismatch.status, 'anomaly')
+  assert.equal(mismatch.reason, 'rate_mismatch')
+  // 13. 分子大于分母
+  const numGtDen = evaluateStrictRate(0.8, { numerator: 120, denominator: 100 })
+  assert.equal(numGtDen.status, 'anomaly')
+  assert.equal(numGtDen.reason, 'numerator_gt_denominator')
+  // 14. 非法负分子或小数分母
+  assert.equal(evaluateStrictRate(0.5, { numerator: -1, denominator: 100 }).reason, 'invalid_numerator')
+  assert.equal(evaluateStrictRate(0.5, { numerator: 1, denominator: 1.5 }).reason, 'invalid_denominator')
+  // 15. 实时采集关闭但历史表可读（collected=true, collectionHealth=disabled）仍可展示历史比例
+  const histOk = evaluateStrictRate(0.25, { collected: true, collectionHealth: 'disabled', numerator: 1, denominator: 4 })
+  assert.equal(histOk.status, 'ok')
+  assert.equal(histOk.text, '25.0%')
+  assert.equal(histOk.collectionHealth, 'disabled')
+  // 16. 数据源不可用（collected=false, collectionHealth=unavailable）
+  const unavail = evaluateStrictRate(null, { collected: false, collectionHealth: 'unavailable' })
+  assert.equal(unavail.status, 'uncollected')
+  assert.equal(unavail.text, '统计暂不可用')
+})

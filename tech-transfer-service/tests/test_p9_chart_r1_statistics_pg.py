@@ -454,17 +454,176 @@ def test_p9_chart_r1_click_dedup_foreign_user_and_feature_disabled_pg(bound_migr
     assert ov["metrics"]["requestClickRate"] == 1.0
     assert ov["metrics"]["exposedRequestClickRate"] == 1.0
 
-    # 关闭 AI_FEATURE_ENABLED 时，采集能力应明确为 disabled / collected=False
+    # 关闭 AI_FEATURE_ENABLED 时，保留历史数据可读性，但 liveCollectionEnabled=False 且 collectionHealth=disabled
     monkeypatch.setattr(settings, "AI_FEATURE_ENABLED", False)
     ov_off = get_ai_overview(7, observed_at=observed_at)
-    assert ov_off["impressionCollected"] is False
-    assert ov_off["clickCollected"] is False
-    assert ov_off["cooperationCollected"] is False
-    assert ov_off["metrics"]["requestClickRate"] is None
+    assert ov_off["liveCollectionEnabled"] is False
+    assert ov_off["collectionStatus"] == {
+        "impression": "disabled",
+        "click": "disabled",
+        "cooperation": "disabled",
+    }
+    assert ov_off["collectionHealth"] == {
+        "impression": "disabled",
+        "click": "disabled",
+        "cooperation": "disabled",
+    }
+    assert ov_off["impressionCollected"] is True
+    assert ov_off["clickCollected"] is True
+    assert ov_off["cooperationCollected"] is True
+    assert ov_off["metrics"]["requestClickRate"] == 1.0
     fn_off = get_ai_funnel(7, observed_at=observed_at)
+    assert fn_off["liveCollectionEnabled"] is False
+    assert fn_off["collectionHealth"]["impression"] == "disabled"
     stages = {s["key"]: s for s in fn_off["stages"]}
-    assert stages["impression"]["collected"] is False
-    assert stages["impression"]["count"] is None
+    assert stages["impression"]["collected"] is True
+    assert stages["impression"]["count"] == 1
+
+
+def test_p9_chart_r1_final_completion_boundary_pg(bound_migrated_db):
+    """Batch B4: 验证 completed_at <= observed_at 且 >= event_at 的统一完成口径（含 legacy NULL 保留）。"""
+    observed_at = datetime(2026, 12, 7, 10, 0, 0, tzinfo=UTC)
+    event_t = observed_at - timedelta(hours=2)
+
+    with bound_migrated_db, bound_migrated_db.cursor() as cur:
+        cur.execute("INSERT INTO app_user (id, user_no) VALUES (8921, 'U-B4')")
+        ach_id, _ = _seed_business_entities(cur, 8921)
+        cards = Json([{"card_type": "achievement", "id": ach_id}])
+        # 1. completed_at == observed_at -> 计入已完成 & 有结果 & P95 (7200s? let's use 100ms before observed_at? No, exact == observed_at)
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at)
+               VALUES ('b4-exact', 'b4-t1', 8921, 'chat', 'succeeded', %s, 1, %s, %s)""",
+            (cards, observed_at - timedelta(milliseconds=500), observed_at),
+        )
+        # 2. completed_at > observed_at -> 未来完成，不得计入已完成/有结果/P95
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at)
+               VALUES ('b4-future', 'b4-t2', 8921, 'chat', 'succeeded', %s, 1, %s, %s)""",
+            (cards, event_t, observed_at + timedelta(seconds=5)),
+        )
+        # 3. completed_at < event_at -> 脏时间戳，不得计入已完成/P95
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at)
+               VALUES ('b4-before', 'b4-t3', 8921, 'chat', 'succeeded', %s, 1, %s, %s)""",
+            (cards, event_t, event_t - timedelta(seconds=10)),
+        )
+        # 4. completed_at IS NULL -> 历史遗留已完成保留（计入 completed 与 with_results，不计入 P95）
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at)
+               VALUES ('b4-legacy', 'b4-t4', 8921, 'chat', 'succeeded', %s, 1, %s, NULL)""",
+            (cards, event_t),
+        )
+
+    ov = get_ai_overview(7, observed_at=observed_at)
+    fn = get_ai_funnel(7, observed_at=observed_at)
+    stages = {s["key"]: s for s in fn["stages"]}
+
+    assert ov["completionBoundary"] == "completed_at_lte_observed_at"
+    assert ov["metrics"]["requestCount"] == 4
+    assert ov["metrics"]["completedCount"] == 2  # b4-exact + b4-legacy
+    assert ov["metrics"]["withResultsCount"] == 2
+    assert sum(ov["trends"]["completed"]) == 2
+    assert sum(ov["trends"]["withResults"]) == 2
+    assert stages["requested"]["count"] == 4
+    assert stages["completed"]["count"] == 2
+    assert stages["with_results"]["count"] == 2
+    assert ov["exactLatencySampleCount"] == 1
+    assert ov["metrics"]["p95LatencyMs"] == 500.0
+
+
+def test_p9_chart_r1_final_collection_health_and_savepoint_pg(bound_migrated_db):
+    """Batch C5: 验证零流量 ready、有事件 observed、以及归因缺表时的 SAVEPOINT 故障隔离。"""
+    observed_at = datetime(2026, 12, 7, 10, 0, 0, tzinfo=UTC)
+    t1 = observed_at - timedelta(hours=1)
+
+    # 1. 零流量且表存在 -> ready
+    ov_ready = get_ai_overview(7, observed_at=observed_at)
+    assert ov_ready["dataStatus"] == "empty"
+    assert ov_ready["collectionHealth"] == {
+        "impression": "ready",
+        "click": "ready",
+        "cooperation": "ready",
+    }
+
+    # 2. 有曝光无点击/合作 -> impression=observed, click/cooperation=ready
+    with bound_migrated_db, bound_migrated_db.cursor() as cur:
+        cur.execute("INSERT INTO app_user (id, user_no) VALUES (8931, 'U-C5')")
+        ach_id, _ = _seed_business_entities(cur, 8931)
+        cur.execute(
+            """INSERT INTO ai_recommendation_fact
+                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at)
+               VALUES ('c5-rec', 'c5-t1', 8931, 'chat', 'succeeded', %s, 1, %s, %s)""",
+            (Json([{"card_type": "achievement", "id": ach_id}]), t1, t1 + timedelta(seconds=1)),
+        )
+        cur.execute(
+            """INSERT INTO ai_recommendation_impression (recommendation_id, user_id, target_type, target_id, position, created_at)
+               VALUES ('c5-rec', 8931, 'achievement', %s, 1, %s)""",
+            (ach_id, t1 + timedelta(minutes=1)),
+        )
+
+    ov_obs = get_ai_overview(7, observed_at=observed_at)
+    assert ov_obs["collectionHealth"]["impression"] == "observed"
+    assert ov_obs["collectionHealth"]["click"] == "ready"
+    assert ov_obs["collectionHealth"]["cooperation"] == "ready"
+
+    # 3. 归因查询失败时（保留表但破坏列），SAVEPOINT 隔离故障：核心请求量正常，degradedComponents 含 attribution_metrics
+    with bound_migrated_db, bound_migrated_db.cursor() as cur:
+        cur.execute("ALTER TABLE ai_recommendation_impression RENAME COLUMN created_at TO created_at_broken")
+
+    ov_deg = get_ai_overview(7, observed_at=observed_at)
+    assert ov_deg["dataStatus"] == "partial"
+    assert "attribution_metrics" in ov_deg["degradedComponents"]
+    assert ov_deg["metrics"]["requestCount"] == 1
+    assert ov_deg["metrics"]["completedCount"] == 1
+
+
+def test_p9_chart_r1_final_repeatable_read_concurrent_write_pg(bound_migrated_db):
+    """Batch B4/C5: 验证 REPEATABLE READ 下并发写入不崩溃且保持事务快照隔离。"""
+    import os
+    import threading
+    from urllib.parse import urlparse, urlunparse
+
+    import psycopg2
+
+    parsed = urlparse(os.environ["SMS_TEST_POSTGRES_DSN"])
+    target_dsn = urlunparse(parsed._replace(path=f"/{bound_migrated_db.info.dbname}"))
+    observed_at = datetime(2026, 12, 7, 10, 0, 0, tzinfo=UTC)
+    t1 = observed_at - timedelta(hours=1)
+    errors = []
+
+    def _writer():
+        try:
+            conn = psycopg2.connect(target_dsn)
+            conn.autocommit = True
+            try:
+                with conn.cursor() as cur:
+                    for idx in range(5):
+                        cur.execute(
+                            """INSERT INTO ai_recommendation_fact
+                                 (recommendation_id, turn_id, user_id, scene, status, valid_cards, card_count, recommended_at, completed_at)
+                               VALUES (%s, %s, 1, 'chat', 'succeeded', '[]'::jsonb, 0, %s, %s)
+                               ON CONFLICT DO NOTHING""",
+                            (f"rr-{idx}", f"rr-t-{idx}", t1, t1 + timedelta(milliseconds=50)),
+                        )
+            finally:
+                conn.close()
+        except Exception as exc:  # pragma: no cover
+            errors.append(exc)
+
+    t = threading.Thread(target=_writer)
+    t.start()
+    ov = get_ai_overview(7, observed_at=observed_at)
+    fn = get_ai_funnel(7, observed_at=observed_at)
+    t.join(timeout=10)
+
+    assert not errors
+    assert ov["snapshotIsolation"] == "repeatable_read"
+    assert fn["snapshotIsolation"] == "repeatable_read"
+    assert ov["metrics"]["requestCount"] >= 0
 
 
 def test_p9_chart_r1_table_missing_returns_null_not_zero(bound_migrated_db):

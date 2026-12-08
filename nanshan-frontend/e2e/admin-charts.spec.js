@@ -133,20 +133,25 @@ function buildAiOverviewPayload(days, mode = 'normal') {
       metricBasis: 'recommendation_created_date',
       latencyBasis: 'request_completion',
       latencyDataStatus: 'ok',
+      exactLatencySampleCount: compSum,
+      estimatedLatencySampleCount: 0,
       impressionCollected: true,
       clickCollected: true,
       cooperationCollected: true,
+      liveCollectionEnabled: true,
+      collectionHealth: { impression: 'observed', click: 'observed', cooperation: 'observed' },
       dateRange: { start: dates[0], end: dates[dates.length - 1] },
       windowDays: days,
       updatedAt: '2026-12-07T09:10:00+00:00',
-      metrics: mode === 'abnormal_kpi'
-        ? {
+      metrics: (() => {
+        if (mode === 'abnormal_kpi') {
+          return {
             requestCount: 100,
             completedCount: 120,
             withResultsCount: 136,
             failedCount: 0,
             exposedCount: 50,
-            clickedCount: 0,
+            clickedCount: null,
             cooperationCount: 0,
             successRate: 1.2,
             withResultsRate: 1.131,
@@ -157,23 +162,53 @@ function buildAiOverviewPayload(days, mode = 'normal') {
             avgLatencyMs: 642,
             p95LatencyMs: 1280,
           }
-        : {
-            requestCount: reqSum,
-            completedCount: compSum,
-            withResultsCount: resSum,
-            failedCount: failSum,
-            exposedCount: Math.max(1, Math.floor(resSum * 0.8)),
-            clickedCount: Math.max(0, Math.floor(resSum * 0.3)),
-            cooperationCount: Math.max(0, Math.floor(resSum * 0.05)),
-            successRate: compSum / reqSum,
-            withResultsRate: resSum / compSum,
-            requestClickRate: 0.25,
-            exposedRequestClickRate: 0.375,
+        }
+        if (mode === 'missing_denominator') {
+          return {
+            requestCount: null,
+            completedCount: 65,
+            withResultsCount: 50,
+            failedCount: 0,
+            exposedCount: 40,
+            clickedCount: 10,
+            cooperationCount: 2,
+            successRate: 0.65,
+            withResultsRate: 0.95, // 50 / 65 != 0.95 (rate mismatch)
+            requestClickRate: 0.1,
+            exposedRequestClickRate: 0.25,
             impressionClickRate: null,
-            cooperationRate: 0.055,
+            cooperationRate: 0.02,
             avgLatencyMs: 642,
             p95LatencyMs: 1280,
-          },
+          }
+        }
+        const exposedCount = Math.max(1, Math.floor(resSum * 0.8))
+        const clickedCount = Math.max(0, Math.floor(exposedCount * 0.4))
+        const cooperationCount = Math.max(0, Math.floor(clickedCount * 0.2))
+        return {
+          requestCount: reqSum,
+          completedCount: compSum,
+          withResultsCount: resSum,
+          failedCount: failSum,
+          exposedCount,
+          clickedCount,
+          cooperationCount,
+          successRate: compSum / reqSum,
+          withResultsRate: resSum / compSum,
+          requestClickRate: clickedCount / reqSum,
+          exposedRequestClickRate: clickedCount / exposedCount,
+          impressionClickRate: null,
+          cooperationRate: cooperationCount / reqSum,
+          avgLatencyMs: 642,
+          p95LatencyMs: 1280,
+        }
+      })(),
+      metricDefinitions: mode === 'missing_denominator'
+        ? {
+            successRate: { basis: 'strict_cohort', numerator: 65, denominator: null },
+            withResultsRate: { basis: 'completed_cohort', numerator: 50, denominator: 65 },
+          }
+        : undefined,
       trends: {
         labels,
         dates,
@@ -672,6 +707,24 @@ test('admin charts R1: Tooltip DOM, 3-way race, D4 partial failure, 20x SPA leak
   state.expectHttp500 = false
   await page.locator('.ai-overview .ns-chart-error button').first().click()
   await expect(aiCanvas).toBeVisible()
+
+  // 首次 HTTP 200 unavailable 不得写入“上次成功数据”并应允许重试恢复
+  state.overviewMode = 'unavailable_200'
+  await page.goto('/admin/ai/overview')
+  await expect(page.locator('.ai-overview .error-banner')).toContainText('推荐统计查询失败')
+  await expect(page.locator('.ai-overview .ns-trend-chart .ns-chart-error')).not.toContainText('上次成功数据')
+  state.overviewMode = 'normal'
+  await page.locator('.ai-overview .error-banner button').click()
+  await expect(aiCanvas).toBeVisible()
+
+  // 缺失分母(0.65 / null) 与分子分母不匹配(50/65 != 0.95) 均显示数据异常，不得显示 65.0%
+  state.overviewMode = 'missing_denominator'
+  await page.locator('.ai-overview .toolbar-actions .primary-btn').click()
+  await expect(page.locator('[data-kpi="successRate"] .kpi-value')).toContainText('数据异常')
+  await expect(page.locator('[data-kpi="withResultsRate"] .kpi-value')).toContainText('数据异常')
+  state.overviewMode = 'normal'
+  await page.locator('.ai-overview .toolbar-actions .primary-btn').click()
+  await expect(page.locator('[data-kpi="successRate"] .kpi-value')).not.toContainText('数据异常')
 
   // 7. I6: 4 种分辨率 × 侧边栏展开/收起视觉截图
   const viewports = [

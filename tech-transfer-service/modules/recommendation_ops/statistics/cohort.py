@@ -20,6 +20,21 @@ VALID_CARD_SQL_PREDICATE = (
 )
 
 
+def effective_completed_sql(alias: str = "c", observed_expr: str = "%s::timestamptz") -> str:
+    """时间感知的完成状态判定谓词：
+    - `completed_at <= observed_at` 且 `completed_at >= event_at`：有效完成；
+    - `completed_at > observed_at`：未来完成，在当前观察快照中不得提前计为已完成；
+    - `completed_at < event_at`：非法倒挂完成时间，排除；
+    - `completed_at IS NULL`：历史兼容记录，保留完成语义。
+    """
+    completed_in_sql = ", ".join(f"'{s}'" for s in COMPLETED_STATUSES)
+    return (
+        f"({alias}.raw_status IN ({completed_in_sql}) "
+        f"AND ({alias}.completed_at IS NULL "
+        f"OR ({alias}.completed_at >= {alias}.event_at AND {alias}.completed_at <= {observed_expr})))"
+    )
+
+
 def normalize_status(raw_status: str | None, result_count: int) -> str:
     """将历史/当前状态字段归一化为标准推荐状态。"""
     s = (raw_status or "").strip().lower()
@@ -176,7 +191,7 @@ def build_attribution_ctes(
     include_cooperations: bool = True,
 ) -> list[str]:
     """构造推荐概览与转化漏斗共用的归因 CTE 列表，保证严格前置事件顺序与时间边界一致。"""
-    completed_in_sql = ", ".join(f"'{s}'" for s in COMPLETED_STATUSES)
+    completed_pred = effective_completed_sql("c", "b.observed_at")
     ctes = [
         "bounds AS (SELECT make_interval(days => %s) AS duration, %s::timestamptz AS observed_at)",
         f"cohort AS ({cohort_sql})",
@@ -198,8 +213,7 @@ def build_attribution_ctes(
             CROSS JOIN LATERAL jsonb_array_elements(
                 CASE WHEN jsonb_typeof(c.cards) = 'array' THEN c.cards ELSE '[]'::jsonb END
             ) card
-            WHERE c.raw_status IN ({completed_in_sql})
-              AND (c.completed_at IS NULL OR c.completed_at <= b.observed_at)
+            WHERE {completed_pred}
               AND {VALID_CARD_SQL_PREDICATE}
         )
         """,
