@@ -154,13 +154,13 @@ async function runExperiment(browser, exp) {
 
   const suffix = exp.perfMonitor ? '?perf=1' : ''
   await page.goto(`${BASE_URL}/admin/achievements${suffix}`, { waitUntil: 'networkidle' })
-  if (exp.table) await page.waitForSelector('table tbody tr', { timeout: 10000 })
+  if (exp.table) await page.locator('table tbody tr').first().waitFor({ state: 'visible', timeout: 10000 })
 
   const cycleOnce = async () => {
     if (exp.kg) {
       await page.locator('.sidebar .menu-item', { hasText: '科技知识图谱' }).click()
       await page.waitForURL(/\/admin\/knowledge-graph/, { timeout: 15000 })
-      await page.waitForSelector('.kg-g6-container canvas', { timeout: 15000 })
+      await page.locator('.kg-g6-container canvas').first().waitFor({ state: 'visible', timeout: 15000 })
       await page.waitForTimeout(200)
       if (exp.zoomClicks > 0) {
         for (let z = 0; z < exp.zoomClicks; z += 1) {
@@ -170,11 +170,11 @@ async function runExperiment(browser, exp) {
     } else {
       await page.locator('.sidebar .menu-item', { hasText: '数据概览' }).click()
       await page.waitForURL(/\/admin\/overview/, { timeout: 15000 })
-      await page.waitForSelector('h1:has-text("数据概览")', { timeout: 15000 })
+      await page.locator('h1:has-text("数据概览")').first().waitFor({ state: 'visible', timeout: 15000 })
     }
     await page.locator('.sidebar .menu-item', { hasText: '成果管理' }).click()
     await page.waitForURL(/\/admin\/achievements/, { timeout: 15000 })
-    await page.waitForSelector('h1:has-text("成果管理")', { timeout: 15000 })
+    await page.locator('h1:has-text("成果管理")').first().waitFor({ state: 'visible', timeout: 15000 })
   }
 
   // Warmup 1 cycle

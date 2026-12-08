@@ -1,0 +1,405 @@
+{
+  "generatedAt": "2026-12-08T00:01:01.158Z",
+  "experiments": [
+    {
+      "name": "A_no_kg_no_table_no_perf",
+      "config": {
+        "name": "A_no_kg_no_table_no_perf",
+        "kg": false,
+        "table": false,
+        "perfMonitor": false,
+        "zoomClicks": 0
+      },
+      "checkpoints": [
+        {
+          "cycles": 0,
+          "jsHeapUsedMB": 4.34,
+          "cdpNodes": 446,
+          "cdpJsEventListeners": 146,
+          "cdpDocuments": 2,
+          "liveDomNodes": 209,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 1,
+          "jsHeapUsedMB": 4.55,
+          "cdpNodes": 446,
+          "cdpJsEventListeners": 146,
+          "cdpDocuments": 2,
+          "liveDomNodes": 209,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 5,
+          "jsHeapUsedMB": 4.87,
+          "cdpNodes": 446,
+          "cdpJsEventListeners": 146,
+          "cdpDocuments": 2,
+          "liveDomNodes": 209,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 10,
+          "jsHeapUsedMB": 5.06,
+          "cdpNodes": 446,
+          "cdpJsEventListeners": 146,
+          "cdpDocuments": 2,
+          "liveDomNodes": 209,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        }
+      ],
+      "delta10": {
+        "nodesPerCycle": 0,
+        "listenersPerCycle": 0,
+        "heapDeltaMB": 0.72
+      }
+    },
+    {
+      "name": "B_kg_no_table_no_perf",
+      "config": {
+        "name": "B_kg_no_table_no_perf",
+        "kg": true,
+        "table": false,
+        "perfMonitor": false,
+        "zoomClicks": 0
+      },
+      "checkpoints": [
+        {
+          "cycles": 0,
+          "jsHeapUsedMB": 7.11,
+          "cdpNodes": 443,
+          "cdpJsEventListeners": 147,
+          "cdpDocuments": 2,
+          "liveDomNodes": 206,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 1,
+          "jsHeapUsedMB": 7.56,
+          "cdpNodes": 443,
+          "cdpJsEventListeners": 150,
+          "cdpDocuments": 2,
+          "liveDomNodes": 206,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 5,
+          "jsHeapUsedMB": 8.37,
+          "cdpNodes": 443,
+          "cdpJsEventListeners": 162,
+          "cdpDocuments": 2,
+          "liveDomNodes": 206,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 10,
+          "jsHeapUsedMB": 8.97,
+          "cdpNodes": 443,
+          "cdpJsEventListeners": 177,
+          "cdpDocuments": 2,
+          "liveDomNodes": 206,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        }
+      ],
+      "delta10": {
+        "nodesPerCycle": 0,
+        "listenersPerCycle": 3,
+        "heapDeltaMB": 1.86
+      }
+    },
+    {
+      "name": "C_kg_table_no_perf",
+      "config": {
+        "name": "C_kg_table_no_perf",
+        "kg": true,
+        "table": true,
+        "perfMonitor": false,
+        "zoomClicks": 0
+      },
+      "checkpoints": [
+        {
+          "cycles": 0,
+          "jsHeapUsedMB": 7.21,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 187,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 1,
+          "jsHeapUsedMB": 7.67,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 190,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 5,
+          "jsHeapUsedMB": 8.51,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 202,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 10,
+          "jsHeapUsedMB": 9.08,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 217,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        }
+      ],
+      "delta10": {
+        "nodesPerCycle": 0,
+        "listenersPerCycle": 3,
+        "heapDeltaMB": 1.87
+      }
+    },
+    {
+      "name": "D_kg_table_perf_no_zoom",
+      "config": {
+        "name": "D_kg_table_perf_no_zoom",
+        "kg": true,
+        "table": true,
+        "perfMonitor": true,
+        "zoomClicks": 0
+      },
+      "checkpoints": [
+        {
+          "cycles": 0,
+          "jsHeapUsedMB": 7.22,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 187,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 1,
+          "jsHeapUsedMB": 7.7,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 190,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 5,
+          "jsHeapUsedMB": 8.54,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 202,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 10,
+          "jsHeapUsedMB": 9.11,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 217,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        }
+      ],
+      "delta10": {
+        "nodesPerCycle": 0,
+        "listenersPerCycle": 3,
+        "heapDeltaMB": 1.89
+      }
+    },
+    {
+      "name": "E_kg_table_perf_1_zoom",
+      "config": {
+        "name": "E_kg_table_perf_1_zoom",
+        "kg": true,
+        "table": true,
+        "perfMonitor": true,
+        "zoomClicks": 1,
+        "captureRetainer": true
+      },
+      "checkpoints": [
+        {
+          "cycles": 0,
+          "jsHeapUsedMB": 7.27,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 187,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 1,
+          "jsHeapUsedMB": 7.75,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 190,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 5,
+          "jsHeapUsedMB": 8.56,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 202,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 10,
+          "jsHeapUsedMB": 9.12,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 217,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        }
+      ],
+      "delta10": {
+        "nodesPerCycle": 0,
+        "listenersPerCycle": 3,
+        "heapDeltaMB": 1.85
+      }
+    },
+    {
+      "name": "F_kg_table_perf_2_zoom",
+      "config": {
+        "name": "F_kg_table_perf_2_zoom",
+        "kg": true,
+        "table": true,
+        "perfMonitor": true,
+        "zoomClicks": 2
+      },
+      "checkpoints": [
+        {
+          "cycles": 0,
+          "jsHeapUsedMB": 7.3,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 187,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 1,
+          "jsHeapUsedMB": 7.78,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 190,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 5,
+          "jsHeapUsedMB": 8.56,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 202,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 10,
+          "jsHeapUsedMB": 9.14,
+          "cdpNodes": 822,
+          "cdpJsEventListeners": 217,
+          "cdpDocuments": 2,
+          "liveDomNodes": 404,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        }
+      ],
+      "delta10": {
+        "nodesPerCycle": 0,
+        "listenersPerCycle": 3,
+        "heapDeltaMB": 1.84
+      }
+    },
+    {
+      "name": "G_no_kg_table_perf",
+      "config": {
+        "name": "G_no_kg_table_perf",
+        "kg": false,
+        "table": true,
+        "perfMonitor": true,
+        "zoomClicks": 0
+      },
+      "checkpoints": [
+        {
+          "cycles": 0,
+          "jsHeapUsedMB": 4.46,
+          "cdpNodes": 825,
+          "cdpJsEventListeners": 186,
+          "cdpDocuments": 2,
+          "liveDomNodes": 407,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 1,
+          "jsHeapUsedMB": 4.69,
+          "cdpNodes": 825,
+          "cdpJsEventListeners": 186,
+          "cdpDocuments": 2,
+          "liveDomNodes": 407,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 5,
+          "jsHeapUsedMB": 5.03,
+          "cdpNodes": 825,
+          "cdpJsEventListeners": 186,
+          "cdpDocuments": 2,
+          "liveDomNodes": 407,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        },
+        {
+          "cycles": 10,
+          "jsHeapUsedMB": 5.19,
+          "cdpNodes": 825,
+          "cdpJsEventListeners": 186,
+          "cdpDocuments": 2,
+          "liveDomNodes": 407,
+          "activeGraphInstances": 0,
+          "pendingGraphRafs": 0
+        }
+      ],
+      "delta10": {
+        "nodesPerCycle": 0,
+        "listenersPerCycle": 0,
+        "heapDeltaMB": 0.73
+      }
+    }
+  ]
+}

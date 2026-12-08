@@ -1,0 +1,307 @@
+{
+  "commitSha": "304c85c",
+  "browserVersion": "159.0.8154.6",
+  "operatingSystem": "win32 10.0.19045 (x64)",
+  "cpuModel": "12th Gen Intel(R) Core(TM) i7-12700K",
+  "totalMemGB": 31.77,
+  "nodeVersion": "v26.13.0",
+  "generatedAt": "2026-12-07T17:06:37.558Z",
+  "mode": "memory-kg",
+  "appShellMounts": 1,
+  "consoleErrors": [],
+  "pageErrors": [],
+  "checkpoints": [
+    {
+      "cycles": 0,
+      "naturalHeapMB": 15.1,
+      "forcedGcHeapMB": 10.23,
+      "domNodes": 1178,
+      "jsEventListeners": 244,
+      "liveDomNodes": 423,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0
+    },
+    {
+      "cycles": 5,
+      "naturalHeapMB": 38.74,
+      "forcedGcHeapMB": 12,
+      "domNodes": 2688,
+      "jsEventListeners": 419,
+      "liveDomNodes": 423,
+      "activeGraphInstances": 0,
+      "pendingGraphRafs": 0
+    }
+  ],
+  "retainerDiff": {
+    "beforeNodeCount": 285948,
+    "afterNodeCount": 315187,
+    "beforeCategories": {
+      "other": {
+        "count": 247502,
+        "selfBytes": 14468305
+      },
+      "detached_dom": {
+        "count": 688,
+        "selfBytes": 88528
+      },
+      "event_listener": {
+        "count": 1006,
+        "selfBytes": 692316
+      },
+      "dom_or_blink": {
+        "count": 21170,
+        "selfBytes": 2443980
+      },
+      "vue_runtime": {
+        "count": 3,
+        "selfBytes": 80
+      },
+      "canvas": {
+        "count": 40,
+        "selfBytes": 14096
+      },
+      "g6_object": {
+        "count": 1,
+        "selfBytes": 20
+      },
+      "closure": {
+        "count": 15538,
+        "selfBytes": 467620
+      }
+    },
+    "afterCategories": {
+      "other": {
+        "count": 271045,
+        "selfBytes": 16374725
+      },
+      "detached_dom": {
+        "count": 1358,
+        "selfBytes": 176704
+      },
+      "event_listener": {
+        "count": 1696,
+        "selfBytes": 713244
+      },
+      "dom_or_blink": {
+        "count": 24441,
+        "selfBytes": 2700324
+      },
+      "vue_runtime": {
+        "count": 3,
+        "selfBytes": 80
+      },
+      "canvas": {
+        "count": 60,
+        "selfBytes": 27872
+      },
+      "g6_object": {
+        "count": 1,
+        "selfBytes": 20
+      },
+      "closure": {
+        "count": 16583,
+        "selfBytes": 496920
+      }
+    },
+    "top20Growing": [
+      {
+        "category": "other",
+        "name": "Object",
+        "beforeCount": 5148,
+        "afterCount": 7904,
+        "countDelta": 2756,
+        "selfBytesDelta": 158108
+      },
+      {
+        "category": "other",
+        "name": "et",
+        "beforeCount": 800,
+        "afterCount": 3550,
+        "countDelta": 2750,
+        "selfBytesDelta": 121000
+      },
+      {
+        "category": "other",
+        "name": "tt",
+        "beforeCount": 824,
+        "afterCount": 3474,
+        "countDelta": 2650,
+        "selfBytesDelta": 116600
+      },
+      {
+        "category": "other",
+        "name": "Array",
+        "beforeCount": 2586,
+        "afterCount": 3533,
+        "countDelta": 947,
+        "selfBytesDelta": 15152
+      },
+      {
+        "category": "dom_or_blink",
+        "name": "blink::UniqueElementData",
+        "beforeCount": 614,
+        "afterCount": 1374,
+        "countDelta": 760,
+        "selfBytesDelta": 85120
+      },
+      {
+        "category": "other",
+        "name": "system / PropertyArray",
+        "beforeCount": 1923,
+        "afterCount": 2644,
+        "countDelta": 721,
+        "selfBytesDelta": 17384
+      },
+      {
+        "category": "closure",
+        "name": "(unnamed)",
+        "beforeCount": 2469,
+        "afterCount": 2894,
+        "countDelta": 425,
+        "selfBytesDelta": 11920
+      },
+      {
+        "category": "dom_or_blink",
+        "name": "Text",
+        "beforeCount": 319,
+        "afterCount": 713,
+        "countDelta": 394,
+        "selfBytesDelta": 26576
+      },
+      {
+        "category": "other",
+        "name": "system / JSProxy",
+        "beforeCount": 184,
+        "afterCount": 569,
+        "countDelta": 385,
+        "selfBytesDelta": 7700
+      },
+      {
+        "category": "other",
+        "name": "system / WeakArrayList",
+        "beforeCount": 375,
+        "afterCount": 723,
+        "countDelta": 348,
+        "selfBytesDelta": 28372
+      },
+      {
+        "category": "dom_or_blink",
+        "name": "blink::NodeRareData",
+        "beforeCount": 263,
+        "afterCount": 588,
+        "countDelta": 325,
+        "selfBytesDelta": 11568
+      },
+      {
+        "category": "other",
+        "name": "Map",
+        "beforeCount": 184,
+        "afterCount": 504,
+        "countDelta": 320,
+        "selfBytesDelta": 5120
+      },
+      {
+        "category": "dom_or_blink",
+        "name": "blink::NodeRareData::DataFieldWrapper<gfx::Vector2dF>",
+        "beforeCount": 144,
+        "afterCount": 459,
+        "countDelta": 315,
+        "selfBytesDelta": 7560
+      },
+      {
+        "category": "other",
+        "name": "tn",
+        "beforeCount": 130,
+        "afterCount": 340,
+        "countDelta": 210,
+        "selfBytesDelta": 6720
+      },
+      {
+        "category": "other",
+        "name": "system / StackFrameInfo",
+        "beforeCount": 45,
+        "afterCount": 235,
+        "countDelta": 190,
+        "selfBytesDelta": 3800
+      },
+      {
+        "category": "other",
+        "name": "system / ExternalStringData",
+        "beforeCount": 708,
+        "afterCount": 893,
+        "countDelta": 185,
+        "selfBytesDelta": 5816
+      },
+      {
+        "category": "other",
+        "name": "v8::internal::ExternalStringResourceWrapper",
+        "beforeCount": 692,
+        "afterCount": 877,
+        "countDelta": 185,
+        "selfBytesDelta": 2960
+      },
+      {
+        "category": "event_listener",
+        "name": "V8EventListener",
+        "beforeCount": 242,
+        "afterCount": 417,
+        "countDelta": 175,
+        "selfBytesDelta": 7000
+      },
+      {
+        "category": "event_listener",
+        "name": "EventListener",
+        "beforeCount": 244,
+        "afterCount": 419,
+        "countDelta": 175,
+        "selfBytesDelta": 5600
+      },
+      {
+        "category": "event_listener",
+        "name": "blink::RegisteredEventListener",
+        "beforeCount": 244,
+        "afterCount": 419,
+        "countDelta": 175,
+        "selfBytesDelta": 2800
+      }
+    ],
+    "retainerPaths": [
+      {
+        "target": "native:blink::UniqueElementData",
+        "paths": [
+          "(element:[10]) synthetic:(GC roots) -> (internal:34 / DevTools console) synthetic:(Global handles) -> (element:[8]) native:<h1 data-v-bb1896e6=\"\"> -> (element:[5]) native:<div data-v-bb1896e6=\"\"> -> (element:[2]) native:<span data-v-bb1896e6=\"\" class=\"heading-icon\" aria-hidden=\"true\"> -> native:blink::UniqueElementData"
+        ]
+      },
+      {
+        "target": "string:Text",
+        "paths": [
+          "(element:[8]) synthetic:(GC roots) -> (internal:42) synthetic:(Eternal handles) -> (hidden:(GC roots)) native:system / FunctionTemplateInfo -> string:Text"
+        ]
+      },
+      {
+        "target": "native:blink::NodeRareData",
+        "paths": [
+          "(no strong path found within maxDepth)"
+        ]
+      },
+      {
+        "target": "native:blink::NodeRareData::DataFieldWrapper<gfx::Vector2dF>",
+        "paths": [
+          "(element:[10]) synthetic:(GC roots) -> (internal:24 / DevTools console) synthetic:(Global handles) -> (element:[9]) native:<canvas width=\"798\" height=\"570\" tabindex=\"1\" style=\"width: 798px; height: 570px; grid-area: 1 / 1 / 2 / 2; outline: none; pointer-events: none;\"> -> (element:[4]) native:blink::NodeRareData -> native:blink::NodeRareData::DataFieldWrapper<gfx::Vector2dF>"
+        ]
+      },
+      {
+        "target": "native:V8EventListener",
+        "paths": [
+          "(no strong path found within maxDepth)"
+        ]
+      },
+      {
+        "target": "native:EventListener",
+        "paths": [
+          "(no strong path found within maxDepth)"
+        ]
+      }
+    ]
+  }
+}

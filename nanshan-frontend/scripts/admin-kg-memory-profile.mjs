@@ -281,10 +281,10 @@ async function run() {
       if (profileMode === 'overview') {
         await page.locator('.sidebar .menu-item', { hasText: '数据概览' }).click()
         await page.waitForURL(/\/admin\/overview/, { timeout: 15000 })
-        await page.waitForSelector('h1:has-text("数据概览")', { timeout: 15000 })
+        await page.locator('h1:has-text("数据概览")').first().waitFor({ state: 'visible', timeout: 15000 })
         await page.locator('.sidebar .menu-item', { hasText: '成果管理' }).click()
         await page.waitForURL(/\/admin\/achievements/, { timeout: 15000 })
-        await page.waitForSelector('h1:has-text("成果管理")', { timeout: 15000 })
+        await page.locator('h1:has-text("成果管理")').first().waitFor({ state: 'visible', timeout: 15000 })
         return
       }
       const prevRenders = await page.evaluate(() => window.__NANSHAN_PERF__?.getSnapshot?.().counters?.graphRenders || 0)

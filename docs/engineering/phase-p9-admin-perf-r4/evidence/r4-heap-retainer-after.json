@@ -1,0 +1,274 @@
+{
+  "generatedAt": "2026-12-08T00:00:52.581Z",
+  "experiment": "E_kg_table_perf_1_zoom",
+  "beforeNodeCount": 217443,
+  "afterNodeCount": 230198,
+  "beforeCategories": {
+    "other": {
+      "count": 186133,
+      "selfBytes": 10688740
+    },
+    "event_listener": {
+      "count": 775,
+      "selfBytes": 354860
+    },
+    "dom_or_blink": {
+      "count": 18251,
+      "selfBytes": 2072516
+    },
+    "vue_runtime": {
+      "count": 3,
+      "selfBytes": 80
+    },
+    "canvas": {
+      "count": 30,
+      "selfBytes": 6016
+    },
+    "g6_object": {
+      "count": 1,
+      "selfBytes": 20
+    },
+    "closure": {
+      "count": 11782,
+      "selfBytes": 350240
+    },
+    "detached_dom": {
+      "count": 468,
+      "selfBytes": 57720
+    }
+  },
+  "afterCategories": {
+    "other": {
+      "count": 198489,
+      "selfBytes": 12590877
+    },
+    "event_listener": {
+      "count": 865,
+      "selfBytes": 357644
+    },
+    "dom_or_blink": {
+      "count": 18450,
+      "selfBytes": 2109980
+    },
+    "vue_runtime": {
+      "count": 3,
+      "selfBytes": 80
+    },
+    "canvas": {
+      "count": 30,
+      "selfBytes": 6016
+    },
+    "g6_object": {
+      "count": 1,
+      "selfBytes": 20
+    },
+    "closure": {
+      "count": 11892,
+      "selfBytes": 353360
+    },
+    "detached_dom": {
+      "count": 468,
+      "selfBytes": 57720
+    }
+  },
+  "top20Growing": [
+    {
+      "category": "other",
+      "name": "system / WeakArrayList",
+      "beforeCount": 313,
+      "afterCount": 754,
+      "countDelta": 441,
+      "selfBytesDelta": 44884
+    },
+    {
+      "category": "other",
+      "name": "Object",
+      "beforeCount": 3558,
+      "afterCount": 3902,
+      "countDelta": 344,
+      "selfBytesDelta": 8396
+    },
+    {
+      "category": "other",
+      "name": "system / ProtectedFixedArray",
+      "beforeCount": 117,
+      "afterCount": 378,
+      "countDelta": 261,
+      "selfBytesDelta": 3772
+    },
+    {
+      "category": "other",
+      "name": "system / SharedFunctionInfoWrapper",
+      "beforeCount": 116,
+      "afterCount": 377,
+      "countDelta": 261,
+      "selfBytesDelta": 2088
+    },
+    {
+      "category": "other",
+      "name": "Array",
+      "beforeCount": 1803,
+      "afterCount": 2017,
+      "countDelta": 214,
+      "selfBytesDelta": 3424
+    },
+    {
+      "category": "closure",
+      "name": "(unnamed)",
+      "beforeCount": 1067,
+      "afterCount": 1177,
+      "countDelta": 110,
+      "selfBytesDelta": 3120
+    },
+    {
+      "category": "dom_or_blink",
+      "name": "blink::NetworkResourcesData::ResourceData",
+      "beforeCount": 34,
+      "afterCount": 74,
+      "countDelta": 40,
+      "selfBytesDelta": 11840
+    },
+    {
+      "category": "other",
+      "name": "PerformanceResourceTiming",
+      "beforeCount": 33,
+      "afterCount": 73,
+      "countDelta": 40,
+      "selfBytesDelta": 5760
+    },
+    {
+      "category": "event_listener",
+      "name": "V8EventListener",
+      "beforeCount": 186,
+      "afterCount": 216,
+      "countDelta": 30,
+      "selfBytesDelta": 1200
+    },
+    {
+      "category": "event_listener",
+      "name": "EventListener",
+      "beforeCount": 187,
+      "afterCount": 217,
+      "countDelta": 30,
+      "selfBytesDelta": 960
+    },
+    {
+      "category": "event_listener",
+      "name": "blink::RegisteredEventListener",
+      "beforeCount": 187,
+      "afterCount": 217,
+      "countDelta": 30,
+      "selfBytesDelta": 480
+    },
+    {
+      "category": "dom_or_blink",
+      "name": "blink::TextRecord",
+      "beforeCount": 3,
+      "afterCount": 30,
+      "countDelta": 27,
+      "selfBytesDelta": 3888
+    },
+    {
+      "category": "other",
+      "name": "system / UninitializedHeapNumber",
+      "beforeCount": 72,
+      "afterCount": 96,
+      "countDelta": 24,
+      "selfBytesDelta": 288
+    },
+    {
+      "category": "other",
+      "name": "PerformanceEventTiming",
+      "beforeCount": 3,
+      "afterCount": 23,
+      "countDelta": 20,
+      "selfBytesDelta": 5120
+    },
+    {
+      "category": "dom_or_blink",
+      "name": "blink::SoftNavigationContext",
+      "beforeCount": 2,
+      "afterCount": 22,
+      "countDelta": 20,
+      "selfBytesDelta": 4480
+    },
+    {
+      "category": "other",
+      "name": "NavigationHistoryEntry",
+      "beforeCount": 4,
+      "afterCount": 24,
+      "countDelta": 20,
+      "selfBytesDelta": 3840
+    },
+    {
+      "category": "dom_or_blink",
+      "name": "blink::LargestContentfulPaintCalculator",
+      "beforeCount": 2,
+      "afterCount": 22,
+      "countDelta": 20,
+      "selfBytesDelta": 2720
+    },
+    {
+      "category": "other",
+      "name": "PerformanceSoftNavigation",
+      "beforeCount": 2,
+      "afterCount": 22,
+      "countDelta": 20,
+      "selfBytesDelta": 2240
+    },
+    {
+      "category": "other",
+      "name": "DOMRectReadOnly",
+      "beforeCount": 14,
+      "afterCount": 34,
+      "countDelta": 20,
+      "selfBytesDelta": 1120
+    },
+    {
+      "category": "other",
+      "name": "LargestContentfulPaint",
+      "beforeCount": 4,
+      "afterCount": 21,
+      "countDelta": 17,
+      "selfBytesDelta": 2176
+    }
+  ],
+  "retainerPaths": [
+    {
+      "target": "native:blink::NetworkResourcesData::ResourceData",
+      "paths": [
+        "(element:[28]) synthetic:(GC roots) -> (internal:v8_inspector::V8InspectorSessionImpl::V8InspectorSessionImpl(V8InspectorImpl *, int, int, V8Inspector::ManagedChannel *, StringView, V8Inspector::ClientTrustLevel, std::shared_ptr<V8DebuggerBarrier>, V8EmbedderState)@..\\..\\v8\\src\\inspector\\v8-inspector-session-impl.cc:114) synthetic:C++ Persistent roots -> (element:[4]) native:blink::DevToolsSession -> (element:[3]) native:blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::InspectorAgent, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> -> (element:[2]) native:blink::InspectorNetworkAgent -> (element:[1]) native:blink::NetworkResourcesData -> (element:[22]) native:blink::HeapHashTableBacking<blink::HashTable<blink::String, blink::KeyValuePair<blink::String, cppgc::internal::BasicMember<blink::NetworkResourcesData::ResourceData, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>, blink::KeyValuePairExtractor, blink::HashMapValueTraits<blink::HashTraits<String>, blink::HashTraits<cppgc::internal::BasicMember<blink::NetworkResourcesData::ResourceData, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>>, blink::HashTraits<String>, blink::HeapAllocator>> -> native:blink::NetworkResourcesData::ResourceData"
+      ]
+    },
+    {
+      "target": "native:V8EventListener",
+      "paths": [
+        "(no strong path found within maxDepth)"
+      ]
+    },
+    {
+      "target": "native:EventListener",
+      "paths": [
+        "(element:[10]) synthetic:(GC roots) -> (internal:1 / V8PerContextData::context_) synthetic:(Global handles) -> (internal:global_proxy_object) native:system / NativeContext / http://127.0.0.1:4195 -> (element:[27]) native:Window / http://127.0.0.1:4195 -> (element:[1]) native:blink::EventTargetData -> (element:[25]) native:blink::HeapVectorBacking<std::pair<blink::AtomicString, cppgc::internal::BasicMember<blink::BasicHeapVector<blink::internal::HeapCollectionType::kGCed, cppgc::internal::BasicMember<blink::RegisteredEventListener, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>, 1>, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>> -> (element:[1]) native:blink::BasicHeapVector<blink::internal::HeapCollectionType::kGCed, cppgc::internal::BasicMember<blink::RegisteredEventListener, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>, 1> -> (element:[6]) native:blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::RegisteredEventListener, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> -> (element:[1]) native:blink::RegisteredEventListener -> native:EventListener"
+      ]
+    },
+    {
+      "target": "native:blink::RegisteredEventListener",
+      "paths": [
+        "(element:[10]) synthetic:(GC roots) -> (internal:1 / V8PerContextData::context_) synthetic:(Global handles) -> (internal:global_proxy_object) native:system / NativeContext / http://127.0.0.1:4195 -> (element:[27]) native:Window / http://127.0.0.1:4195 -> (element:[1]) native:blink::EventTargetData -> (element:[25]) native:blink::HeapVectorBacking<std::pair<blink::AtomicString, cppgc::internal::BasicMember<blink::BasicHeapVector<blink::internal::HeapCollectionType::kGCed, cppgc::internal::BasicMember<blink::RegisteredEventListener, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>, 1>, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>> -> (element:[1]) native:blink::BasicHeapVector<blink::internal::HeapCollectionType::kGCed, cppgc::internal::BasicMember<blink::RegisteredEventListener, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>, 1> -> (element:[6]) native:blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::RegisteredEventListener, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> -> native:blink::RegisteredEventListener"
+      ]
+    },
+    {
+      "target": "native:blink::TextRecord",
+      "paths": [
+        "(element:[10]) synthetic:(GC roots) -> (internal:13 / DevTools console) synthetic:(Global handles) -> (property:builtins) object:UtilityScript -> (property:performance) object:Object -> (element:[14]) native:Performance -> (element:[19]) native:blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::PerformanceEntry, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> -> (element:[1]) native:PerformanceSoftNavigation -> (element:[2]) native:blink::SoftNavigationContext -> native:blink::TextRecord"
+      ]
+    },
+    {
+      "target": "native:blink::SoftNavigationContext",
+      "paths": [
+        "(element:[10]) synthetic:(GC roots) -> (internal:13 / DevTools console) synthetic:(Global handles) -> (property:builtins) object:UtilityScript -> (property:performance) object:Object -> (element:[14]) native:Performance -> (element:[21]) native:blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::PerformanceEntry, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> -> (element:[1]) native:PerformanceSoftNavigation -> native:blink::SoftNavigationContext"
+      ]
+    }
+  ]
+}

@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execSync, spawn } from 'node:child_process'
 import { chromium } from '@playwright/test'
+import { diffHeapSnapshots } from './profiling/heap-snapshot-reader.mjs'
 
 function readCommitSha() {
   try {
@@ -22,7 +23,9 @@ const outputPath = getArg('--output', null)
 const apiLatencyMs = Number(getArg('--latency', 0))
 const cpuRate = Number(getArg('--cpu-rate', 1))
 const iterations = Number(getArg('--iterations', 30))
-const mode = getArg('--mode', 'bench') // 'bench' | 'kg-scale' | 'memory'
+const mode = getArg('--mode', 'bench') // 'bench' | 'kg-scale' | 'memory' | 'memory-kg'
+const cyclesArg = getArg('--cycles', '0,10,30,60,100')
+const withRetainerDiff = args.includes('--retainer-diff')
 const PORT = Number(getArg('--port', 4173))
 const BASE_URL = `http://127.0.0.1:${PORT}`
 
@@ -413,7 +416,7 @@ async function main() {
 
     const coldT0 = performance.now()
     await page.goto(`${BASE_URL}/admin/overview?perf=1`, { waitUntil: 'domcontentloaded' })
-    await page.waitForSelector('h1:has-text("数据概览")', { timeout: 15000 })
+    await page.locator('h1:has-text("数据概览")').first().waitFor({ state: 'visible', timeout: 15000 })
     const coldMs = Number((performance.now() - coldT0).toFixed(2))
     const initialSnap = await getHeapSnapshot(cdp)
 
@@ -434,10 +437,10 @@ async function main() {
       const visualFeedbackMs = Number((performance.now() - t0).toFixed(2))
       if (urlRegex) await page.waitForURL(urlRegex, { timeout: 15000 })
       const routeCommitMs = Number((performance.now() - t0).toFixed(2))
-      await page.waitForSelector(headingSelector, { timeout: 15000 })
+      await page.locator(headingSelector).first().waitFor({ state: 'visible', timeout: 15000 })
       const shellReadyMs = Number((performance.now() - t0).toFixed(2))
       if (dataSelector === '.kg-g6-container canvas') {
-        await page.waitForSelector(dataSelector, { timeout: 15000 })
+        await page.locator(dataSelector).first().waitFor({ state: 'visible', timeout: 15000 })
         await page.waitForFunction(
           (prev) => {
             const cur = window.__NANSHAN_PERF__?.getSnapshot?.().counters?.graphRenders || 0
@@ -450,7 +453,7 @@ async function main() {
         )
         await page.locator('.kg-zoom-dock button[title="放大"]').click().catch(() => {})
       } else if (dataSelector) {
-        await page.waitForSelector(dataSelector, { timeout: 15000 })
+        await page.locator(dataSelector).first().waitFor({ state: 'visible', timeout: 15000 })
       }
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
       const dataReadyMs = Number((performance.now() - t0).toFixed(2))
@@ -482,9 +485,20 @@ async function main() {
       await clickNav('成果管理', 'h1:has-text("成果管理")', /\/admin\/achievements/, 'table tbody tr', performance.now())
 
       const checkpoints = []
-      const targets = [0, 10, 30, 60, 100]
+      const targets = cyclesArg.split(',').map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n >= 0)
       let completed = 0
-      for (const target of targets) {
+      let snapFirst = null
+      let snapLast = null
+      const captureRaw = async () => {
+        const chunks = []
+        const onChunk = (evt) => chunks.push(evt.chunk)
+        cdp.on('HeapProfiler.addHeapSnapshotChunk', onChunk)
+        await cdp.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false })
+        cdp.off('HeapProfiler.addHeapSnapshotChunk', onChunk)
+        return chunks.join('')
+      }
+      for (let ti = 0; ti < targets.length; ti += 1) {
+        const target = targets[ti]
         while (completed < target) {
           await clickNav('科技知识图谱', 'h1:has-text("科技知识图谱")', /\/admin\/knowledge-graph/, '.kg-g6-container canvas', performance.now())
           await page.locator('.kg-zoom-dock button[title="放大"]').click().catch(() => {})
@@ -492,16 +506,21 @@ async function main() {
           completed += 1
         }
         const snap = await getHeapSnapshot(cdp)
+        const liveDomNodes = await page.evaluate(() => document.querySelectorAll('*').length)
         const perfCounters = await page.evaluate(() => window.__NANSHAN_PERF__?.getSnapshot?.().counters || {})
         checkpoints.push({
           cycles: target,
           ...snap,
+          liveDomNodes,
           activeGraphInstances: perfCounters.activeGraphInstances ?? 0,
           pendingGraphRafs: perfCounters.pendingGraphRafs ?? 0,
         })
+        if (withRetainerDiff && ti === 0) snapFirst = await captureRaw()
+        if (withRetainerDiff && ti === targets.length - 1) snapLast = await captureRaw()
       }
+      const retainerDiff = snapFirst && snapLast ? diffHeapSnapshots(snapFirst, snapLast) : undefined
       const appShellMounts = await page.evaluate(() => window.__NANSHAN_APP_SHELL_MOUNTS__ || 0)
-      output = { generatedAt: new Date().toISOString(), mode, appShellMounts, consoleErrors, pageErrors, checkpoints }
+      output = { generatedAt: new Date().toISOString(), mode, appShellMounts, consoleErrors, pageErrors, checkpoints, retainerDiff }
     } else if (mode === 'memory') {
       const checkpoints = []
       const cycleRoutes = [
