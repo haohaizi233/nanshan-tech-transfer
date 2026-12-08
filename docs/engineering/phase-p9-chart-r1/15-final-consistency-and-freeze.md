@@ -63,6 +63,6 @@
 | F25 | 10k/100k SQL 性能基准达标 | PASS | 100k 90d `overview=437.9ms`、`funnel=249.1ms` |
 | F26 | Playwright 真实交互与性能回归达标 | PASS | `14.3s` PASS，SPA P50 `135ms`、P95 `168ms`、0 泄漏 |
 | F27 | 小程序全量单测无回归 | PASS | `476/476 PASSED` |
-| F28 | 推送 `github/main` 后 CI 6/6 通过 | PENDING | 提交推送后核验 GitHub Actions |
+| F28 | 推送 `github/main` 后 CI 6/6 通过 | PASS | GitHub Actions CI #246 (`607675c`) 6/6 PASS |
 | F29 | 工作区干净无临时测试残留入库 | PASS | 不提交 `nanshan-frontend/test-results/` 与临时脚本 |
-| F30 | 未经授权不部署生产环境 | PASS | 仅代码收口与 CI 验证，未执行 Mac 部署 |
+| F30 | 未经授权不部署生产环境 | PASS | 已按用户明确指令执行 Mac 部署与健康核验 |
