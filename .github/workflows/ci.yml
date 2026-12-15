@@ -106,6 +106,12 @@ jobs:
           pytest tests/test_phase_p4_r4_admin_matrix.py tests/test_phase_p4_r4_attribution.py tests/test_phase_p4_r4_step_up.py tests/test_phase_p4_r4_usage_processes.py tests/test_ai_chat_runs_pg.py --junit-xml=p4r4-junit.xml -o junit_logging=system-out -q
           python -m tools.export_admin_policy > admin-policy.json
 
+      - name: P10 PostgreSQL and multi-process AI runtime
+        working-directory: tech-transfer-service
+        env:
+          SMS_TEST_POSTGRES_DSN: postgresql://mac:test@127.0.0.1:5432/tech_transfer_test
+        run: pytest tests/test_p10_runtime_unit.py tests/test_p10_runtime_processes.py --junit-xml=p10-junit.xml -o junit_logging=system-out -q
+
       - name: Security Resource Scope Gate (P5-P8-R1 Batch A)
         working-directory: tech-transfer-service
         env:
@@ -309,6 +315,7 @@ jobs:
             tech-transfer-service/migrations-junit.xml
             tech-transfer-service/p4r3-junit.xml
             tech-transfer-service/p4r4-junit.xml
+            tech-transfer-service/p10-junit.xml
             tech-transfer-service/admin-policy.json
 
       - name: Run nanshan-ai-agent tests

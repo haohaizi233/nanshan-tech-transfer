@@ -29,7 +29,7 @@ test('admin navigation hot permission cache, KeepAlive filter preservation, rapi
     ['需求管理', /\/admin\/requirements$/],
     ['机构管理', /\/admin\/institutions$/],
     ['用户管理', /\/admin\/users$/],
-    ['AI推荐管理', /\/admin\/ai\/overview$/, 'AI 推荐管理'],
+    ['AI 服务管理', /\/admin\/ai\/overview$/, 'AI 服务管理'],
     ['系统管理', /\/admin\/system\//],
     ['成果管理', /\/admin\/achievements$/],
   ]

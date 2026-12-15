@@ -752,7 +752,7 @@ test('admin charts R1: Tooltip DOM, 3-way race, D4 partial failure, 20x SPA leak
     const t0 = Date.now()
     await page.locator('.sidebar .menu-item', { hasText: '数据概览' }).click()
     await expect(page.locator('.overview-page .ns-base-chart canvas')).toBeVisible()
-    await page.locator('.sidebar .menu-item', { hasText: 'AI推荐管理' }).click()
+    await page.locator('.sidebar .menu-item', { hasText: 'AI 服务管理' }).click()
     await expect(page.locator('.ai-overview .ns-base-chart canvas')).toBeVisible()
     spaSwitchSamples.push(Date.now() - t0)
     if (i % 5 === 4) {
