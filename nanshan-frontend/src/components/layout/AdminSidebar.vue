@@ -84,7 +84,7 @@ const menuList = [
     icon: 'user'
   },
   {
-    name: 'AI推荐管理',
+    name: 'AI 服务管理',
     path: '/admin/ai',
     icon: 'ai'
   },

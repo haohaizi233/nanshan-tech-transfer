@@ -30,6 +30,8 @@ export const SUBROUTE_PERMISSIONS = {
   '/admin/ai/strategy': 'ai.strategy.read',
   '/admin/ai/lab': 'ai.lab.execute',
   '/admin/ai/feedback': 'ai.feedback.read',
+  '/admin/ai/models': 'ai.model.read',
+  '/admin/ai/service-policy': 'ai.model.read',
   '/admin/ai/runtime': 'ai.model.monitor',
   '/admin/system/overview': 'system.overview.read',
   '/admin/system/administrators': 'system.admin.read',

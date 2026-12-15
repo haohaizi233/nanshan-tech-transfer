@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import { canAdmin } from '../../../utils/adminAccess'
 import { useAbortable } from '../../../api/useAbortable'
 
 const { runBatch, nextSeq, isLatest } = useAbortable()
@@ -17,10 +18,48 @@ const statusMeta = (s) => STATUS_META[s] || STATUS_META.unknown
 const sysOverview = ref(null)
 const aiOverview = ref(null)
 const usage = ref(null)
+const governed = ref(null)
+const governedEvents = ref([])
+const governedUsage = ref([])
+const governanceError = ref('')
+const governanceRequests = useAbortable()
+const attemptPercent = row => row.attempts ? `${(row.successes * 100 / row.attempts).toFixed(1)}%` : '暂未采集'
+const ms = value => value == null ? '暂未采集' : `${Math.round(value)} ms`
+const modelHealthLabel = {
+  rate_limited: '服务限流', credential_invalid: '访问密钥失效', upstream_unavailable: '上游不可用',
+  network_error: '连接中断', timeout: '服务超时', circuit_open: '暂时隔离',
+  circuit_recovered: '恢复运行', stream_interrupted: '生成中断', invalid_json: '输出格式异常', content_blocked: '内容处理受限',
+}
+
+async function loadGoverned() {
+  if (!canAdmin('ai.model.read') || !canAdmin('ai.health.read')) return
+  governanceError.value = ''
+  try {
+    await governanceRequests.runBatch(async (req, ctx) => {
+      const base = '/admin/ai/runtime'
+      const flags = await req(base + '/config', { skipErrorToast: true })
+      if (!flags?.enabled || !ctx.isCurrent()) return
+      const [health, events, tokens] = await Promise.all([
+        req(base + '/health', { skipErrorToast: true }),
+        req(base + '/events', { skipErrorToast: true }),
+        canAdmin('ai.usage.read') ? req(base + '/usage', { skipErrorToast: true }) : null,
+      ])
+      if (ctx.isCurrent()) {
+        governed.value = health
+        governedEvents.value = events || []
+        governedUsage.value = tokens?.models || []
+      }
+    })
+  } catch {
+    governanceError.value = '模型运行数据暂时无法读取'
+  }
+}
+
 const loading = ref(false)
 const errorMsg = ref('')
 
 const loadRuntime = async () => {
+  void loadGoverned()
   const seq = nextSeq()
   loading.value = true
   errorMsg.value = ''
@@ -64,6 +103,36 @@ onMounted(loadRuntime)
     </div>
 
     <div v-if="errorMsg" class="error-banner">{{ errorMsg }}</div>
+
+
+    <p v-if="governanceError" role="alert" class="error-banner">{{ governanceError }}</p>
+    <section v-if="governed" class="card governed">
+      <h2>模型服务 · 近 24 小时</h2>
+      <p v-if="!governed.models.length" class="note">暂未采集模型调用数据</p>
+      <div v-else class="table-scroll">
+        <table>
+          <thead><tr><th>模型</th><th>请求次数</th><th>上游成功率</th><th>P50</th><th>P95</th><th>P99</th><th>首段响应 P95</th><th>备用尝试</th></tr></thead>
+          <tbody><tr v-for="model in governed.models" :key="model.model_id + model.provider_id">
+            <td>{{ model.model_id }}</td><td>{{ model.attempts }}</td><td>{{ attemptPercent(model) }}</td>
+            <td>{{ ms(model.p50) }}</td><td>{{ ms(model.p95) }}</td><td>{{ ms(model.p99) }}</td>
+            <td>{{ ms(model.first_token_p95) }}</td><td>{{ model.fallback_attempts }}</td>
+          </tr></tbody>
+        </table>
+      </div>
+      <details v-if="governedEvents.length"><summary>近期服务异常与切换</summary>
+        <ul><li v-for="event in governedEvents.slice(0, 20)" :key="event.llm_call_id">
+          {{ new Date(event.created_at).toLocaleString() }} · {{ event.model_id }} ·
+          {{ modelHealthLabel[event.status] || modelHealthLabel[event.error_category || event.fallback_reason] || '服务事件' }}
+          {{ event.fallback_reason && event.status === 'succeeded' ? ' · 已接管' : '' }}
+        </li></ul>
+      </details>
+      <details v-if="governedUsage.length"><summary>模型 Token 用量</summary>
+        <ul><li v-for="item in governedUsage" :key="item.model_id + item.usage_source">
+          {{ item.model_id }} · {{ item.total_tokens ?? '暂未采集' }}
+          {{ item.usage_source === 'provider_reported' ? '（服务商实报）' : '' }}
+        </li></ul>
+      </details>
+    </section>
 
     <section class="cards-grid">
       <div class="card">
@@ -133,6 +202,12 @@ onMounted(loadRuntime)
 </template>
 
 <style scoped>
+.governed h2 { font-size: 16px; margin: 0 0 12px; }
+.governed .table-scroll { overflow: auto; }
+.governed details { margin-top: 12px; }
+.governed summary { cursor: pointer; }
+.governed th, .governed td { text-align: left; padding: 7px 10px; white-space: nowrap; }
+
 .toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
 .note { color: #64748b; font-size: 13px; }
 .primary-btn { padding: 8px 16px; border: 0; border-radius: 7px; background: #1677ff; color: #fff; font-size: 13px; }
