@@ -487,6 +487,14 @@ def test_pid_preserving_hot_reload_and_failover(managed_stack, migrated_db):
     )
     assert blocked.status_code == 400
 
+    events = ok(client.get(PREFIX + "/events"))
+    assert {"circuit_open", "circuit_recovered"} <= {event["status"] for event in events}
+    health = ok(client.get(PREFIX + "/health"))
+    assert {row["model_id"] for row in health["models"]} == {"model-a", "model-b"}
+    assert any(row["fallback_attempts"] > 0 for row in health["models"])
+    usage = ok(client.get(PREFIX + "/usage"))
+    assert any(row["usage_source"] == "provider_reported" and row["total_tokens"] > 0 for row in usage["models"])
+
     assert all(duration <= 5 for duration in durations.values())
     assert all(process.poll() is None for process in processes.values())
     with migrated_db, migrated_db.cursor() as cur:
@@ -497,6 +505,16 @@ def test_pid_preserving_hot_reload_and_failover(managed_stack, migrated_db):
         )
         count, unique = cur.fetchone()
         assert count >= 7 and unique == count
+        cur.execute("SELECT action, details::text FROM audit_log WHERE action LIKE 'ai.runtime.%'")
+        audits = cur.fetchall()
+        assert {
+            "ai.runtime.draft.updated",
+            "ai.runtime.model.tested",
+            "ai.runtime.publish",
+            "ai.runtime.rollback",
+            "ai.runtime.credential.revoked",
+        } <= {row[0] for row in audits}
+        assert all("p10-fixture-key-" not in row[1] for row in audits)
     for log in tmp_path.glob("*.log"):
         assert "p10-fixture-key-" not in log.read_text(encoding="utf-8")
     print(

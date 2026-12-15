@@ -117,5 +117,3 @@ BEGIN
     END IF;
 END;
 $$;
-
-
