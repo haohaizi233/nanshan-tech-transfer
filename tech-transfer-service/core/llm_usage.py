@@ -66,7 +66,25 @@ def record_llm_usage_event(event: dict[str, Any], *, cursor_factory: Any = None,
                     str(event.get("errorCategory") or "")[:64] or None,
                 ),
             )
-            return bool(cur.rowcount)
+            changed = bool(cur.rowcount)
+            if changed and event.get("runtimeConfigVersion") is not None:
+                cur.execute(
+                    """UPDATE ai_llm_usage_event SET runtime_config_version = %s, logical_call_id = %s,
+                       provider_id = %s, model_id = %s, credential_version_id = %s, attempt_index = %s,
+                       fallback_reason = %s, first_token_latency_ms = %s WHERE llm_call_id = %s""",
+                    (
+                        event["runtimeConfigVersion"],
+                        event.get("logicalCallId"),
+                        event.get("providerId"),
+                        event.get("modelId"),
+                        event.get("credentialVersionId"),
+                        event.get("attemptIndex"),
+                        event.get("fallbackReason"),
+                        event.get("firstTokenLatencyMs"),
+                        call_id,
+                    ),
+                )
+            return changed
     except Exception as exc:
         if raise_on_error:
             raise

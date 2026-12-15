@@ -12,7 +12,7 @@ from typing import Any
 logger = logging.getLogger("nanshan.security.schema_gate")
 
 REQUIRED_SECURITY_SCHEMA_VERSION = "040"
-REQUIRED_APPLICATION_SCHEMA_VERSION = "060"
+REQUIRED_APPLICATION_SCHEMA_VERSION = "061"
 
 REQUIRED_SECURITY_COLUMNS: dict[str, tuple[str, ...]] = {
     "app_user": ("session_version",),
@@ -95,10 +95,11 @@ REQUIRED_APPLICATION_COLUMNS: dict[str, tuple[str, ...]] = {
         "error_status",
         "completed_at",
         "recommendation_id",
+        "runtime_config_version",
         "strategy_version",
         "scene",
     ),
-    "ai_task": ("id", "task_type", "status"),
+    "ai_task": ("id", "task_type", "status", "runtime_config_version"),
     # 043_business_events
     "product_event": ("id", "event_name", "actor_user_id", "target_type", "target_id", "metadata", "created_at"),
     # 029_ai_chat_execution
@@ -134,7 +135,37 @@ REQUIRED_APPLICATION_COLUMNS: dict[str, tuple[str, ...]] = {
     "ai_eval_sample": ("id", "dataset_version", "query_summary", "relevance_grade"),
     "ai_lab_run": ("id", "run_type", "query_text", "created_at"),
     "ai_taxonomy_version": ("id", "version_no", "status", "terms_snapshot", "content_hash"),
-    "ai_llm_usage_event": ("id", "llm_call_id", "usage_source", "status", "request_id", "error_category"),
+    "ai_llm_usage_event": (
+        "id",
+        "llm_call_id",
+        "usage_source",
+        "status",
+        "request_id",
+        "error_category",
+        "runtime_config_version",
+        "logical_call_id",
+        "provider_id",
+        "model_id",
+        "credential_version_id",
+        "attempt_index",
+        "fallback_reason",
+        "first_token_latency_ms",
+    ),
+    "ai_runtime_version": ("id", "schema_version", "content", "content_hash", "published_at", "rollback_of"),
+    "ai_runtime_configuration": ("singleton", "active_version", "revision", "draft", "verified"),
+    "ai_runtime_credential": (
+        "id",
+        "provider_id",
+        "provider_fingerprint",
+        "encryption_key_id",
+        "encrypted_secret",
+        "revoked_at",
+        "invalidated_at",
+    ),
+    "ai_runtime_instance": ("id", "role", "pid", "applied_version", "synced_at", "last_error", "heartbeat_at"),
+    "ai_runtime_breaker": ("target", "retry_at", "probe_id", "probe_until", "failures_window", "recovery_streak"),
+    "ai_runtime_lease": ("target", "id", "expires_at"),
+    "ai_runtime_health_event": ("id", "model_id", "runtime_config_version", "event", "category", "occurred_at"),
     "ai_cooperation_attribution": ("id", "cooperation_id", "recommendation_id", "user_id", "attribution_type"),
     "ai_recommendation_impression": ("id", "recommendation_id", "user_id", "target_type", "target_id"),
     # 047_phase_p4_r2_runtime_closure（Step-up 请求摘要与授权版本绑定）
@@ -154,6 +185,9 @@ REQUIRED_APPLICATION_CONSTRAINTS: dict[str, tuple[tuple[str, str, tuple[str, ...
 # 应用层关键索引（须存在且有效）：索引名
 REQUIRED_APPLICATION_INDEXES: dict[str, tuple[str, ...]] = {
     "product_event": ("idx_product_event_name_created_at", "idx_product_event_created_at"),
+    "ai_llm_usage_event": ("ai_llm_usage_runtime_scene_idx",),
+    "ai_runtime_instance": ("ai_runtime_instance_heartbeat_idx",),
+    "ai_runtime_health_event": ("ai_runtime_health_event_at_idx",),
 }
 
 

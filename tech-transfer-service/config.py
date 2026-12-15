@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -296,6 +296,14 @@ class Settings(BaseSettings):
 
     # ── 爱马仕 Hermes / OpenAI 兼容 Provider（密钥只在服务端）──
     # 企业微信 Bot 长连接由爱马仕 gateway 持有（服务器在别处），本服务只走 HTTP。
+    AI_RUNTIME_ENABLED: bool = False
+    AI_RUNTIME_AGENT_TOKEN: str = ""
+    AI_RUNTIME_EXTERNAL_ORIGINS: str = "[]"
+    AI_RUNTIME_INTERNAL_ORIGINS: str = "{}"
+    AI_RUNTIME_ENCRYPTION_KEYS: str = "{}"
+    AI_RUNTIME_ENCRYPTION_ACTIVE_KEY: str = ""
+    AI_RUNTIME_MAX_STALE_SECONDS: float = Field(30.0, ge=3, le=300)
+
     AI_PROVIDER_BASE: str = ""
     AI_PROVIDER_KEY: str = ""
     AI_PROVIDER_MODEL: str = "hermes-agent"
@@ -616,6 +624,8 @@ def assert_environment():
         return
     env = settings.APP_ENV
     violations = []
+    if settings.AI_RUNTIME_ENABLED and len(settings.AI_RUNTIME_AGENT_TOKEN) < 32:
+        violations.append("AI_RUNTIME_AGENT_TOKEN must contain at least 32 characters")
     for key, banned_val in _BANNED_IN_PRODUCTION.items():
         if getattr(settings, key) == banned_val:
             violations.append(f"{key}={banned_val}")
