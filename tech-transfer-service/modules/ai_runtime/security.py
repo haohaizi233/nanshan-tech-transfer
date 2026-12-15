@@ -83,7 +83,10 @@ async def pinned_url(provider: Provider, resource: str) -> tuple[str, dict, dict
         ):
             raise RuntimeFailure("address_not_approved")
         if networks:
-            if not any(address in network for network in networks) or address.is_global:
+            if not any(
+                address in network and (not address.is_global or network.prefixlen == network.max_prefixlen)
+                for network in networks
+            ):
                 raise RuntimeFailure("address_not_approved")
             if address.is_loopback and not settings.is_local:
                 raise RuntimeFailure("address_not_approved")

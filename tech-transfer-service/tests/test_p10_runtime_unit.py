@@ -79,6 +79,31 @@ def test_dns_pin_and_reject_mixed_resolution(monkeypatch):
         anyio.run(security.pinned_url, provider, "chat/completions")
 
 
+def test_internal_origin_allows_exact_host_cidr_only(monkeypatch):
+    provider = Provider(id="selfhosted", name="Selfhosted", url="http://43.138.138.200:8588/v1", boundary="internal")
+
+    async def resolved(*args, **kwargs):
+        return [(None, None, None, None, ("43.138.138.200", 8588))]
+
+    monkeypatch.setattr(anyio, "getaddrinfo", resolved)
+    monkeypatch.setattr(
+        settings,
+        "AI_RUNTIME_INTERNAL_ORIGINS",
+        '{"http://43.138.138.200:8588":["43.138.138.200/32"]}',
+    )
+    url, headers, _ = anyio.run(security.pinned_url, provider, "chat/completions")
+    assert url == "http://43.138.138.200:8588/v1/chat/completions"
+    assert headers == {"Host": "43.138.138.200:8588"}
+
+    monkeypatch.setattr(
+        settings,
+        "AI_RUNTIME_INTERNAL_ORIGINS",
+        '{"http://43.138.138.200:8588":["43.138.138.0/24"]}',
+    )
+    with pytest.raises(security.RuntimeFailure, match="address_not_approved"):
+        anyio.run(security.pinned_url, provider, "chat/completions")
+
+
 @pytest.mark.parametrize(
     "bad",
     [
