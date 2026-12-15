@@ -1088,9 +1088,9 @@ def issue_step_up_grant(
     }
 
 
-def _session_revoked_in_db(cur: Any, user_id: int, sid: str) -> bool:
+def _session_revoked_in_db(cur: Any, user_id: int, sid: str, token_ver: int | None = None) -> bool:
     """检查逻辑会话 sid 在服务端是否不可用（Fail-Closed：不存在/已撤销/已过期均返回 True；DB 异常抛 503）。"""
-    result = validate_session_state(user_id, sid, None, cur=cur, require_modern=True)
+    result = validate_session_state(user_id, sid, token_ver, cur=cur, require_modern=True)
     if result.state == SessionValidationState.UNAVAILABLE:
         raise BizError("TT_COMMON_50301", "认证服务暂时不可用", 503)
     return result.state != SessionValidationState.ACTIVE
@@ -1160,7 +1160,8 @@ def validate_step_up_grant(
     if row_sid is not None:
         if session_id is None or str(row_sid) != str(session_id):
             raise BizError("TT_COMMON_40301", "二次身份认证凭证与当前登录会话不匹配", 403)
-        if _session_revoked_in_db(cur, user_id, str(row_sid)):
+        token_ver = session_ctx.session_version if session_ctx is not None else None
+        if _session_revoked_in_db(cur, user_id, str(row_sid), token_ver=token_ver):
             cur.execute("UPDATE step_up_grant SET status='revoked' WHERE id=%s", (row["id"],))
             raise BizError("TT_COMMON_40301", "当前会话已注销，二次认证凭证已失效", 403)
 

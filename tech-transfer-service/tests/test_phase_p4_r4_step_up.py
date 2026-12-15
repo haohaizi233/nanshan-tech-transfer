@@ -36,3 +36,32 @@ def test_role_grant_cannot_be_taken_by_another_admin_or_used_after_expiry(authen
     with migrated_db, migrated_db.cursor() as cur:
         cur.execute("SELECT name FROM admin_role WHERE code='auditor'")
         assert cur.fetchone()[0] == original
+
+
+def test_step_up_grant_succeeds_after_session_version_bump(authenticated_admin, migrated_db):
+    purpose = "admin_role_update"
+    path = f"{API}/admin/system/roles/auditor"
+    client = authenticated_admin
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute("SELECT user_id FROM user_credential WHERE username='r4-admin'")
+        row = cur.fetchone()
+        if row:
+            admin_id = row[0]
+        else:
+            cur.execute("SELECT user_id FROM admin_user_role ORDER BY user_id LIMIT 1")
+            admin_id = cur.fetchone()[0]
+        cur.execute("UPDATE app_user SET session_version=2 WHERE id=%s", (admin_id,))
+        cur.execute("SELECT username FROM user_credential WHERE user_id=%s", (admin_id,))
+        username = cur.fetchone()[0]
+    old_grant = client.headers.copy()
+    login = client.post(f"{API}/auth/login", json={"username": username, "password": PASSWORD})
+    assert login.status_code == 200
+    fresh_headers = {"Authorization": f"Bearer {login.json()['data']['accessToken']}"}
+    client.headers.clear()
+    client.headers.update(fresh_headers)
+    preview = _prepare(client, purpose, "auditor", ROLE_UPDATE)
+    grant = _issue(client, purpose, preview, ROLE_UPDATE)
+    # Old token (session_version=1) must still be rejected even with the new grant
+    assert client.patch(path, json=ROLE_UPDATE, headers={**old_grant, **grant}).status_code in (401, 403)
+    # Fresh token (session_version=2) must succeed
+    assert client.patch(path, json=ROLE_UPDATE, headers=grant).status_code == 200
