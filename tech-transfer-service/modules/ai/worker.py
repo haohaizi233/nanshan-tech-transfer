@@ -82,7 +82,7 @@ def reap_stuck() -> int:
                 fail_reason = %s,
                 finished_at = NOW(),
                 version = version + 1
-            WHERE status = 'running'
+            WHERE status = 'running' AND task_type = 'evaluation'
               AND started_at IS NOT NULL
               AND NOW() - started_at > (%s || ' seconds')::interval
             """,
@@ -102,7 +102,7 @@ def claim_one() -> dict | None:
                 """
                 SELECT id, task_type, target_id, input_snapshot, version
                 FROM ai_task
-                WHERE status = 'queued'
+                WHERE status = 'queued' AND task_type = 'evaluation'
                 ORDER BY id
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
@@ -118,7 +118,7 @@ def claim_one() -> dict | None:
                     started_at = NOW(),
                     timeout_at = NOW() + INTERVAL '5 minutes',
                     version = version + 1
-                WHERE id = %s AND status = 'queued'
+                WHERE id = %s AND status = 'queued' AND task_type = 'evaluation'
                 RETURNING *
                 """,
                 (row["id"],),

@@ -126,6 +126,72 @@ def _new_user(conn) -> int:
     return uid
 
 
+def test_managed_evaluation_requires_worker_on_active_version(migrated_db, monkeypatch):
+    from config import settings
+    from modules.ops.health_diagnostics import collect_ai_chat_health
+
+    monkeypatch.setattr(settings, "AI_RUNTIME_ENABLED", True)
+    _seed_ai_task(migrated_db, _new_user(migrated_db), status="succeeded")
+    instance = str(uuid.uuid4())
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute(
+            """INSERT INTO ai_runtime_version(schema_version, content, content_hash)
+               VALUES (1, '{}'::jsonb, repeat('0', 64)) RETURNING id"""
+        )
+        version = cur.fetchone()[0]
+        cur.execute("UPDATE ai_runtime_configuration SET active_version = %s WHERE singleton", (version,))
+        cur.execute(
+            "INSERT INTO ai_runtime_instance(id, role, pid) VALUES (%s, 'eval-worker', 99)",
+            (instance,),
+        )
+
+    def ready():
+        return collect_ai_chat_health(cursor_factory=_factory(migrated_db), **_healthy_probes())["readiness"][
+            "aiEvalReady"
+        ]
+
+    assert not ready()
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute("UPDATE ai_runtime_instance SET applied_version = %s WHERE id = %s", (version, instance))
+    assert ready()
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute(
+            "UPDATE ai_runtime_instance SET heartbeat_at = now() - interval '11 seconds' WHERE id = %s", (instance,)
+        )
+    assert not ready()
+
+
+def test_evaluation_worker_does_not_claim_or_reap_match_jobs(migrated_db, monkeypatch):
+    from types import SimpleNamespace
+
+    from modules.ai import worker
+
+    user_id = _new_user(migrated_db)
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute(
+            """INSERT INTO ai_task(task_type, status, created_by_user_id, input_snapshot, input_data_version, started_at)
+               VALUES ('match', 'queued', %s, '{}'::jsonb, 'v1', NULL),
+                      ('match', 'running', %s, '{}'::jsonb, 'v1', now() - interval '1 day')""",
+            (user_id, user_id),
+        )
+    _seed_ai_task(migrated_db, user_id, status="queued")
+    monkeypatch.setattr(worker, "get_cursor", lambda commit=False: _factory(migrated_db)())
+    monkeypatch.setattr(worker, "_running_count", 0)
+
+    @contextmanager
+    def transaction():
+        with migrated_db:
+            yield SimpleNamespace(cursor=lambda: migrated_db.cursor(cursor_factory=RealDictCursor))
+
+    monkeypatch.setattr(worker, "transaction", transaction)
+    assert worker.reap_stuck() == 0
+    assert worker.claim_one()["task_type"] == "evaluation"
+    assert worker.claim_one() is None
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute("SELECT status FROM ai_task WHERE task_type = 'match' ORDER BY id")
+        assert cur.fetchall() == [("queued",), ("running",)]
+
+
 # ---------------------------------------------------------------------------
 # 16 项诊断清单 + 五级就绪
 # ---------------------------------------------------------------------------

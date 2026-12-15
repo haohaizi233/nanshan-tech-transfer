@@ -303,6 +303,7 @@ class Settings(BaseSettings):
     AI_RUNTIME_ENCRYPTION_KEYS: str = "{}"
     AI_RUNTIME_ENCRYPTION_ACTIVE_KEY: str = ""
     AI_RUNTIME_MAX_STALE_SECONDS: float = Field(30.0, ge=3, le=300)
+    AI_RUNTIME_EVAL_EXECUTION_SECONDS: int = Field(60, ge=30, le=180)
 
     AI_PROVIDER_BASE: str = ""
     AI_PROVIDER_KEY: str = ""

@@ -23,6 +23,7 @@ import queue
 import threading
 import time
 
+from config import settings
 from db import get_cursor
 from modules.ai import provider, worker
 
@@ -102,6 +103,12 @@ def _reap_loop() -> None:
             logger.exception("ai evaluation reaper failed")
 
 
+def _execution_timeout_seconds() -> int:
+    if settings.AI_RUNTIME_ENABLED:
+        return settings.AI_RUNTIME_EVAL_EXECUTION_SECONDS
+    return EXECUTION_TIMEOUT_SECONDS
+
+
 def _claim(task_id: int) -> dict | None:
     """CAS 认领指定 queued 任务：只有把 status 从 queued 改成 running 的一方执行。"""
     with get_cursor(commit=True) as cur:
@@ -115,7 +122,7 @@ def _claim(task_id: int) -> dict | None:
             WHERE id = %s AND task_type = 'evaluation' AND status = 'queued'
             RETURNING *
             """,
-            (str(EXECUTION_TIMEOUT_SECONDS), task_id),
+            (str(_execution_timeout_seconds()), task_id),
         )
         row = cur.fetchone()
     return dict(row) if row else None
@@ -128,6 +135,7 @@ def _execute(task_id: int) -> None:
         # 已被独立 worker 认领 / 已终态 / 重复入队，静默跳过。
         return
     exec_id = f"v{task.get('version', 0)}"
+    execution_timeout = _execution_timeout_seconds()
     done = threading.Event()
 
     def _on_timeout() -> None:
@@ -136,7 +144,7 @@ def _execute(task_id: int) -> None:
         logger.warning(
             "ai evaluation task=%s timed out after %ss",
             task_id,
-            EXECUTION_TIMEOUT_SECONDS,
+            execution_timeout,
         )
         try:
             worker._fail(task_id, TIMEOUT_REASON, exec_id)
@@ -144,14 +152,14 @@ def _execute(task_id: int) -> None:
             logger.exception("ai evaluation timeout mark failed task=%s", task_id)
 
     # 看门狗：LLM 调用卡死时把任务标记 failed；迟到写回由 SQL 条件丢弃。
-    timer = threading.Timer(EXECUTION_TIMEOUT_SECONDS, _on_timeout)
+    timer = threading.Timer(execution_timeout, _on_timeout)
     timer.daemon = True
     timer.start()
     try:
         if not provider.configured():
             worker._fail(task_id, "AI 评估服务未配置", exec_id)
             return
-        worker._run_evaluation(task, timeout=EXECUTION_TIMEOUT_SECONDS - 5)
+        worker._run_evaluation(task, timeout=execution_timeout - 5)
         logger.info("ai evaluation task=%s succeeded", task_id)
     except provider.AiProviderError as exc:
         logger.warning("ai evaluation provider error task=%s err=%s", task_id, exc)

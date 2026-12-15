@@ -5,8 +5,7 @@
 
 诚实性约束（禁令 #10：禁止伪造 Worker 健康状态）：
 - Chat Worker 以 ai_chat_worker 心跳为唯一证据，无证据一律 not alive；
-- Evaluation Worker 无心跳机制，状态只能由 ai_task 时间线证据推断：
-  近期活动 → "alive"，积压超时不消费 → "stale"，无任何证据 → "unknown"；
+- 托管评估使用持有生效版本的 Eval Worker 心跳；兼容模式从评估任务时间线推断存活；
 - 非核心依赖（Agent / Redis / 评测 Worker）故障只降级所属就绪层级，
   不得拖垮普通业务就绪（businessReady 仅依赖 DB + Schema）。
 """
@@ -98,6 +97,8 @@ def _default_redis_probe() -> bool | None:
 
 
 def _collect_db_state(cur: Any, heartbeat_fresh_seconds: float, slot_limit: int) -> dict[str, Any]:
+    from config import settings
+
     # ── Chat Worker：心跳是唯一存活证据 ──
     cur.execute(
         """SELECT count(*) FILTER (WHERE heartbeat_at > clock_timestamp() - %s * interval '1 second') AS fresh_workers,
@@ -131,7 +132,7 @@ def _collect_db_state(cur: Any, heartbeat_fresh_seconds: float, slot_limit: int)
                   count(*) AS total_tasks,
                   count(*) FILTER (WHERE status = 'queued') AS queued_count,
                   max(GREATEST(updated_at, COALESCE(started_at, updated_at), COALESCE(finished_at, updated_at))) AS last_activity
-           FROM ai_task"""
+           FROM ai_task WHERE task_type = 'evaluation'"""
     )
     tasks = cur.fetchone()
     total_tasks = int(_field(tasks, "total_tasks", 2, 0))
@@ -156,6 +157,19 @@ def _collect_db_state(cur: Any, heartbeat_fresh_seconds: float, slot_limit: int)
             eval_worker_alive = "unknown"
     else:
         eval_worker_alive = "unknown"
+
+    if settings.AI_RUNTIME_ENABLED:
+        cur.execute(
+            """SELECT EXISTS (
+                   SELECT 1
+                   FROM ai_runtime_instance instance
+                   JOIN ai_runtime_configuration config ON config.active_version = instance.applied_version
+                   WHERE config.singleton AND instance.role = 'eval-worker'
+                     AND instance.last_error IS NULL
+                     AND instance.heartbeat_at >= now() - interval '10 seconds'
+               ) AS managed_eval_ready"""
+        )
+        eval_worker_alive = "alive" if _field(cur.fetchone(), "managed_eval_ready", 0, False) else "unknown"
 
     return {
         "chatWorkerAlive": fresh_workers > 0,
