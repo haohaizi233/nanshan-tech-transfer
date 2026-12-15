@@ -30,6 +30,9 @@ def main() -> int:
         print("  example: AI_PROVIDER_BASE=http://<hermes-host>:8642/v1")
         print("  WeCom Bot ID/Secret stay on the Hermes gateway; this process only uses HTTP.")
         return 2
+    from modules.ai_runtime.snapshots import start_monitor
+
+    monitor = start_monitor("eval-worker")
     try:
         if args.once:
             status = worker.process_one()
@@ -47,6 +50,8 @@ def main() -> int:
         print("ai worker stopped")
         return 0
     finally:
+        if monitor:
+            monitor.stop()
         worker.close()
 
 

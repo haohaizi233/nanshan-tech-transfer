@@ -20,6 +20,7 @@ import time
 from collections import defaultdict
 from threading import Lock
 
+from config import settings
 from core.errors import (
     TT_ACH_40301,
     TT_ACH_40401,
@@ -160,6 +161,15 @@ def create_evaluation_task(user_id: int, user_no: str, achievement_id: int, requ
             (user_id, achievement_id, snapshot_raw, input_data_version),
         )
         task_id = cur.fetchone()["id"]
+        if settings.AI_RUNTIME_ENABLED:
+            from modules.ai_runtime.store import active_version
+
+            version = active_version(cur)
+            if version is None:
+                from core.errors import ai_unavailable
+
+                raise ai_unavailable("模型配置尚未上线")
+            cur.execute("UPDATE ai_task SET runtime_config_version = %s WHERE id = %s", (version, task_id))
 
         audit_record(
             "ai.task.create",

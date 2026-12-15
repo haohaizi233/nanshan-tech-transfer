@@ -29,7 +29,7 @@ class AiProviderError(Exception):
 
 
 def configured() -> bool:
-    return bool(settings.AI_PROVIDER_BASE.strip())
+    return settings.AI_RUNTIME_ENABLED is True or bool(settings.AI_PROVIDER_BASE.strip())
 
 
 def _base() -> str:
@@ -53,8 +53,35 @@ def parse_json_content(text: str) -> Any:
         raise AiProviderError("model did not return JSON")
 
 
+def _runtime_chat(messages, timeout, *, stream=False, on_progress=None):
+    from functools import partial
+
+    import anyio
+
+    from modules.ai_runtime.runtime import complete
+    from modules.ai_runtime.security import RuntimeFailure
+
+    try:
+        return anyio.run(
+            partial(
+                complete,
+                "achievement_evaluation",
+                messages,
+                timeout=timeout or settings.AI_PROVIDER_TIMEOUT,
+                max_tokens=8192,
+                temperature=0.2,
+                stream=stream,
+                progress=on_progress,
+            )
+        ).content
+    except RuntimeFailure as exc:
+        raise AiProviderError(f"AI 评估服务暂时不可用 ({exc.category})") from None
+
+
 def _chat_stream(messages: list[dict], timeout: float | None = None, on_progress=None) -> str:
     """SSE流式聊天：逐token返回，on_progress(text, token_count)回调实时进度。"""
+    if settings.AI_RUNTIME_ENABLED is True:
+        return _runtime_chat(messages, timeout, stream=True, on_progress=on_progress)
     if not configured():
         raise AiProviderError("AI_PROVIDER_BASE is not set")
     url = f"{_base()}/chat/completions"
@@ -113,6 +140,8 @@ def _chat_stream(messages: list[dict], timeout: float | None = None, on_progress
 
 
 def _chat(messages: list[dict], timeout: float | None = None) -> str:
+    if settings.AI_RUNTIME_ENABLED is True:
+        return _runtime_chat(messages, timeout)
     if not configured():
         raise AiProviderError("AI_PROVIDER_BASE is not set")
     url = f"{_base()}/chat/completions"

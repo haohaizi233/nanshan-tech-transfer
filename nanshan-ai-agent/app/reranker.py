@@ -534,6 +534,7 @@ def _call_reranker(
     output = chat_completion(
         messages=messages,
         max_tokens=1600,
+        scene="recommendation_rerank",
         temperature=0.0,
         response_format={"type": "json_object"},
         timeout=50,
@@ -589,6 +590,7 @@ def _call_reranker(
         retry_output = chat_completion(
             messages=retry_messages,
             max_tokens=1200,
+            scene="recommendation_rerank",
             temperature=0.0,
             response_format={"type": "json_object"},
             timeout=retry_timeout,

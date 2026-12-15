@@ -45,8 +45,17 @@ PERMISSION_CATALOG: list[dict[str, Any]] = [
         ],
     },
     {
-        "module": "AI 推荐管理",
+        "module": "AI 服务管理",
         "items": [
+            {"code": "ai.model.read", "label": "查看模型配置", "layer": "L2"},
+            {"code": "ai.model.manage", "label": "编辑模型草稿", "layer": "L2"},
+            {"code": "ai.model.test", "label": "检测模型连接", "layer": "L2"},
+            {"code": "ai.credential.manage", "label": "管理模型访问密钥", "layer": "L2"},
+            {"code": "ai.runtime.publish", "label": "发布模型配置", "layer": "L2"},
+            {"code": "ai.runtime.rollback", "label": "回滚模型配置", "layer": "L2"},
+            {"code": "ai.routing.manage", "label": "分配业务模型", "layer": "L2"},
+            {"code": "ai.health.read", "label": "查看模型健康及实例", "layer": "L2"},
+            {"code": "ai.usage.read", "label": "查看模型调用量", "layer": "L2"},
             {"code": "ai.overview.read", "label": "查看推荐概览", "layer": "L1/L2"},
             {"code": "ai.recommendation.read", "label": "查看推荐记录", "layer": "L1/L2"},
             {"code": "ai.recommendation.detail", "label": "查看推荐执行详情", "layer": "L2/L4"},

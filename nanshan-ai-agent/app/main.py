@@ -4,6 +4,7 @@ import math
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from threading import BoundedSemaphore
 
 from fastapi import FastAPI, HTTPException
@@ -21,7 +22,7 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
 logger = logging.getLogger("nanshan.ai-agent")
-from app import llm_usage_outbox
+from app import llm_usage_outbox, runtime_gateway
 from app.advisor import enrich_cards, local_reply, result_message
 from app.auth import authorize_service_call
 from app.conversation import merge_route, record_matches, resolve_context
@@ -57,13 +58,25 @@ from app.services.demand_service import (
 )
 from app.services.diagnostics import facts_for
 
+
+@asynccontextmanager
+async def lifespan(_app):
+    stop = runtime_gateway.start_monitor() if settings.AI_RUNTIME_ENABLED else None
+    try:
+        yield
+    finally:
+        if stop:
+            stop.set()
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="南山科转通 AI Agent",
     version="0.3.0",
 )
 
 # 注册备用 LLM Provider（主 Provider 不可用时自动切换）
-if settings.LLM_FALLBACK_URL and settings.LLM_FALLBACK_KEY:
+if not settings.AI_RUNTIME_ENABLED and settings.LLM_FALLBACK_URL and settings.LLM_FALLBACK_KEY:
     set_fallback_provider(
         settings.LLM_FALLBACK_URL,
         settings.LLM_FALLBACK_KEY,
@@ -100,6 +113,9 @@ def live_health():
 @app.get("/health/ready")
 def ready_health():
     """业务就绪探针（Readiness）：检查数据库连通性，失败返回 503。"""
+    if settings.AI_RUNTIME_ENABLED and not runtime_gateway.available():
+        return JSONResponse(status_code=503, content={"status": "error", "probe": "readiness",
+                                                     "modelRuntime": "unavailable"})
     try:
         with get_db() as conn, conn.cursor() as cur:
             cur.execute("SELECT 1;")
@@ -214,7 +230,7 @@ def ai_graph_analyze(body: dict, http_request: Request):
     if not query:
         raise HTTPException(status_code=400, detail="query is required")
     request_id = http_request.headers.get("X-Request-Id")
-    with request_trace(request_id), trace_stage("graph_analyze"):
+    with runtime_gateway.bind_execution(), request_trace(request_id), trace_stage("graph_analyze"):
         result = analyze_graph_question(
             query,
             focus_entity=body.get("focusEntity"),
@@ -241,7 +257,8 @@ async def internal_ready(http_request: Request):
         "schemaVersion": 1,
         "capacity": settings.AI_CHAT_MAX_CONCURRENCY,
         "executionBudgetSeconds": min(55.0, settings.AI_CHAT_TIMEOUT_SECONDS),
-        "modelConfigured": bool(settings.LLM_API_URL and settings.LLM_API_KEY and settings.LLM_MODEL),
+        "modelConfigured": (runtime_gateway.available() if settings.AI_RUNTIME_ENABLED
+                            else bool(settings.LLM_API_URL and settings.LLM_API_KEY and settings.LLM_MODEL)),
     }
 
 
@@ -278,7 +295,10 @@ def _run_ai_chat(body: ChatRequest, request_id: str | None = None, deadline_at: 
     remaining = max(0.0, deadline_at - time.monotonic()) if deadline_at is not None else settings.AI_CHAT_TIMEOUT_SECONDS
     deadline_token = set_deadline(remaining)
     try:
-        with request_trace(request_id), stage_observer(observer), trace_stage("request"):
+        with (
+            runtime_gateway.bind_execution(body.runtimeConfigVersion, getattr(body, "executionId", None)),
+            request_trace(request_id), stage_observer(observer), trace_stage("request"),
+        ):
             try:
                 result = _process_ai_chat(body)
             except HTTPException as exc:

@@ -105,7 +105,7 @@ export interface AchievementWriteRequest {
 
 export interface AdminStepUpPrepareRequest {
   operation?: Record<string, unknown>;
-  purpose: "bind_email" | "rebind_email" | "bind_phone" | "rebind_phone" | "admin_grant" | "admin_update" | "admin_disable" | "admin_enable" | "admin_revoke_sessions" | "admin_role_update" | "admin_config_publish" | "admin_config_rollback" | "admin_ai_strategy_publish" | "admin_ai_strategy_rollback" | "admin_ai_taxonomy_publish" | "admin_ai_taxonomy_rollback";
+  purpose: "bind_email" | "rebind_email" | "bind_phone" | "rebind_phone" | "admin_grant" | "admin_update" | "admin_disable" | "admin_enable" | "admin_revoke_sessions" | "admin_role_update" | "admin_config_publish" | "admin_config_rollback" | "admin_ai_strategy_publish" | "admin_ai_strategy_rollback" | "admin_ai_taxonomy_publish" | "admin_ai_taxonomy_rollback" | "admin_ai_runtime_publish" | "admin_ai_runtime_rollback" | "admin_ai_runtime_credential";
   targetResource: string;
 }
 
@@ -185,6 +185,12 @@ export interface ChangePasswordRequest {
   newPassword: string;
 }
 
+export interface Configuration {
+  models?: Array<Model>;
+  providers?: Array<Provider>;
+  routes?: Array<SceneRoute>;
+}
+
 export interface ContactChallengeRequest {
   contactType: "phone" | "email";
   contactValue: string;
@@ -218,6 +224,14 @@ export interface CooperationCreateRequest {
   recommendationId?: string | null;
   targetId: number;
   targetType: string;
+}
+
+export interface CredentialWrite {
+  id: string;
+  previousId?: string | null;
+  providerId: string;
+  revision: number;
+  secret: string;
 }
 
 export interface DemandCreateRequest {
@@ -274,8 +288,28 @@ export interface DemandUpdateRequest {
   version: number;
 }
 
+export interface Discover {
+  credentialId: string;
+  revision: number;
+}
+
+export interface DraftWrite {
+  configuration: Configuration;
+  revision: number;
+}
+
 export interface EvaluationTaskRequest {
   achievementId: number;
+}
+
+export interface Generate {
+  execution_id?: string | null;
+  max_tokens: number;
+  messages: Array<Message>;
+  scene: "intent_routing" | "recommendation_rerank" | "achievement_evaluation" | "graph_analysis";
+  temperature: number;
+  timeout: number;
+  version: number;
 }
 
 export interface GraphAiAnalyzeRequest {
@@ -299,6 +333,13 @@ export interface GraphPathRequest {
 
 export interface HTTPValidationError {
   detail?: Array<ValidationError>;
+}
+
+export interface InstanceReport {
+  error?: string | null;
+  id: string;
+  pid: number;
+  version?: number | null;
 }
 
 export interface InstitutionCreateRequest {
@@ -423,6 +464,30 @@ export interface MembershipRevocationRequest {
   version: number;
 }
 
+export interface Message {
+  content: string;
+  role: string;
+}
+
+export interface Model {
+  capabilities?: Array<"text" | "json" | "stream" | "reasoning" | "tools" | "vision" | "embedding">;
+  context_window?: number | null;
+  credential_ids?: Array<string>;
+  enabled?: boolean;
+  id: string;
+  kind?: "generation" | "embedding";
+  name: string;
+  output_limit?: number | null;
+  parameters?: Parameters;
+  provider_id: string;
+  upstream_id: string;
+}
+
+export interface ModelProbe {
+  modelId: string;
+  revision: number;
+}
+
 export interface NotificationReadRequest {
   category?: string | null;
 }
@@ -477,6 +542,18 @@ export interface OrganizationApplicationReviewRequest {
   version: number;
 }
 
+export interface Parameters {
+  frequency_penalty?: number | null;
+  max_concurrency?: number | null;
+  max_output_tokens?: number | null;
+  presence_penalty?: number | null;
+  reasoning_effort?: "low" | "medium" | "high" | null;
+  temperature?: number | null;
+  thinking_enabled?: boolean | null;
+  timeout_seconds?: number | null;
+  top_p?: number | null;
+}
+
 export interface PatentSearchHistoryRequest {
   keyword: string;
   mode: string;
@@ -494,6 +571,20 @@ export interface ProfileUpdateRequest {
   userType?: string | null;
   version: number;
   wechat?: string | null;
+}
+
+export interface Provider {
+  adapter?: "openai" | "hermes" | "qwen_compatible";
+  boundary?: "internal" | "approved_external";
+  enabled?: boolean;
+  id: string;
+  name: string;
+  url: string;
+}
+
+export interface PublishWrite {
+  expectedActiveVersion: number | null;
+  revision: number;
 }
 
 export interface ReasonVersionBody {
@@ -546,6 +637,19 @@ export interface ReviewRejectRequest {
   version: number;
 }
 
+export interface SceneRoute {
+  automatic_failover?: boolean;
+  cooldown_seconds?: number;
+  failure_rate_threshold?: number;
+  failure_threshold?: number;
+  failure_window?: number;
+  minimum_samples?: number;
+  parameters?: Parameters;
+  recovery_successes?: number;
+  scene: "intent_routing" | "recommendation_rerank" | "achievement_evaluation" | "graph_analysis";
+  targets: Array<string>;
+}
+
 export interface SensitiveWordCreateRequest {
   category?: string | null;
   level?: "BLOCK" | "REVIEW";
@@ -562,7 +666,7 @@ export interface SensitiveWordUpdateRequest {
 export interface StepUpChallengeRequest {
   method: "old_email_otp" | "old_phone_otp";
   operation?: Record<string, unknown> | null;
-  purpose?: "bind_email" | "rebind_email" | "bind_phone" | "rebind_phone" | "admin_grant" | "admin_update" | "admin_disable" | "admin_enable" | "admin_revoke_sessions" | "admin_role_update" | "admin_config_publish" | "admin_config_rollback" | "admin_ai_strategy_publish" | "admin_ai_strategy_rollback" | "admin_ai_taxonomy_publish" | "admin_ai_taxonomy_rollback";
+  purpose?: "bind_email" | "rebind_email" | "bind_phone" | "rebind_phone" | "admin_grant" | "admin_update" | "admin_disable" | "admin_enable" | "admin_revoke_sessions" | "admin_role_update" | "admin_config_publish" | "admin_config_rollback" | "admin_ai_strategy_publish" | "admin_ai_strategy_rollback" | "admin_ai_taxonomy_publish" | "admin_ai_taxonomy_rollback" | "admin_ai_runtime_publish" | "admin_ai_runtime_rollback" | "admin_ai_runtime_credential";
   requestDigest?: string | null;
   targetContact?: string | null;
   targetResource?: string | null;
@@ -574,7 +678,7 @@ export interface StepUpVerifyRequest {
   currentPassword?: string | null;
   method: "password" | "old_email_otp" | "old_phone_otp" | "recent_auth";
   operation?: Record<string, unknown> | null;
-  purpose?: "bind_email" | "rebind_email" | "bind_phone" | "rebind_phone" | "admin_grant" | "admin_update" | "admin_disable" | "admin_enable" | "admin_revoke_sessions" | "admin_role_update" | "admin_config_publish" | "admin_config_rollback" | "admin_ai_strategy_publish" | "admin_ai_strategy_rollback" | "admin_ai_taxonomy_publish" | "admin_ai_taxonomy_rollback";
+  purpose?: "bind_email" | "rebind_email" | "bind_phone" | "rebind_phone" | "admin_grant" | "admin_update" | "admin_disable" | "admin_enable" | "admin_revoke_sessions" | "admin_role_update" | "admin_config_publish" | "admin_config_rollback" | "admin_ai_strategy_publish" | "admin_ai_strategy_rollback" | "admin_ai_taxonomy_publish" | "admin_ai_taxonomy_rollback" | "admin_ai_runtime_publish" | "admin_ai_runtime_rollback" | "admin_ai_runtime_credential";
   requestDigest?: string | null;
   targetContact?: string | null;
   targetResource?: string | null;
@@ -619,6 +723,10 @@ export interface WechatWebCallbackRequest {
   state: string;
 }
 
+export interface Write {
+  revision: number;
+}
+
 export interface ApiEndpoints {
   "/api/file/{file_id}": "GET";
   "/api/health": "GET";
@@ -660,6 +768,20 @@ export interface ApiEndpoints {
   "/api/tech-transfer/v1/admin/ai/overview": "GET";
   "/api/tech-transfer/v1/admin/ai/recommendations": "GET";
   "/api/tech-transfer/v1/admin/ai/recommendations/{turn_id}": "GET";
+  "/api/tech-transfer/v1/admin/ai/runtime/config": "GET";
+  "/api/tech-transfer/v1/admin/ai/runtime/credentials": "GET" | "POST";
+  "/api/tech-transfer/v1/admin/ai/runtime/credentials/{credential_id}/revoke": "POST";
+  "/api/tech-transfer/v1/admin/ai/runtime/draft": "PUT";
+  "/api/tech-transfer/v1/admin/ai/runtime/draft/publish": "POST";
+  "/api/tech-transfer/v1/admin/ai/runtime/draft/validate": "POST";
+  "/api/tech-transfer/v1/admin/ai/runtime/events": "GET";
+  "/api/tech-transfer/v1/admin/ai/runtime/health": "GET";
+  "/api/tech-transfer/v1/admin/ai/runtime/instances": "GET";
+  "/api/tech-transfer/v1/admin/ai/runtime/models/test": "POST";
+  "/api/tech-transfer/v1/admin/ai/runtime/providers/{provider_id}/discover-models": "POST";
+  "/api/tech-transfer/v1/admin/ai/runtime/usage": "GET";
+  "/api/tech-transfer/v1/admin/ai/runtime/versions": "GET";
+  "/api/tech-transfer/v1/admin/ai/runtime/versions/{version_id}/rollback": "POST";
   "/api/tech-transfer/v1/admin/ai/samples": "GET";
   "/api/tech-transfer/v1/admin/ai/strategies": "GET" | "POST";
   "/api/tech-transfer/v1/admin/ai/strategies/{strategy_id}": "PATCH";
@@ -886,5 +1008,8 @@ export interface ApiEndpoints {
   "/internal/ai/evaluation-tasks": "POST";
   "/internal/ai/evaluation-tasks/{task_id}": "GET";
   "/internal/ai/evaluations": "GET";
+  "/internal/ai/runtime/complete": "POST";
+  "/internal/ai/runtime/instances": "POST";
+  "/internal/ai/runtime/version": "GET";
   "/metrics": "GET";
 }

@@ -16,6 +16,10 @@ _FORBIDDEN_SUPERUSERS = {"postgres", "root", "admin", "rdsadmin", "superuser"}
 class Settings:
     APP_ENV = os.getenv("APP_ENV", "local").strip().lower() or "local"
 
+    AI_RUNTIME_ENABLED = os.getenv("AI_RUNTIME_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+    AI_RUNTIME_AGENT_TOKEN = os.getenv("AI_RUNTIME_AGENT_TOKEN", "")
+    AI_RUNTIME_MAX_STALE_SECONDS = float(os.getenv("AI_RUNTIME_MAX_STALE_SECONDS", "30"))
+
     # LLM
     LLM_API_URL = os.getenv("LLM_API_URL")
     LLM_API_KEY = os.getenv("LLM_API_KEY")
@@ -82,12 +86,16 @@ class Settings:
         """启动自检：必填配置缺失时终止进程，避免「启动假成功，首请求才失败」。"""
         violations = []
 
-        if not self.LLM_API_URL:
-            violations.append("LLM_API_URL 未配置")
-        if not self.LLM_API_KEY:
-            violations.append("LLM_API_KEY 未配置")
-        if not self.LLM_MODEL:
-            violations.append("LLM_MODEL 未配置")
+        if self.AI_RUNTIME_ENABLED:
+            if len(self.AI_RUNTIME_AGENT_TOKEN) < 32 or not 3 <= self.AI_RUNTIME_MAX_STALE_SECONDS <= 300:
+                violations.append("AI Runtime 服务认证或最大陈旧期限配置无效")
+        else:
+            if not self.LLM_API_URL:
+                violations.append("LLM_API_URL 未配置")
+            if not self.LLM_API_KEY:
+                violations.append("LLM_API_KEY 未配置")
+            if not self.LLM_MODEL:
+                violations.append("LLM_MODEL 未配置")
         if not self.DB_HOST:
             violations.append("DB_HOST 未配置")
         if not self.DB_NAME:

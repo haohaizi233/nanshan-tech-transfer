@@ -143,22 +143,12 @@ def _requests_reason(exc: BaseException) -> str:
 
 
 def _log_upstream_error(response, attempt: int) -> str:
-    """把远端 LLM 网关的原始回包打到控制台，并返回截断正文供业务层回传状态。"""
-    content_type = ""
-    body = ""
-    if response is not None:
-        content_type = response.headers.get("Content-Type", "")
-        try:
-            body = response.text or ""
-        except Exception:
-            body = ""
-    snippet = _snippet(body)
+    """Log only normalized HTTP status. Upstream error bodies can echo secrets."""
     _logger.warning(
-        "LLM upstream HTTP %s attempt=%s/%s content_type=%r body_len=%s body=%r",
+        "LLM upstream HTTP %s attempt=%s/%s",
         getattr(response, "status_code", "?"), attempt + 1, _RETRY_TIMES,
-        content_type, len(body), snippet,
     )
-    return snippet
+    return ""
 
 
 def _record_llm_call_event(
@@ -224,6 +214,7 @@ def chat_completion(
     temperature: float = 0.1,
     response_format: dict | None = None,
     timeout: int = 60,
+    scene: str = "intent_routing",
 ) -> str:
     trace_count("llm_call_count", 1)
     remaining = remaining_seconds()
@@ -237,6 +228,15 @@ def chat_completion(
         call_timeout = min(timeout, remaining) if remaining is not None else timeout
         if call_timeout <= 0:
             raise LLMError("AI 请求已超过总时限", reason="timeout")
+        if settings.AI_RUNTIME_ENABLED:
+            from app import runtime_gateway
+
+            try:
+                result = runtime_gateway.complete(scene, messages, max_tokens, temperature, call_timeout)
+            except runtime_gateway.RuntimeUnavailable as exc:
+                raise LLMError("AI 模型暂时不可用", reason=str(exc)) from None
+            _trace_usage(result["usage"])
+            return strip_thinking(result["content"])
         return _chat_completion(
             messages,
             max_tokens=max_tokens,
@@ -348,7 +348,6 @@ def _call_llm(
     }
 
     response = None
-    last_exc: requests.RequestException | None = None
     last_upstream = ""
     last_status: int | None = None
     last_reason = "unreachable"
@@ -415,7 +414,6 @@ def _call_llm(
             response.raise_for_status()
             break
         except requests.HTTPError as exc:
-            last_exc = exc
             last_status = response.status_code if response is not None else exc.response.status_code
             last_reason = "http_error"
             raise LLMError(
@@ -423,15 +421,14 @@ def _call_llm(
                 status_code=last_status,
                 body=last_upstream,
                 reason=last_reason,
-            ) from exc
+            ) from None
         except requests.RequestException as exc:
-            last_exc = exc
             if response is None:
                 last_status = None
                 last_reason = _requests_reason(exc)
                 _logger.warning(
-                    "LLM request failed attempt=%s/%s reason=%s error=%r",
-                    attempt + 1, _RETRY_TIMES, last_reason, exc,
+                    "LLM request failed attempt=%s/%s reason=%s",
+                    attempt + 1, _RETRY_TIMES, last_reason,
                 )
                 _write_call_log(
                     ok=False,
@@ -440,7 +437,7 @@ def _call_llm(
                     status=None,
                     reason=last_reason,
                     error_type=type(exc).__name__,
-                    error_message=str(exc),
+                    error_message=type(exc).__name__,
                     body="",
                 )
             else:
@@ -458,17 +455,16 @@ def _call_llm(
                 )
             if retryable and attempt < _RETRY_TIMES - 1 and _sleep_before_retry(attempt):
                 continue
-            extra = f" upstream={last_upstream!r}" if last_upstream else ""
             raise LLMError(
-                f"调用大模型接口失败: {exc}{extra}",
+                "调用大模型接口失败",
                 status_code=last_status,
                 body=last_upstream,
                 reason=last_reason,
-            ) from exc
+            ) from None
 
     if response is None:
         raise LLMError(
-            f"调用大模型接口失败: {last_exc}",
+            "调用大模型接口失败",
             status_code=last_status,
             body=last_upstream,
             reason=last_reason,
@@ -509,7 +505,7 @@ def _call_llm(
             call_id=call_id, model=model, url=api_url, started_at=attempt_started, status="failed",
             usage=usage, error_category="invalid_response",
         )
-        body = _snippet(response.text)
+        body = ""
         _write_call_log(
             ok=False,
             input_payload=input_payload,
@@ -517,16 +513,15 @@ def _call_llm(
             status=response.status_code,
             reason="invalid_response",
             error_type=type(exc).__name__,
-            error_message=str(exc),
+            error_message=type(exc).__name__,
             body=body,
-            extra_fields={"choices": (response.json().get("choices") if _safe_json(response) else None)},
         )
         raise LLMError(
-            f"大模型返回格式异常: {response.text[:500]}",
+            "大模型返回格式异常",
             status_code=response.status_code,
             body=body,
             reason="invalid_response",
-        ) from exc
+        ) from None
 
 
 _THINK_BLOCK = re.compile(
@@ -582,7 +577,7 @@ def extract_llm_json(text: str, required_any: tuple[str, ...] = ()) -> dict:
     if candidates:
         return candidates[-1]
 
-    raise ValueError(f"模型没有返回 JSON: {text[:300]}")
+    raise ValueError("模型没有返回 JSON")
 
 
 def _safe_json(response):

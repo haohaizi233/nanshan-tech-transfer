@@ -24,6 +24,14 @@ def resolve_admin_operation(user: dict, purpose: str, target: str | None, body: 
         raise bad_request("请选择操作目标")
 
     def prepare():
+        if purpose.startswith("admin_ai_runtime_"):
+            from modules.ai_runtime.admin import resolve_preview
+            from modules.ai_runtime.security import RuntimeFailure
+
+            try:
+                return resolve_preview(user, purpose, target, body)
+            except RuntimeFailure as exc:
+                raise bad_request("无法确认当前模型配置操作", {"category": exc.category}) from None
         reason = str(body.get("reason") or "")
         if purpose == "admin_grant":
             return rbac.grant_administrator(user, {**body, "userNoOrId": target})

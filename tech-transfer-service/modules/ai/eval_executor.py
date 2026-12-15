@@ -113,7 +113,7 @@ def _claim(task_id: int) -> dict | None:
                 timeout_at = NOW() + (%s || ' seconds')::interval,
                 version = version + 1
             WHERE id = %s AND task_type = 'evaluation' AND status = 'queued'
-            RETURNING id, task_type, target_id, input_snapshot, version
+            RETURNING *
             """,
             (str(EXECUTION_TIMEOUT_SECONDS), task_id),
         )

@@ -63,6 +63,9 @@ services:
     env_file: ../.env
     environment:
       DB_HOST: postgres
+      TECH_TRANSFER_API_URL: http://api:8787
+      AI_RUNTIME_ENCRYPTION_KEYS: "{}"
+      AI_RUNTIME_ENCRYPTION_ACTIVE_KEY: ""
       AI_ENFORCE_LEAST_PRIVILEGE: "true"
       AI_DB_USER: ${AI_DB_USER:-ai_reader_user}
       AI_DB_PASSWORD: ${AI_DB_PASSWORD:?AI_DB_PASSWORD required}

@@ -12,6 +12,7 @@ from typing import Any
 
 from psycopg2.extras import Json
 
+from config import settings
 from db import close_pool, get_cursor, transaction
 from modules.ai import eval_stream, progress, provider
 
@@ -118,7 +119,7 @@ def claim_one() -> dict | None:
                     timeout_at = NOW() + INTERVAL '5 minutes',
                     version = version + 1
                 WHERE id = %s AND status = 'queued'
-                RETURNING id, task_type, target_id, input_snapshot, version
+                RETURNING *
                 """,
                 (row["id"],),
             )
@@ -195,14 +196,20 @@ def _run_evaluation(task: dict, timeout: float | None = None) -> None:
     # 供 GET /ai/evaluation-tasks/{id} 轮询返回（best-effort，失败不影响评估）。
     _report_stage(task_id, progress.STAGE_READING)  # 阶段1：快照加载
     snapshot = _snapshot(task.get("input_snapshot"))
-    result = provider.evaluate_achievement(
-        snapshot,
-        timeout=timeout,
-        # 阶段2/3/4（LLM 调用 → 解析输出 → 评分换算）由 provider 回传
-        on_stage=lambda stage: _report_stage(task_id, stage),
-        # 报告原文增量（打字机）：逐 token 推给 SSE 流式总线
-        on_delta=lambda delta: _stream_signal(eval_stream.push_delta, task_id, delta, execution_id),
-    )
+    from modules.ai_runtime.snapshots import bind_version
+
+    version = task.get("runtime_config_version")
+    if settings.AI_RUNTIME_ENABLED and version is None:
+        raise provider.AiProviderError("模型配置版本缺失，请重新提交评估")
+    with bind_version(version, f"eval-{task_id}-{execution_id}"):
+        result = provider.evaluate_achievement(
+            snapshot,
+            timeout=timeout,
+            # 阶段2/3/4（LLM 调用 → 解析输出 → 评分换算）由 provider 回传
+            on_stage=lambda stage: _report_stage(task_id, stage),
+            # 报告原文增量（打字机）：逐 token 推给 SSE 流式总线
+            on_delta=lambda delta: _stream_signal(eval_stream.push_delta, task_id, delta, execution_id),
+        )
     legacy = result["legacyScores"]
     _report_stage(task_id, progress.STAGE_SAVING)  # 阶段5：写入数据库
     saved = False

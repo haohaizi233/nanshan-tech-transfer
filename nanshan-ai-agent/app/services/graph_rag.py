@@ -247,8 +247,10 @@ def analyze_graph_question(
     hl_edges = default_hl_edges
 
     caller = llm_call
-    if caller is None and settings.LLM_API_URL and settings.LLM_API_KEY and settings.LLM_MODEL:
-        caller = lambda msgs: chat_completion(msgs, max_tokens=450, temperature=0.1)  # noqa: E731
+    if caller is None and (
+        settings.AI_RUNTIME_ENABLED or (settings.LLM_API_URL and settings.LLM_API_KEY and settings.LLM_MODEL)
+    ):
+        caller = lambda msgs: chat_completion(msgs, max_tokens=450, temperature=0.1, scene="graph_analysis")  # noqa: E731
 
     if caller is not None and (nodes or matches or compressed["industrySummary"]):
         system_prompt = (

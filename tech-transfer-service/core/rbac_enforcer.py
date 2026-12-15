@@ -389,6 +389,31 @@ ADMIN_ROUTE_PERMISSIONS: dict[tuple[str, str], PermissionRule] = {
         "ai.feedback.handle", "ai_eval_sample", DataPolicy.PLATFORM_ONLY
     ),
     ("GET", f"{P}/admin/ai/samples"): _r("ai.evaluation.execute", "ai_eval_sample", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/ai/runtime/config"): _r("ai.model.read", "ai_runtime", DataPolicy.PLATFORM_ONLY),
+    ("PUT", f"{P}/admin/ai/runtime/draft"): _r("ai.model.manage", "ai_runtime", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/ai/runtime/draft/validate"): _r("ai.model.manage", "ai_runtime", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/ai/runtime/draft/publish"): _r(
+        "ai.runtime.publish", "ai_runtime", DataPolicy.PLATFORM_ONLY, step_up="admin_ai_runtime_publish"
+    ),
+    ("GET", f"{P}/admin/ai/runtime/versions"): _r("ai.model.read", "ai_runtime", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/ai/runtime/versions/{{version_id}}/rollback"): _r(
+        "ai.runtime.rollback", "ai_runtime", DataPolicy.PLATFORM_ONLY, step_up="admin_ai_runtime_rollback"
+    ),
+    ("GET", f"{P}/admin/ai/runtime/credentials"): _r("ai.credential.manage", "ai_runtime", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/ai/runtime/credentials"): _r(
+        "ai.credential.manage", "ai_runtime", DataPolicy.PLATFORM_ONLY, step_up="admin_ai_runtime_credential"
+    ),
+    ("POST", f"{P}/admin/ai/runtime/credentials/{{credential_id}}/revoke"): _r(
+        "ai.credential.manage", "ai_runtime", DataPolicy.PLATFORM_ONLY, step_up="admin_ai_runtime_credential"
+    ),
+    ("POST", f"{P}/admin/ai/runtime/models/test"): _r("ai.model.test", "ai_runtime", DataPolicy.PLATFORM_ONLY),
+    ("POST", f"{P}/admin/ai/runtime/providers/{{provider_id}}/discover-models"): _r(
+        "ai.model.test", "ai_runtime", DataPolicy.PLATFORM_ONLY
+    ),
+    ("GET", f"{P}/admin/ai/runtime/instances"): _r("ai.health.read", "ai_runtime", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/ai/runtime/health"): _r("ai.health.read", "ai_runtime", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/ai/runtime/events"): _r("ai.health.read", "ai_runtime", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/ai/runtime/usage"): _r("ai.usage.read", "ai_runtime", DataPolicy.PLATFORM_ONLY),
     # ── P7 Transfer Ops ───────────────────────────────────────
     ("GET", f"{P}/admin/transfer-ops/leads"): _r("business.read", "transfer_lead", DataPolicy.SCOPE_AWARE),
     ("POST", f"{P}/admin/transfer-ops/leads"): _r("business.write", "transfer_lead", DataPolicy.SCOPE_AWARE),

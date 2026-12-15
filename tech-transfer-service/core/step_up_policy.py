@@ -31,6 +31,9 @@ StepUpPurpose = Literal[
     "admin_ai_strategy_rollback",
     "admin_ai_taxonomy_publish",
     "admin_ai_taxonomy_rollback",
+    "admin_ai_runtime_publish",
+    "admin_ai_runtime_rollback",
+    "admin_ai_runtime_credential",
 ]
 
 CONTACT_STEP_UP_PURPOSES: frozenset[str] = frozenset(
@@ -56,6 +59,9 @@ ADMIN_STEP_UP_PURPOSES: frozenset[str] = frozenset(
         "admin_ai_strategy_rollback",
         "admin_ai_taxonomy_publish",
         "admin_ai_taxonomy_rollback",
+        "admin_ai_runtime_publish",
+        "admin_ai_runtime_rollback",
+        "admin_ai_runtime_credential",
     }
 )
 
@@ -259,6 +265,23 @@ SECURITY_OPERATION_POLICIES: dict[str, SecurityOperationPolicy] = {
         audit_action="admin.step_up.ai_taxonomy_rollback",
     ),
 }
+
+for action, permission in {
+    "publish": "ai.runtime.publish",
+    "rollback": "ai.runtime.rollback",
+    "credential": "ai.credential.manage",
+}.items():
+    purpose = f"admin_ai_runtime_{action}"
+    SECURITY_OPERATION_POLICIES[purpose] = SecurityOperationPolicy(
+        purpose=purpose,
+        requires_step_up=True,
+        requires_target_binding=True,
+        allowed_methods=("password", "old_email_otp", "old_phone_otp"),
+        max_auth_age_seconds=settings.STEP_UP_RECENT_AUTH_SECONDS,
+        required_permission=permission,
+        requires_request_digest=True,
+        audit_action=f"admin.step_up.ai_runtime_{action}",
+    )
 
 
 def get_security_operation_policy(purpose: str) -> SecurityOperationPolicy:

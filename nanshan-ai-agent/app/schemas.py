@@ -183,6 +183,7 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     exclude_owner_user_id: int | None = Field(default=None, gt=0)
     context: ConversationContext | None = None
+    runtimeConfigVersion: int | None = Field(default=None, gt=0)
     strategyVersion: str | None = Field(default=None, max_length=64)
     strategySnapshot: StrategySnapshotParams | None = None
     taxonomyVersion: str | None = Field(default=None, max_length=64)

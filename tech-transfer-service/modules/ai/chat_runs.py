@@ -204,6 +204,15 @@ def submit_run(user_id, turn_id, message, reference=None):
             ),
         )
         inserted = cur.fetchone()
+        if settings.AI_RUNTIME_ENABLED:
+            from modules.ai_runtime.store import active_version
+
+            version = active_version(cur)
+            if version is None:
+                from core.errors import ai_unavailable
+
+                raise ai_unavailable("模型配置尚未上线", {"accepted": False})
+            cur.execute("UPDATE ai_chat_turn SET runtime_config_version = %s WHERE id = %s", (version, inserted["id"]))
         from modules.ai.recommendation_facts import upsert_recommendation_fact
 
         upsert_recommendation_fact(

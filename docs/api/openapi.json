@@ -1126,7 +1126,10 @@
               "admin_ai_strategy_publish",
               "admin_ai_strategy_rollback",
               "admin_ai_taxonomy_publish",
-              "admin_ai_taxonomy_rollback"
+              "admin_ai_taxonomy_rollback",
+              "admin_ai_runtime_publish",
+              "admin_ai_runtime_rollback",
+              "admin_ai_runtime_credential"
             ],
             "title": "Purpose",
             "type": "string"
@@ -1596,6 +1599,40 @@
         "title": "ChangePasswordRequest",
         "type": "object"
       },
+      "Configuration": {
+        "additionalProperties": false,
+        "properties": {
+          "models": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Model"
+            },
+            "maxItems": 100,
+            "title": "Models",
+            "type": "array"
+          },
+          "providers": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Provider"
+            },
+            "maxItems": 50,
+            "title": "Providers",
+            "type": "array"
+          },
+          "routes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SceneRoute"
+            },
+            "maxItems": 4,
+            "title": "Routes",
+            "type": "array"
+          }
+        },
+        "title": "Configuration",
+        "type": "object"
+      },
       "ContactChallengeRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1823,6 +1860,52 @@
           "contactShareConsent"
         ],
         "title": "CooperationCreateRequest",
+        "type": "object"
+      },
+      "CredentialWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "previousId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previousid"
+          },
+          "providerId": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "title": "Providerid",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "secret": {
+            "format": "password",
+            "title": "Secret",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "revision",
+          "id",
+          "providerId",
+          "secret"
+        ],
+        "title": "CredentialWrite",
         "type": "object"
       },
       "DemandCreateRequest": {
@@ -2378,6 +2461,46 @@
         "title": "DemandUpdateRequest",
         "type": "object"
       },
+      "Discover": {
+        "additionalProperties": false,
+        "properties": {
+          "credentialId": {
+            "format": "uuid",
+            "title": "Credentialid",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "credentialId"
+        ],
+        "title": "Discover",
+        "type": "object"
+      },
+      "DraftWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "configuration": {
+            "$ref": "#/components/schemas/Configuration"
+          },
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "configuration"
+        ],
+        "title": "DraftWrite",
+        "type": "object"
+      },
       "EvaluationTaskRequest": {
         "additionalProperties": true,
         "properties": {
@@ -2391,6 +2514,75 @@
           "achievementId"
         ],
         "title": "EvaluationTaskRequest",
+        "type": "object"
+      },
+      "Generate": {
+        "additionalProperties": false,
+        "properties": {
+          "execution_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Id"
+          },
+          "max_tokens": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 8192.0,
+            "title": "Max Tokens",
+            "type": "integer"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Messages",
+            "type": "array"
+          },
+          "scene": {
+            "enum": [
+              "intent_routing",
+              "recommendation_rerank",
+              "achievement_evaluation",
+              "graph_analysis"
+            ],
+            "title": "Scene",
+            "type": "string"
+          },
+          "temperature": {
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Temperature",
+            "type": "number"
+          },
+          "timeout": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 60.0,
+            "title": "Timeout",
+            "type": "number"
+          },
+          "version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scene",
+          "version",
+          "messages",
+          "timeout",
+          "temperature",
+          "max_tokens"
+        ],
+        "title": "Generate",
         "type": "object"
       },
       "GraphAiAnalyzeRequest": {
@@ -2524,6 +2716,52 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "InstanceReport": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "pattern": "^configuration_unavailable$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "pid": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Pid",
+            "type": "integer"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id",
+          "pid"
+        ],
+        "title": "InstanceReport",
         "type": "object"
       },
       "InstitutionCreateRequest": {
@@ -3479,6 +3717,157 @@
         "title": "MembershipRevocationRequest",
         "type": "object"
       },
+      "Message": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "maxLength": 100000,
+            "title": "Content",
+            "type": "string"
+          },
+          "role": {
+            "pattern": "^(system|user|assistant)$",
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "Message",
+        "type": "object"
+      },
+      "Model": {
+        "additionalProperties": false,
+        "properties": {
+          "capabilities": {
+            "default": [
+              "text"
+            ],
+            "items": {
+              "enum": [
+                "text",
+                "json",
+                "stream",
+                "reasoning",
+                "tools",
+                "vision",
+                "embedding"
+              ],
+              "type": "string"
+            },
+            "maxItems": 7,
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "context_window": {
+            "anyOf": [
+              {
+                "maximum": 4194304.0,
+                "minimum": 256.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Window"
+          },
+          "credential_ids": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Credential Ids",
+            "type": "array"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "default": "generation",
+            "enum": [
+              "generation",
+              "embedding"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "output_limit": {
+            "anyOf": [
+              {
+                "maximum": 8192.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Limit"
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/Parameters",
+            "default": {}
+          },
+          "provider_id": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "title": "Provider Id",
+            "type": "string"
+          },
+          "upstream_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Upstream Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "provider_id",
+          "upstream_id"
+        ],
+        "title": "Model",
+        "type": "object"
+      },
+      "ModelProbe": {
+        "additionalProperties": false,
+        "properties": {
+          "modelId": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "title": "Modelid",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "modelId"
+        ],
+        "title": "ModelProbe",
+        "type": "object"
+      },
       "NotificationReadRequest": {
         "additionalProperties": true,
         "properties": {
@@ -3820,6 +4209,131 @@
         "title": "OrganizationApplicationReviewRequest",
         "type": "object"
       },
+      "Parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "frequency_penalty": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": -2.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frequency Penalty"
+          },
+          "max_concurrency": {
+            "anyOf": [
+              {
+                "maximum": 64.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrency"
+          },
+          "max_output_tokens": {
+            "anyOf": [
+              {
+                "maximum": 8192.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Output Tokens"
+          },
+          "presence_penalty": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": -2.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presence Penalty"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "temperature": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature"
+          },
+          "thinking_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking Enabled"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "maximum": 180.0,
+                "minimum": 0.25,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          },
+          "top_p": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top P"
+          }
+        },
+        "title": "Parameters",
+        "type": "object"
+      },
       "PatentSearchHistoryRequest": {
         "additionalProperties": true,
         "properties": {
@@ -3970,6 +4484,86 @@
           "version"
         ],
         "title": "ProfileUpdateRequest",
+        "type": "object"
+      },
+      "Provider": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter": {
+            "default": "openai",
+            "enum": [
+              "openai",
+              "hermes",
+              "qwen_compatible"
+            ],
+            "title": "Adapter",
+            "type": "string"
+          },
+          "boundary": {
+            "default": "internal",
+            "enum": [
+              "internal",
+              "approved_external"
+            ],
+            "title": "Boundary",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 512,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "url"
+        ],
+        "title": "Provider",
+        "type": "object"
+      },
+      "PublishWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedActiveVersion": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedactiveversion"
+          },
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "expectedActiveVersion"
+        ],
+        "title": "PublishWrite",
         "type": "object"
       },
       "ReasonVersionBody": {
@@ -4244,6 +4838,88 @@
         "title": "ReviewRejectRequest",
         "type": "object"
       },
+      "SceneRoute": {
+        "additionalProperties": false,
+        "properties": {
+          "automatic_failover": {
+            "default": true,
+            "title": "Automatic Failover",
+            "type": "boolean"
+          },
+          "cooldown_seconds": {
+            "default": 15,
+            "maximum": 300.0,
+            "minimum": 1.0,
+            "title": "Cooldown Seconds",
+            "type": "integer"
+          },
+          "failure_rate_threshold": {
+            "default": 0.7,
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "Failure Rate Threshold",
+            "type": "number"
+          },
+          "failure_threshold": {
+            "default": 3,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Failure Threshold",
+            "type": "integer"
+          },
+          "failure_window": {
+            "default": 8,
+            "maximum": 32.0,
+            "minimum": 3.0,
+            "title": "Failure Window",
+            "type": "integer"
+          },
+          "minimum_samples": {
+            "default": 5,
+            "maximum": 32.0,
+            "minimum": 3.0,
+            "title": "Minimum Samples",
+            "type": "integer"
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/Parameters",
+            "default": {}
+          },
+          "recovery_successes": {
+            "default": 1,
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Recovery Successes",
+            "type": "integer"
+          },
+          "scene": {
+            "enum": [
+              "intent_routing",
+              "recommendation_rerank",
+              "achievement_evaluation",
+              "graph_analysis"
+            ],
+            "title": "Scene",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scene",
+          "targets"
+        ],
+        "title": "SceneRoute",
+        "type": "object"
+      },
       "SensitiveWordCreateRequest": {
         "additionalProperties": true,
         "properties": {
@@ -4380,7 +5056,10 @@
               "admin_ai_strategy_publish",
               "admin_ai_strategy_rollback",
               "admin_ai_taxonomy_publish",
-              "admin_ai_taxonomy_rollback"
+              "admin_ai_taxonomy_rollback",
+              "admin_ai_runtime_publish",
+              "admin_ai_runtime_rollback",
+              "admin_ai_runtime_credential"
             ],
             "title": "Purpose",
             "type": "string"
@@ -4507,7 +5186,10 @@
               "admin_ai_strategy_publish",
               "admin_ai_strategy_rollback",
               "admin_ai_taxonomy_publish",
-              "admin_ai_taxonomy_rollback"
+              "admin_ai_taxonomy_rollback",
+              "admin_ai_runtime_publish",
+              "admin_ai_runtime_rollback",
+              "admin_ai_runtime_credential"
             ],
             "title": "Purpose",
             "type": "string"
@@ -4732,6 +5414,21 @@
           "state"
         ],
         "title": "WechatWebCallbackRequest",
+        "type": "object"
+      },
+      "Write": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "Write",
         "type": "object"
       }
     }
@@ -6255,6 +6952,483 @@
         "summary": "Admin Ai Recommendation Detail",
         "tags": [
           "admin-ai"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/ai/runtime/config": {
+      "get": {
+        "operationId": "configuration_api_tech_transfer_v1_admin_ai_runtime_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Configuration",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/ai/runtime/credentials": {
+      "get": {
+        "operationId": "credentials_api_tech_transfer_v1_admin_ai_runtime_credentials_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Credentials",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      },
+      "post": {
+        "operationId": "credential_create_api_tech_transfer_v1_admin_ai_runtime_credentials_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Credential Create",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/ai/runtime/credentials/{credential_id}/revoke": {
+      "post": {
+        "operationId": "credential_revoke_api_tech_transfer_v1_admin_ai_runtime_credentials__credential_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "credential_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Credential Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Write"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Credential Revoke",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/ai/runtime/draft": {
+      "put": {
+        "operationId": "save_draft_api_tech_transfer_v1_admin_ai_runtime_draft_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Draft",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/ai/runtime/draft/publish": {
+      "post": {
+        "operationId": "publish_api_tech_transfer_v1_admin_ai_runtime_draft_publish_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/ai/runtime/draft/validate": {
+      "post": {
+        "operationId": "validate_api_tech_transfer_v1_admin_ai_runtime_draft_validate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Write"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Validate",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/ai/runtime/events": {
+      "get": {
+        "operationId": "events_api_tech_transfer_v1_admin_ai_runtime_events_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Events",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/ai/runtime/health": {
+      "get": {
+        "operationId": "health_api_tech_transfer_v1_admin_ai_runtime_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/ai/runtime/instances": {
+      "get": {
+        "operationId": "instances_api_tech_transfer_v1_admin_ai_runtime_instances_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Instances",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/ai/runtime/models/test": {
+      "post": {
+        "operationId": "test_model_api_tech_transfer_v1_admin_ai_runtime_models_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelProbe"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Model",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/ai/runtime/providers/{provider_id}/discover-models": {
+      "post": {
+        "operationId": "discover_api_tech_transfer_v1_admin_ai_runtime_providers__provider_id__discover_models_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "title": "Provider Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Discover"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discover",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/ai/runtime/usage": {
+      "get": {
+        "operationId": "usage_api_tech_transfer_v1_admin_ai_runtime_usage_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Usage",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/ai/runtime/versions": {
+      "get": {
+        "operationId": "versions_api_tech_transfer_v1_admin_ai_runtime_versions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Versions",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      }
+    },
+    "/api/tech-transfer/v1/admin/ai/runtime/versions/{version_id}/rollback": {
+      "post": {
+        "operationId": "rollback_api_tech_transfer_v1_admin_ai_runtime_versions__version_id__rollback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rollback",
+        "tags": [
+          "admin-ai-runtime"
         ]
       }
     },
@@ -15350,6 +16524,103 @@
         "summary": "Internal Evaluation History",
         "tags": [
           "internal-ai"
+        ]
+      }
+    },
+    "/internal/ai/runtime/complete": {
+      "post": {
+        "operationId": "generate_internal_ai_runtime_complete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Generate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generate",
+        "tags": [
+          "internal-ai-runtime"
+        ]
+      }
+    },
+    "/internal/ai/runtime/instances": {
+      "post": {
+        "operationId": "instance_report_internal_ai_runtime_instances_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstanceReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Instance Report",
+        "tags": [
+          "internal-ai-runtime"
+        ]
+      }
+    },
+    "/internal/ai/runtime/version": {
+      "get": {
+        "operationId": "current_version_internal_ai_runtime_version_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Current Version",
+        "tags": [
+          "internal-ai-runtime"
         ]
       }
     },

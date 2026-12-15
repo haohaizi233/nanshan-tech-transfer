@@ -122,6 +122,9 @@ def main():
     last_housekeeping = 0.0
     next_usage_sync = 0.0
     consecutive_usage_failures = 0
+    from modules.ai_runtime.snapshots import start_monitor
+
+    monitor = start_monitor("chat-worker") if not args.reaper_only else None
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=settings.AI_CHAT_GLOBAL_SLOTS) as pool:
             while not stop.is_set():
@@ -166,6 +169,8 @@ def main():
                 stop.wait(0.5)
         return 0
     finally:
+        if monitor:
+            monitor.stop()
         if not args.reaper_only:
             # 优雅退出：给在途执行一个有界收尾窗口，超时后交由租约回收
             deadline = time.monotonic() + max(1, min(settings.AI_CHAT_LEASE_SECONDS, 20))

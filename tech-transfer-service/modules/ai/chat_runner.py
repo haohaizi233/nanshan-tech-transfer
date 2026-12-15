@@ -299,6 +299,10 @@ def _execute_run_impl(run):
         if run.get("recommendation_id"):
             payload["recommendationId"] = run["recommendation_id"]
         if snapshot:
+            if settings.AI_RUNTIME_ENABLED:
+                if not run.get("runtime_config_version"):
+                    raise StreamError("模型配置版本缺失，请重新提交对话", reason="llm_unavailable")
+                payload["runtimeConfigVersion"] = run["runtime_config_version"]
             if snapshot.get("strategyVersion"):
                 payload["strategyVersion"] = snapshot["strategyVersion"]
             if isinstance(snapshot.get("strategyParams"), dict):

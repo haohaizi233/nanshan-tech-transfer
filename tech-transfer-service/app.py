@@ -32,6 +32,8 @@ from routes.admin import router as admin_router
 from routes.admin_changes import router as admin_changes_router
 from routes.admin_ops import router as admin_ops_router
 from routes.ai import router as ai_router
+from routes.ai_runtime import internal as ai_runtime_internal
+from routes.ai_runtime import router as ai_runtime_admin
 from routes.auth import router as auth_router
 from routes.capital import router as capital_router
 from routes.cooperation import router as cooperation_router
@@ -108,11 +110,18 @@ async def lifespan(_: FastAPI):
 
     start_security_maintenance()
     # Security Delivery Consumer：服务恢复后合法领取 queued 投递任务（唯一外呼后台职责）
+    from modules.ai_runtime.snapshots import start_monitor
+
     start_security_delivery_consumer()
-    yield
-    stop_security_delivery_consumer()
-    stop_security_maintenance()
-    close_pool()
+    monitor = start_monitor("api")
+    try:
+        yield
+    finally:
+        if monitor:
+            monitor.stop()
+        stop_security_delivery_consumer()
+        stop_security_maintenance()
+        close_pool()
 
 
 app = FastAPI(
@@ -229,6 +238,8 @@ app.include_router(transfer_ops_router)
 app.include_router(knowledge_graph_router)
 # 服务间内部 API（nanshan-ai-agent 调用，X-AI-Service-Key 鉴权，不走用户 JWT）
 app.include_router(internal_ai_router)
+app.include_router(ai_runtime_admin)
+app.include_router(ai_runtime_internal)
 
 
 # ── Vue 后台管理静态托管（nanshan-frontend/dist）────────────
@@ -653,6 +664,14 @@ def health_ready():
 
     out = health_diagnostics.collect_ai_chat_health()
     tiers = out.get("readiness") or {}
+    if settings.AI_RUNTIME_ENABLED:
+        from modules.ai_runtime.security import RuntimeFailure
+        from modules.ai_runtime.snapshots import cache
+
+        try:
+            cache.current()
+        except RuntimeFailure:
+            tiers.update(aiChatReady=False, aiEvalReady=False)
     redis_ready = out.get("redisReady")
     checks: dict = {
         "database": "ok" if out.get("databaseReady") else "unavailable",
