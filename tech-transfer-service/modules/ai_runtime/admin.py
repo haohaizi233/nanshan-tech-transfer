@@ -114,8 +114,21 @@ def save_draft(body: DraftWrite, actor: dict) -> dict:
             "UPDATE ai_runtime_configuration SET draft = %s, verified = %s, revision = revision + 1 WHERE singleton",
             (Json(data), Json(verified)),
         )
+        changes = {}
+        for collection, key in (("providers", "id"), ("models", "id"), ("routes", "scene")):
+            before = {item[key]: item for item in row["draft"][collection]}
+            after = {item[key]: item for item in data[collection]}
+            changes[collection] = {
+                "added": sorted(after.keys() - before.keys()),
+                "removed": sorted(before.keys() - after.keys()),
+                "updated": sorted(item for item in before.keys() & after.keys() if before[item] != after[item]),
+            }
         _audit(
-            cur, actor, "draft.updated", "draft", {"before": content_hash(row["draft"]), "after": content_hash(data)}
+            cur,
+            actor,
+            "draft.updated",
+            "draft",
+            {"before": content_hash(row["draft"]), "after": content_hash(data), "resources": changes},
         )
     return {"revision": body.revision + 1}
 

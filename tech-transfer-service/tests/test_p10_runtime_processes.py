@@ -10,7 +10,8 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import ExitStack, contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from uuid import uuid4
@@ -39,7 +40,7 @@ SCENES = ("intent_routing", "recommendation_rerank", "graph_analysis", "achievem
 @contextmanager
 def provider(label):
     calls = []
-    state = {"status": 200, "interrupt": False}
+    state = {"status": 200, "interrupt": False, "by_model": {}, "delay": 0}
     started = threading.Event()
     gate = threading.Event()
     gate.set()
@@ -47,6 +48,10 @@ def provider(label):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
+
+        def handle(self):
+            with suppress(ConnectionError):
+                super().handle()
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -77,7 +82,8 @@ def provider(label):
                 result = {"intent": "out_of_scope", "keywords": [], "preferences": [], "reason": "fixture"}
             else:
                 result = {"answer": f"Mock {label}", "highlightNodeIds": [], "highlightEdgeIds": []}
-            status = state["status"]
+            time.sleep(state["delay"])
+            status = state["by_model"].get(body["model"], state["status"])
             self.send_response(status)
             self.send_header("Content-Type", "text/event-stream" if body["stream"] else "application/json")
             self.end_headers()
@@ -515,6 +521,10 @@ def test_pid_preserving_hot_reload_and_failover(managed_stack, migrated_db):
             "ai.runtime.credential.revoked",
         } <= {row[0] for row in audits}
         assert all("p10-fixture-key-" not in row[1] for row in audits)
+        changes = [json.loads(row[1])["resources"] for row in audits if row[0] == "ai.runtime.draft.updated"]
+        assert any("model-b" in change["models"]["updated"] for change in changes)
+        assert any("graph_analysis" in change["routes"]["updated"] for change in changes)
+
     for log in tmp_path.glob("*.log"):
         assert "p10-fixture-key-" not in log.read_text(encoding="utf-8")
     print(
@@ -532,6 +542,123 @@ def test_pid_preserving_hot_reload_and_failover(managed_stack, migrated_db):
                 "interruptedEvaluation": {"version": v2, "status": "failed", "splicedFallback": False},
                 "revocation": "historical dispatch skipped revoked key and rollback was rejected",
                 "failover": "a 503, b served, a skipped while open, a recovered",
+            }
+        )
+    )
+
+
+def test_competing_publishes_and_ordered_backup_within_deadline(managed_stack, migrated_db):
+    client, _agent, providers, processes, _achievement, _tmp_path = managed_stack
+    a, b = providers["a"], providers["b"]
+    configuration = draft(
+        client, [], [], [{"id": name, "name": name, "url": provider[0]} for name, provider in providers.items()]
+    )
+    credential_a = credential(client, configuration, "a", "p10-fixture-key-a")
+    credential_b = credential(client, configuration, "b", "p10-fixture-key-b")
+    credential_c = credential(client, configuration, "b", "p10-fixture-key-c")
+    configuration = draft(
+        client,
+        [
+            model("model-a", "a", credential_a, 0.2),
+            model("model-b", "b", credential_b, 0.3),
+            model("model-c", "b", credential_c, 0.4),
+        ],
+        [
+            {
+                "scene": "graph_analysis",
+                "targets": ["model-a", "model-b", "model-c"],
+                "failure_threshold": 1,
+                "cooldown_seconds": 2,
+            }
+        ],
+    )
+    check_model(client, configuration, "model-a")
+    check_model(client, configuration, "model-b")
+    time.sleep(2.05)
+    check_model(client, configuration, "model-c")
+    body = {"revision": configuration["revision"], "expectedActiveVersion": None}
+    purpose = "admin_ai_runtime_publish"
+    preview = _prepare(client, purpose, "draft", body)
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute("INSERT INTO app_user(id,user_no) VALUES (8092, 'p10-second-admin')")
+        cur.execute(
+            """INSERT INTO user_credential(user_id, username, password_hash, password_configured)
+               VALUES (8092, 'p10-second-admin', %s, TRUE)""",
+            (hash_password(PASSWORD),),
+        )
+        cur.execute("INSERT INTO admin_user_role(user_id, role_code, data_scope) VALUES (8092, 'super_admin', 'all')")
+    with httpx.Client(base_url=client.base_url, timeout=30, trust_env=False) as second_admin:
+        second_login = ok(
+            second_admin.post(
+                f"{API}/auth/login",
+                json={"username": "p10-second-admin", "password": PASSWORD},
+            )
+        )
+        second_admin.headers["Authorization"] = f"Bearer {second_login['accessToken']}"
+        competing = [
+            (client, _issue(client, purpose, preview, body)),
+            (second_admin, _issue(second_admin, purpose, _prepare(second_admin, purpose, "draft", body), body)),
+        ]
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            responses = list(
+                executor.map(
+                    lambda attempt: attempt[0].post(PREFIX + "/draft/publish", json=body, headers=attempt[1]),
+                    competing,
+                )
+            )
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    version = ok(next(response for response in responses if response.status_code == 200))["version"]
+    ready(client, processes, version)
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute("SELECT count(*) FROM ai_runtime_version")
+        assert cur.fetchone()[0] == 1
+
+    def complete(timeout):
+        return ok(
+            client.post(
+                "/internal/ai/runtime/complete",
+                headers={"X-AI-Runtime-Token": SERVICE_TOKEN},
+                json={
+                    "scene": "graph_analysis",
+                    "version": version,
+                    "timeout": timeout,
+                    "temperature": 0.1,
+                    "max_tokens": 300,
+                    "messages": [{"role": "user", "content": "fixture"}],
+                },
+            )
+        )
+
+    a[1].clear()
+    b[1].clear()
+    a[2]["delay"] = 0.95
+    b[2]["by_model"]["model-b"] = 503
+    started = time.monotonic()
+    result = complete(1.0)
+    elapsed = time.monotonic() - started
+    assert elapsed < 1.25
+    assert "Mock b" in result["content"]
+    assert [call["id"] for call in a[1] + b[1]] == ["model-a", "model-b", "model-c"]
+    # Primary auth failure is permanent for this key until an operator replaces it.
+    a[2]["delay"] = 0
+    a[2]["status"] = 401
+    b[2]["by_model"].clear()
+    time.sleep(2.05)
+    complete(2.0)
+    assert len(a[1]) == 2
+    a[2]["status"] = 200
+    complete(2.0)
+    assert len(a[1]) == 2
+    with migrated_db, migrated_db.cursor() as cur:
+        cur.execute("SELECT invalidated_at IS NOT NULL FROM ai_runtime_credential WHERE id = %s", (credential_a,))
+        assert cur.fetchone()[0] is True
+    print(
+        json.dumps(
+            {
+                "competingPublishes": [200, 409],
+                "orderedAttempts": ["model-a", "model-b", "model-c"],
+                "requestSeconds": round(elapsed, 3),
+                "credential401Isolated": True,
             }
         )
     )
