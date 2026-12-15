@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 
 _BLOCKED_ADDRESSES = {ipaddress.ip_address(ip) for ip in ("100.100.100.200", "168.63.129.16", "fd00:ec2::254")}
+_FAKE_IP_NETWORK = ipaddress.ip_network("198.18.0.0/15")
 
 
 class RuntimeFailure(Exception):
@@ -90,7 +91,7 @@ async def pinned_url(provider: Provider, resource: str) -> tuple[str, dict, dict
                 raise RuntimeFailure("address_not_approved")
             if address.is_loopback and not settings.is_local:
                 raise RuntimeFailure("address_not_approved")
-        elif not address.is_global or address.is_loopback:
+        elif (not address.is_global and not (settings.is_local and address in _FAKE_IP_NETWORK)) or address.is_loopback:
             raise RuntimeFailure("address_not_approved")
     if not addresses:
         raise RuntimeFailure("network_error")

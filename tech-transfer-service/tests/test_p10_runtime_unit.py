@@ -104,6 +104,26 @@ def test_internal_origin_allows_exact_host_cidr_only(monkeypatch):
         anyio.run(security.pinned_url, provider, "chat/completions")
 
 
+def test_external_origin_allows_fake_ip_only_in_local(monkeypatch):
+    provider = Provider(id="ds", name="DeepSeek", url="https://api.deepseek.com/v1", boundary="approved_external")
+
+    async def resolved(*args, **kwargs):
+        return [(None, None, None, None, ("198.18.0.207", 443))]
+
+    monkeypatch.setattr(anyio, "getaddrinfo", resolved)
+    monkeypatch.setattr(settings, "AI_RUNTIME_EXTERNAL_ORIGINS", '["https://api.deepseek.com:443"]')
+
+    monkeypatch.setattr(settings, "APP_ENV", "local")
+    url, headers, options = anyio.run(security.pinned_url, provider, "chat/completions")
+    assert url == "https://198.18.0.207:443/v1/chat/completions"
+    assert headers == {"Host": "api.deepseek.com:443"}
+    assert options == {"sni_hostname": "api.deepseek.com"}
+
+    monkeypatch.setattr(settings, "APP_ENV", "prod")
+    with pytest.raises(security.RuntimeFailure, match="address_not_approved"):
+        anyio.run(security.pinned_url, provider, "chat/completions")
+
+
 @pytest.mark.parametrize(
     "bad",
     [
