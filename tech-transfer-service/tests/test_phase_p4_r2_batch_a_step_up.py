@@ -184,7 +184,7 @@ def _patch_step_up_env(monkeypatch, state):
         ),
     )
     monkeypatch.setattr(step_up, "raise_for_session_state", lambda res, **kw: None)
-    monkeypatch.setattr(step_up, "_session_revoked_in_db", lambda cur, uid, sid: False)
+    monkeypatch.setattr(step_up, "_session_revoked_in_db", lambda cur, uid, sid, *, token_ver: token_ver != 1)
     monkeypatch.setattr("core.middleware._user_is_active", lambda uid: True)
     monkeypatch.setattr("core.middleware._user_session_version", lambda uid: 1)
     monkeypatch.setattr("core.middleware._session_is_active", lambda uid, sid: True)

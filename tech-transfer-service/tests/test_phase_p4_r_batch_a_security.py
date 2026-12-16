@@ -310,7 +310,11 @@ def _patch_db(monkeypatch, state):
         ),
     )
     monkeypatch.setattr("core.middleware.raise_for_session_state", lambda res: None)
-    monkeypatch.setattr(step_up, "_session_revoked_in_db", lambda cur, uid, sid: False)
+    monkeypatch.setattr(
+        step_up,
+        "_session_revoked_in_db",
+        lambda cur, uid, sid, *, token_ver: token_ver != state["users"][uid]["session_version"],
+    )
 
 
 def test_all_admin_routes_declared_and_default_deny():
