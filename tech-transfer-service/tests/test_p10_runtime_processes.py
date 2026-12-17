@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import httpx
@@ -40,7 +41,7 @@ SCENES = ("intent_routing", "recommendation_rerank", "graph_analysis", "achievem
 @contextmanager
 def provider(label):
     calls = []
-    state = {"status": 200, "interrupt": False, "by_model": {}, "delay": 0}
+    state: dict[str, Any] = {"status": 200, "interrupt": False, "by_model": {}, "delay": 0}
     started = threading.Event()
     gate = threading.Event()
     gate.set()
@@ -68,7 +69,7 @@ def provider(label):
             )
             prompt = body["messages"][-1]["content"]
             if "Respond with exactly this JSON object" in prompt:
-                result = {"ready": True}
+                result: dict[str, Any] = {"ready": True}
             elif body["stream"]:
                 started.set()
                 gate.wait(10)
@@ -178,7 +179,7 @@ def managed_stack(migrated_db, tmp_path):
         }
         executable = sys.executable
         if os.name == "nt" and sys.prefix != sys.base_prefix:
-            executable = sys._base_executable
+            executable = getattr(sys, "_base_executable", sys.executable)
             env["PYTHONPATH"] = os.pathsep.join(site.getsitepackages() + [env.get("PYTHONPATH", "")])
         processes = {}
         for name, cwd, args in [

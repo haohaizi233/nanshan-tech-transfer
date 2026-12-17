@@ -7236,6 +7236,26 @@
         ]
       }
     },
+    "/api/tech-transfer/v1/admin/ai/runtime/health/realtime": {
+      "get": {
+        "description": "实时运行状态（只读）：区分历史统计与实时熔断 / 恢复检测状态，缺失时如实标注未采集。",
+        "operationId": "health_realtime_api_tech_transfer_v1_admin_ai_runtime_health_realtime_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health Realtime",
+        "tags": [
+          "admin-ai-runtime"
+        ]
+      }
+    },
     "/api/tech-transfer/v1/admin/ai/runtime/instances": {
       "get": {
         "operationId": "instances_api_tech_transfer_v1_admin_ai_runtime_instances_get",

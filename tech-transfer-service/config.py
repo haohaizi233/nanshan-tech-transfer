@@ -302,8 +302,10 @@ class Settings(BaseSettings):
     AI_RUNTIME_INTERNAL_ORIGINS: str = "{}"
     AI_RUNTIME_ENCRYPTION_KEYS: str = "{}"
     AI_RUNTIME_ENCRYPTION_ACTIVE_KEY: str = ""
-    AI_RUNTIME_MAX_STALE_SECONDS: float = Field(30.0, ge=3, le=300)
-    AI_RUNTIME_EVAL_EXECUTION_SECONDS: int = Field(60, ge=30, le=180)
+    AI_RUNTIME_MAX_STALE_SECONDS: float = Field(default=30.0, ge=3, le=300)
+    AI_RUNTIME_EVAL_EXECUTION_SECONDS: int = Field(default=60, ge=30, le=180)
+    # 受控部署拓扑契约：预期运行角色（JSON 数组字符串；留空使用代码内真实拓扑默认值）
+    AI_RUNTIME_EXPECTED_ROLES: str = '["api", "chat-worker", "eval-worker", "ai-agent"]'
 
     AI_PROVIDER_BASE: str = ""
     AI_PROVIDER_KEY: str = ""

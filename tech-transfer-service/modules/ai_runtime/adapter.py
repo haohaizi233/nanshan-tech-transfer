@@ -15,7 +15,12 @@ import httpx
 from modules.ai_runtime.security import RuntimeFailure, pinned_url
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from modules.ai_runtime.schema import Model, Provider
+
+    # 请求密钥：既支持明文字面量，也支持异步取密钥回调（callable(key) -> await key()）
+    KeySource = str | Callable[[], Awaitable[str]]
 
 MAX_RESPONSE = 2 * 1024 * 1024
 _TRANSIENT = {408, 500, 502, 503, 504}
@@ -135,7 +140,7 @@ async def _stream(response: httpx.Response, progress, started: float, secret: st
 
 
 class OpenAICompatible:
-    async def request(self, provider: Provider, key: str, resource: str, timeout: float, payload=None, progress=None):
+    async def request(self, provider: Provider, key: KeySource, resource: str, timeout: float, payload=None, progress=None):
         started = monotonic()
         try:
             with anyio.fail_after(timeout):
@@ -183,7 +188,7 @@ class OpenAICompatible:
         self,
         provider: Provider,
         model: Model,
-        key: str,
+        key: KeySource,
         messages: list[dict],
         params: dict,
         timeout: float,

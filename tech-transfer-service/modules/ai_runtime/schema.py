@@ -42,15 +42,15 @@ class FrozenSchema(BaseModel):
 
 
 class Parameters(FrozenSchema):
-    temperature: float | None = Field(None, strict=True, ge=0, le=2)
-    top_p: float | None = Field(None, strict=True, gt=0, le=1)
-    max_output_tokens: int | None = Field(None, strict=True, ge=1, le=8192)
-    presence_penalty: float | None = Field(None, strict=True, ge=-2, le=2)
-    frequency_penalty: float | None = Field(None, strict=True, ge=-2, le=2)
+    temperature: float | None = Field(default=None, strict=True, ge=0, le=2)
+    top_p: float | None = Field(default=None, strict=True, gt=0, le=1)
+    max_output_tokens: int | None = Field(default=None, strict=True, ge=1, le=8192)
+    presence_penalty: float | None = Field(default=None, strict=True, ge=-2, le=2)
+    frequency_penalty: float | None = Field(default=None, strict=True, ge=-2, le=2)
     reasoning_effort: Literal["low", "medium", "high"] | None = None
-    thinking_enabled: bool | None = Field(None, strict=True)
-    timeout_seconds: float | None = Field(None, strict=True, ge=0.25, le=180)
-    max_concurrency: int | None = Field(None, strict=True, ge=1, le=64)
+    thinking_enabled: bool | None = Field(default=None, strict=True)
+    timeout_seconds: float | None = Field(default=None, strict=True, ge=0.25, le=180)
+    max_concurrency: int | None = Field(default=None, strict=True, ge=1, le=64)
 
 
 class Provider(FrozenSchema):
@@ -59,7 +59,7 @@ class Provider(FrozenSchema):
     url: Annotated[str, StringConstraints(max_length=512)]
     adapter: Literal["openai", "hermes", "qwen_compatible"] = "openai"
     boundary: Literal["internal", "approved_external"] = "internal"
-    enabled: bool = Field(True, strict=True)
+    enabled: bool = Field(default=True, strict=True)
 
 
 class Model(FrozenSchema):
@@ -71,9 +71,9 @@ class Model(FrozenSchema):
     capabilities: tuple[Capability, ...] = Field(default=("text",), max_length=7)
     credential_ids: tuple[UUID, ...] = Field(default=(), max_length=4)
     parameters: Parameters = Parameters()
-    context_window: int | None = Field(None, strict=True, ge=256, le=4_194_304)
-    output_limit: int | None = Field(None, strict=True, ge=1, le=8192)
-    enabled: bool = Field(False, strict=True)
+    context_window: int | None = Field(default=None, strict=True, ge=256, le=4_194_304)
+    output_limit: int | None = Field(default=None, strict=True, ge=1, le=8192)
+    enabled: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def validate_model(self):
@@ -90,13 +90,13 @@ class SceneRoute(FrozenSchema):
     scene: SceneCode
     targets: tuple[Slug, ...] = Field(min_length=1, max_length=4)
     parameters: Parameters = Parameters()
-    automatic_failover: bool = Field(True, strict=True)
-    failure_threshold: int = Field(3, strict=True, ge=1, le=10)
-    cooldown_seconds: int = Field(15, strict=True, ge=1, le=300)
-    failure_window: int = Field(8, strict=True, ge=3, le=32)
-    minimum_samples: int = Field(5, strict=True, ge=3, le=32)
-    failure_rate_threshold: float = Field(0.7, strict=True, gt=0, le=1)
-    recovery_successes: int = Field(1, strict=True, ge=1, le=5)
+    automatic_failover: bool = Field(default=True, strict=True)
+    failure_threshold: int = Field(default=3, strict=True, ge=1, le=10)
+    cooldown_seconds: int = Field(default=15, strict=True, ge=1, le=300)
+    failure_window: int = Field(default=8, strict=True, ge=3, le=32)
+    minimum_samples: int = Field(default=5, strict=True, ge=3, le=32)
+    failure_rate_threshold: float = Field(default=0.7, strict=True, gt=0, le=1)
+    recovery_successes: int = Field(default=1, strict=True, ge=1, le=5)
 
     @model_validator(mode="after")
     def sample_size(self):

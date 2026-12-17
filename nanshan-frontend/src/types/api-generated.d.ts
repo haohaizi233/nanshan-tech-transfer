@@ -776,6 +776,7 @@ export interface ApiEndpoints {
   "/api/tech-transfer/v1/admin/ai/runtime/draft/validate": "POST";
   "/api/tech-transfer/v1/admin/ai/runtime/events": "GET";
   "/api/tech-transfer/v1/admin/ai/runtime/health": "GET";
+  "/api/tech-transfer/v1/admin/ai/runtime/health/realtime": "GET";
   "/api/tech-transfer/v1/admin/ai/runtime/instances": "GET";
   "/api/tech-transfer/v1/admin/ai/runtime/models/test": "POST";
   "/api/tech-transfer/v1/admin/ai/runtime/providers/{provider_id}/discover-models": "POST";

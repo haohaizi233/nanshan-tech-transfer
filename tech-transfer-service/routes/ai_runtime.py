@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import hmac
+import json
+from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
@@ -15,7 +18,7 @@ from core.rate_limit import check_user_rate
 from core.response import success
 from db import get_cursor
 from modules.ai_runtime import admin, runtime, store
-from modules.ai_runtime.schema import SCENES, SceneCode
+from modules.ai_runtime.schema import SCENES, Configuration, Provider, SceneCode, content_hash
 from modules.ai_runtime.security import RuntimeFailure
 from modules.ai_runtime.snapshots import bind_version, cache, report_instance
 
@@ -100,6 +103,45 @@ async def generate(body: Generate):
     )
 
 
+def expected_runtime_roles() -> list[str]:
+    """受控部署拓扑契约：预期运行角色列表（可通过环境变量覆盖；空列表表示无法确认）。"""
+    raw = getattr(settings, "AI_RUNTIME_EXPECTED_ROLES", "") or ""
+    raw = raw.strip()
+    if not raw:
+        return ["api", "chat-worker", "eval-worker", "ai-agent"]
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [str(item) for item in parsed][:16]
+    except ValueError:
+        pass
+    return ["api", "chat-worker", "eval-worker", "ai-agent"]
+
+
+def active_configuration_payload(row: dict) -> dict | None:
+    """当前生产配置的安全契约：只返回配置内容（不含任何密钥明文 / 加密材料 / 内部 Token）。"""
+    version_id = row["active_version"]
+    if not version_id:
+        return None
+    try:
+        version_row = store.version(version_id)
+    except RuntimeFailure:
+        return None
+    content = version_row["content"]
+    return {
+        "version": version_id,
+        "contentHash": version_row["content_hash"],
+        "providers": content.get("providers", []),
+        "models": content.get("models", []),
+        "routes": content.get("routes", []),
+        "summary": {
+            "providerCount": len(content.get("providers", [])),
+            "modelCount": len(content.get("models", [])),
+            "routeCount": len(content.get("routes", [])),
+        },
+    }
+
+
 @router.get("/config")
 def configuration(actor: dict = Depends(admin_identity)):
     if not settings.AI_RUNTIME_ENABLED:
@@ -113,6 +155,8 @@ def configuration(actor: dict = Depends(admin_identity)):
             "activeVersion": row["active_version"],
             "draft": row["draft"],
             "verified": row["verified"],
+            "activeConfiguration": active_configuration_payload(row),
+            "expectedRoles": expected_runtime_roles(),
             "scenes": [
                 {
                     "code": code,
@@ -245,6 +289,118 @@ def health(actor: dict = Depends(admin_identity)):
                GROUP BY model_id, provider_id ORDER BY attempts DESC LIMIT 200"""
         )
         return success({"windowHours": 24, "models": [dict(row) for row in cur.fetchall()]})
+
+
+@router.get("/health/realtime")
+def health_realtime(actor: dict = Depends(admin_identity)):
+    """实时运行状态（只读）：区分历史统计与实时熔断 / 恢复检测状态，缺失时如实标注未采集。"""
+    admin._guard()
+    with get_cursor() as cur:
+        row = store.state(cur)
+        active = active_configuration_payload(row)
+        config_source = active or {
+            "models": row["draft"].get("models", []),
+            "providers": row["draft"].get("providers", []),
+        }
+        providers = {item["id"]: item for item in config_source.get("providers", [])}
+        models = config_source.get("models", [])
+
+        targets = {}
+        provider_targets: dict[str, Any] = {}
+        for item in models:
+            provider_raw = providers.get(item.get("provider_id"))
+            if not provider_raw:
+                continue
+            try:
+                model_obj = Configuration.model_validate({"models": [item], "providers": [provider_raw]}).models[0]
+                provider_obj = Provider.model_validate(provider_raw)
+            except Exception:
+                continue
+            target = store.connection_fingerprint(model_obj, provider_obj)
+            targets[target] = (item["id"], item.get("provider_id"))
+            provider_targets.setdefault(
+                content_hash({"provider": store.provider_fingerprint(provider_obj)}), item.get("provider_id")
+            )
+
+        breakers = {}
+        if targets or provider_targets:
+            all_keys = list(targets.keys()) + list(provider_targets.keys())
+            cur.execute(
+                """SELECT target, failures, openings, retry_at, probe_until, updated_at
+                   FROM ai_runtime_breaker WHERE target = ANY(%s)""",
+                (all_keys,),
+            )
+            for brow in cur.fetchall():
+                breakers[brow["target"]] = dict(brow)
+
+        cur.execute(
+            """SELECT id::text, provider_id, revoked_at, invalidated_at FROM ai_runtime_credential
+               ORDER BY created_at DESC LIMIT 500"""
+        )
+        credential_rows = cur.fetchall()
+        usable_by_provider: dict[str, int] = {}
+        for crow in credential_rows:
+            if not crow["revoked_at"] and not crow["invalidated_at"]:
+                usable_by_provider[crow["provider_id"]] = usable_by_provider.get(crow["provider_id"], 0) + 1
+
+        cur.execute(
+            """SELECT model_id, event, category, occurred_at FROM ai_runtime_health_event
+               ORDER BY occurred_at DESC LIMIT 20"""
+        )
+        recent_events = [dict(item) for item in cur.fetchall()]
+
+    now = datetime.now(UTC)
+    models_payload = []
+    for target, (model_id, provider_id) in targets.items():
+        brow = breakers.get(target)
+        if not brow:
+            circuit = "unknown"
+            failures = None
+            retry_at = None
+            observed_at = None
+        else:
+            retry_at = brow.get("retry_at")
+            probing = bool(brow.get("probe_until") and brow["probe_until"] > now)
+            cooling = bool(retry_at and retry_at > now)
+            circuit = (
+                "cooling" if cooling and not probing else "probing" if probing else "open" if retry_at else "closed"
+            )
+            failures = brow.get("failures")
+            observed_at = brow.get("updated_at")
+        models_payload.append(
+            {
+                "modelId": model_id,
+                "providerId": provider_id,
+                "circuit": circuit,
+                "failures": failures,
+                "retryAt": retry_at.isoformat() if retry_at else None,
+                "usableCredentials": usable_by_provider.get(provider_id, 0),
+                "observedAt": observed_at.isoformat() if observed_at else None,
+            }
+        )
+
+    providers_payload = []
+    for ptarget, provider_id in provider_targets.items():
+        brow = breakers.get(ptarget)
+        retry_at = brow.get("retry_at") if brow else None
+        providers_payload.append(
+            {
+                "providerId": provider_id,
+                "cooldownUntil": retry_at.isoformat() if retry_at else None,
+                "cooling": bool(retry_at and retry_at > now),
+                "usableCredentials": usable_by_provider.get(provider_id, 0),
+            }
+        )
+
+    return success(
+        {
+            "configSource": "active" if active else "draft",
+            "observedAt": now.isoformat(),
+            "models": models_payload,
+            "providers": providers_payload,
+            "recentEvents": recent_events,
+        }
+    )
 
 
 @router.get("/events")

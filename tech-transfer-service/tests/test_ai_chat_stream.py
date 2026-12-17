@@ -29,9 +29,18 @@ def test_stream_keeps_explicit_topic_matching_in_query_plan():
     from modules.ai.chat_runner import consume_stream
 
     plan = {"intent": "search_demand", "keywords": ["边缘计算", "数据治理"], "keyword_match": "any"}
-    stream = io.BytesIO(event("result", result={
-        "success": True, "intent": "search_demand", "message": "ok", "data": [], "queryPlan": plan,
-    }))
+    stream = io.BytesIO(
+        event(
+            "result",
+            result={
+                "success": True,
+                "intent": "search_demand",
+                "message": "ok",
+                "data": [],
+                "queryPlan": plan,
+            },
+        )
+    )
     result = consume_stream(stream, "exec", 100, lambda *_: None, clock=lambda: 1)
     assert result["queryPlan"] == plan
 
