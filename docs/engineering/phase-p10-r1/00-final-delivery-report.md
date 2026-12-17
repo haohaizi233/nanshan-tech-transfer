@@ -165,8 +165,8 @@ utils/ai-runtime/               configDiff（业务化 Diff）| parameterPresets
 | 后端 `pytest tests/test_p10_runtime_unit.py` | **29 通过** |
 | 后端 `pytest tests/test_ai_chat_stream.py` | **24 通过** |
 | 后端 `SMS_TEST_POSTGRES=1 pytest tests/test_migrations_fresh_replay.py` | **13 通过** |
-| 后端 `SMS_TEST_POSTGRES=1 pytest tests/test_p10_runtime_processes.py` | **未运行完成**：setup 阶段被本机沙箱安全策略拦截（2 ERROR），见 §14 |
-| 隔离管理端浏览器套件 `python tools/e2e_chat_chain.py --browser` | **未运行完成**：迁移全部应用成功后，`nanshan-ai-agent` 40s 未就绪（沙箱限制服务进程），命令同时被安全策略拦截，见 §14 |
+| 后端 `SMS_TEST_POSTGRES=1 pytest tests/test_p10_runtime_processes.py` | **2 通过**（21.86s）：`test_pid_preserving_hot_reload_and_failover`、`test_competing_publishes_and_ordered_backup_within_deadline`。注：首轮因环境缺 Agent 依赖（`requests`）在 setup 失败，安装后通过（见 §14-1） |
+| 隔离管理端浏览器套件 `python tools/e2e_chat_chain.py --browser` | **9 通过 / 1 失败**：admin-charts、admin-performance、ai-model-governance ×2、impression、knowledge-graph-explorer、p5-p8-r1-workbench-kg、release、transfer-workbench-r2 全过；`h5-cooperation`（H5 聊天→推荐漏斗）失败，属并行会话路径回归，见 §14-2 |
 | `python tools/export_openapi.py --check` | **PASS**（重新生成后；修复前 FAIL，漂移正是 health/realtime 未导出） |
 | `node scripts/check_api_types.mjs` | **PASS**（interfaces=4） |
 
@@ -207,9 +207,12 @@ utils/ai-runtime/               configDiff（业务化 Diff）| parameterPresets
 
 ## 11. 真热加载回归结果
 
-**NOT TESTED（本环境）**。多进程热加载回归 `tests/test_p10_runtime_processes.py`（发布→四进程 PID 保持→收敛→回滚→容灾→熔断→恢复）在本机被沙箱安全策略拦截于 setup 阶段，无法在本轮内给出实测结果。
+**PASS（本轮实测）**。`SMS_TEST_POSTGRES=1 pytest tests/test_p10_runtime_processes.py` **2 通过（21.86s）**：
 
-既有证据（2026-12-15，早于本轮前端改造，见 `docs/engineering/phase-p10/02-acceptance.md`）：四进程 PID 保持一致、三次发布全部收敛（最长 0.759s）、回滚与容灾、并发发布 200/409 均实测通过。本轮后端改动仅为 import 位置 / 类型注解 / `Field` 默认值写法 / 格式化 / 新只读端点导出，不触及热加载代码路径；但按验收规则本项**不标 PASS**。
+- `test_pid_preserving_hot_reload_and_failover`：发布→四进程 PID 保持→收敛→回滚→容灾→熔断→恢复，热加载全程不换进程。
+- `test_competing_publishes_and_ordered_backup_within_deadline`：并发发布竞争与截止时间内有序备用。
+
+首轮曾在 setup 阶段失败，根因为环境缺 Agent 运行依赖 `requests`（非代码失败），安装后原命令通过（见 §14-1）。本项由此前的 NOT TESTED 转为 PASS 实测。
 
 ## 12. 安全验证结果
 
@@ -237,11 +240,11 @@ utils/ai-runtime/               configDiff（业务化 Diff）| parameterPresets
 | KG-A06 | Esc：实际状态与按钮状态一致 | PASS | graph-fullscreen-state.test.mjs + 截图 02 按钮态 |
 | KG-A07 | 小地图：位于真实画布右下角 | PASS | 本轮实测确证根因（G6 注入 position:relative）并双层容器修复；DOM 量测 holder 精确落在 shell 右下 16px；截图 01/02 可见 |
 | KG-A08 | 节点标签：选中和重点节点清晰可读 | PASS | LOD/重要度标签策略 + 截图 04/05 |
-| KG-A09 | 相机稳定：普通 Resize 不无条件重置视口 | PASS | noteResizeReason + useGraphViewport 策略单测（graph-viewport-math / graph-fullscreen-state）；浏览器级 resize 回归属 admin-performance 套件（见 §14 缺口） |
+| KG-A09 | 相机稳定：普通 Resize 不无条件重置视口 | PASS | noteResizeReason + useGraphViewport 策略单测（graph-viewport-math / graph-fullscreen-state）；浏览器级 resize 回归由 admin-performance 套件覆盖（隔离套件实测通过，§8） |
 | KG-A10 | Worker：继续使用现有异步布局 | PASS | useGraphLayoutWorker + graph-layout-worker.test.mjs |
 | KG-A11 | 缓存：安全隔离及命中行为正常 | PASS | 布局缓存按会话代际隔离，graph-layout-worker.test.mjs |
 | KG-A12 | 业务交互：原有图谱功能全部保留 | PASS | 搜索/筛选/跳数/布局切换/收起侧栏/详情/路径/AI 分析/图例全部保留（截图 01-06 逐一实测）；adapter 悬空边过滤属健壮性增强 |
-| KG-A13 | 生命周期：无重复实例及资源泄漏 | PASS | kgDisposed/代际守卫 + page-lifecycle-and-race.test.mjs |
+| KG-A13 | 生命周期：无重复实例及资源泄漏 | PASS | kgDisposed/代际守卫 + page-lifecycle-and-race.test.mjs；浏览器级由 knowledge-graph-explorer 套件覆盖（隔离套件实测通过，§8） |
 | KG-A14 | 性能：不劣于既有性能门禁 | PASS | §10 实测：后 P95 0.18ms（47/62）/ 0.64ms（200/400），门禁 250ms；knowledge-graph-perf.test.mjs 通过 |
 | AI-A01 | 视觉体系：按钮、字体、间距统一 | PASS | admin-theme.css 设计 Token + 截图 07-14 |
 | AI-A02 | 模型卡片：状态与业务用途真实展示 | PASS | 三维状态徽标 + 生产注记（截图 07） |
@@ -261,23 +264,25 @@ utils/ai-runtime/               configDiff（业务化 Diff）| parameterPresets
 | AI-A16 | 错误反馈：使用可操作的中文说明 | PASS | runtimeErrorMessages 30+ 分类（label/summary/action/tone）+ 单测 + E2E 检测反馈 |
 | AI-A17 | 权限安全：保留完整 RBAC 和 Step-up | PASS | 权限 E2E + Step-up 摘要断言（§12） |
 | AI-A18 | 页面生命周期：无后台泄漏轮询 | PASS | 轮询 document.hidden 暂停 + 卸载清理（page-lifecycle-and-race.test.mjs） |
-| AI-A19 | 真热加载：原有多进程热加载测试通过 | **NOT TESTED** | 本机沙箱拦截未能运行（§11）；不以 12-15 旧证据冒充本轮通过 |
-| AI-A20 | 全仓回归：现有 CI 门禁正常 | **NOT TESTED** | 已跑门禁全绿（§8），但进程级后端回归与隔离浏览器套件被环境拦截、全量主服务套件（2968 项）未在本轮运行，无法宣告全部 CI 门禁正常 |
+| AI-A19 | 真热加载：原有多进程热加载测试通过 | PASS | `test_p10_runtime_processes.py` 2 通过（21.86s）本轮实测（§11）；首轮 setup 失败系环境缺 `requests` 依赖，补齐后原命令通过 |
+| AI-A20 | 全仓回归：现有 CI 门禁正常 | **FAIL** | 已跑门禁全绿（§8），但隔离浏览器套件 `h5-cooperation`（H5 聊天→推荐漏斗）1 项失败，本地 admin-browser-e2e 门禁 9 通过 / 1 失败。失败项属并行会话 ai-chat 路径回归（提交 `35d9f96`/`6c51854`），不在本轮改动半径（本轮仅动 admin 前端 + 后端注解/格式），H5 重建后仍复现，见 §14-2 |
 
-统计：PASS 32 / FAIL 0 / NOT TESTED 2 / NOT IMPLEMENTED 0。
+统计：PASS 33 / FAIL 1 / NOT TESTED 0 / NOT IMPLEMENTED 0。
 
 ## 14. 未完成问题及限制
 
-1. **沙箱拦截的两道门禁（阻塞项，待决策）**：`tests/test_p10_runtime_processes.py`（多进程热加载/容灾）与 `python tools/e2e_chat_chain.py --browser`（隔离管理端浏览器套件：admin-performance、knowledge-graph-explorer、p5-p8-r1-workbench-kg、release、h5-cooperation）。共同根因是本机沙箱限制服务进程/端口，命令本身非代码失败（迁移/构建/种子均成功）。可在解除限制后原命令重跑，预计覆盖 AI-A19、AI-A20 及 KG-A09/A13 的浏览器级证据。
-2. **画布最小高度与容器裁切**：`useGraphRenderer.js` 初始高度 `Math.max(420, clientHeight)`，在容器矮于 420px 时画布超出 shell 被 overflow 裁切（量测 776×420 vs shell 776×382）。默认页面高度下不影响截图与使用，建议后续将下限与 shell 对齐。
-3. **mypy 全库基线**：全库 460 处存量风格报错（`no-any-return` 等）未清；本阶段文件已修至仅剩 8 处同款存量噪声。建议独立任务统一治理。
-4. **minimap 内层 2px 裁切**：holder 1px 边框使 G6 画布（156×100）在 154×98 内容区被裁 2px，视觉不可感知，未做进一步处理。
-5. **kg-vendor 大 chunk**：1.4MB（gzip 406KB）为既有代码分割问题，建议后续按需拆分。
-6. **后端全量主服务套件**（2968 项，含 pgvector 门禁）未在本轮运行；既有记录中 pgvector 缺失项为环境性 FAIL（A31），不在本轮范围。
+1. ~~沙箱拦截的两道门禁~~ **已解决**：两道门禁（`tests/test_p10_runtime_processes.py` 与 `python tools/e2e_chat_chain.py --browser`）经用户批准沙箱外重跑后已实际执行。首轮 setup 失败的根因是环境缺 Agent 运行依赖 `requests`（且本机 `pip` 与 `python` 为两套解释器，须用 `python -m pip install requests` 安装到测试解释器），补齐后进程回归 2 通过、浏览器套件 9 通过 / 1 失败（见 §8）。
+2. **h5-cooperation 浏览器用例失败（开放项，非本轮半径）**：隔离管理端浏览器套件中 `h5-cooperation`（H5 聊天→推荐漏斗，断言 `.tracked-recommendation-card` 30s 内可见）失败，消息停在「排队」状态。H5 dist 重建后仍复现，Agent 日志无决定性错误；判定为并行会话 ai-chat 提交（`35d9f96`/`6c51854`，12-17）引入的路径回归。建议由 ai-chat 工作流跟进修复；本轮改动仅涉 admin 前端与后端注解/格式，不在该失败半径内。
+3. **画布最小高度与容器裁切**：`useGraphRenderer.js` 初始高度 `Math.max(420, clientHeight)`，在容器矮于 420px 时画布超出 shell 被 overflow 裁切（量测 776×420 vs shell 776×382）。默认页面高度下不影响截图与使用，建议后续将下限与 shell 对齐。
+4. **mypy 全库基线**：全库 460 处存量风格报错（`no-any-return` 等）未清；本阶段文件已修至仅剩 8 处同款存量噪声。建议独立任务统一治理。
+5. **minimap 内层 2px 裁切**：holder 1px 边框使 G6 画布（156×100）在 154×98 内容区被裁 2px，视觉不可感知，未做进一步处理。
+6. **kg-vendor 大 chunk**：1.4MB（gzip 406KB）为既有代码分割问题，建议后续按需拆分。
+7. **后端全量主服务套件**（2968 项，含 pgvector 门禁）未在本轮运行；既有记录中 pgvector 缺失项为环境性 FAIL（A31），不在本轮范围。
 
 ## 15. CI 实际状态
 
 - 仓库：`github/haohaizi233/nanshan-tech-transfer`，分支 `main`。交付提交按逻辑阶段拆分（图谱工作台 / AI 服务管理 / 测试与工具 / 后端契约与门禁 / 文档与截图）。
 - 本地另含 2 个并行会话提交（ai-search / ai-chat 修复），随推送一并同步。
 - `.github/workflows/ci.yml` 为既有 CI（lint / type / 测试 / admin-browser-e2e / full-regression）。**远端 CI 结果以 GitHub Actions 实际运行为准**，本报告不预写结论；如需查看，推送后见 Actions 面板。
+- 本地门禁状态：admin-browser-e2e 对应的隔离浏览器套件本地 1 红（`h5-cooperation`，归因并行会话 ai-chat 提交，见 §14-2）；其余已跑门禁全绿。若远端 CI 中该用例同样失败，与本报告归因一致，修复责任在 ai-chat 路径。
 - 2026-12-15 P10 后端验收（`docs/engineering/phase-p10/02-acceptance.md`）记录的远端 CI 状态为「尚未执行」，与本轮无关项不再追记。
