@@ -24,7 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.services import taxonomy
-from app.services.query_utils import escape_like_term, normalize_search_terms
+from app.services.query_utils import MAX_SEARCH_TERMS, escape_like_term, normalize_search_terms, recall_fragments
 
 
 @dataclass(frozen=True)
@@ -94,10 +94,11 @@ class TermPlan:
 
     literal: tuple[str, ...]
     expanded: tuple[str, ...]
+    fragments: tuple[str, ...] = ()
 
     @property
     def all_terms(self) -> tuple[str, ...]:
-        return self.literal + self.expanded
+        return self.literal + self.expanded + self.fragments
 
     def weighted(
         self,
@@ -108,6 +109,7 @@ class TermPlan:
         exp_m = taxonomy.EXPANDED_TERM_MULTIPLIER if expanded_multiplier is None else expanded_multiplier
         pairs = [(term, lit_m) for term in self.literal]
         pairs.extend((term, exp_m) for term in self.expanded)
+        pairs.extend((term, 1) for term in self.fragments)
         return pairs
 
 
@@ -116,34 +118,24 @@ def build_term_plan(
     expansions: dict[str, list[str]],
     max_expanded_terms: int | None = None,
 ) -> TermPlan:
-    """把用户关键词拆成「原词」与「同义扩展」两层。
-
-    - 原词：用户真的说出来的词，权重系数默认 3；
-    - 扩展：受控同义词表给出的补充词，权重系数默认 1；
-    - 扩展词与原词重复时不重复计入。
-    """
+    """分别限制原词、受控扩展和弱召回分词，分词不参与原词计权。"""
     cap = taxonomy.MAX_EXPANDED_TERMS if max_expanded_terms is None else max(0, min(12, int(max_expanded_terms)))
-    normalized = normalize_search_terms(keywords)[: taxonomy.MAX_LITERAL_TERMS]
-    literal: list[str] = []
+    literal = normalize_search_terms(keywords)
+    total_budget = MAX_SEARCH_TERMS + max(0, cap - taxonomy.MAX_EXPANDED_TERMS)
+    cap = min(cap, total_budget - len(literal))
+    seen = {term.casefold() for term in literal}
     expanded: list[str] = []
-    for term in normalized:
-        term = term.strip()
-        if not term:
-            continue
-        if term not in literal:
-            literal.append(term)
-        if cap == 0:
-            continue
-        for candidate in expansions.get(term, []):
-            candidate = candidate.strip()
-            if not candidate or candidate in literal or candidate in expanded:
+    if cap:
+        for candidate in (alias.strip() for term in literal for alias in expansions.get(term, [])):
+            if not candidate or candidate.casefold() in seen:
                 continue
+            seen.add(candidate.casefold())
             expanded.append(candidate)
-            if len(expanded) >= cap:
+            if len(expanded) == cap:
                 break
-        if len(expanded) >= cap:
-            break
-    return TermPlan(literal=tuple(literal), expanded=tuple(expanded))
+    fragment_limit = min(taxonomy.MAX_FRAGMENT_TERMS, total_budget - len(literal) - len(expanded))
+    fragments = recall_fragments(literal, seen, fragment_limit)
+    return TermPlan(literal=tuple(literal), expanded=tuple(expanded), fragments=fragments)
 
 
 def relevance_expression(
@@ -159,17 +151,17 @@ def relevance_expression(
     parts: list[str] = []
     params: list[str] = []
     searchable = taxonomy.SEARCHABLE_COLUMN
-    title_expr = taxonomy.collate("title")
+    title_expr = taxonomy.collate(taxonomy.SEARCHABLE_TITLE_COLUMN)
     body_expr = taxonomy.collate(searchable)
+    term_expr = f"lower({taxonomy.collate('%s')})"
     for term, multiplier in plan.weighted(cfg.literal_multiplier, cfg.expanded_multiplier):
-        like_value = f"%{escape_like_term(term)}%"
         parts.append(
-            f"((CASE WHEN {title_expr} ILIKE %s ESCAPE E'\\\\' "
+            f"((CASE WHEN strpos({title_expr}, {term_expr}) > 0 "
             f"THEN {cfg.title_weight} ELSE 0 END)"
-            f" + (CASE WHEN {body_expr} ILIKE %s ESCAPE E'\\\\' "
+            f" + (CASE WHEN strpos({body_expr}, {term_expr}) > 0 "
             f"THEN {cfg.body_weight} ELSE 0 END)) * {multiplier}"
         )
-        params.extend([like_value, like_value])
+        params.extend([term, term])
     if not parts:
         return "0", []
     return " + ".join(parts), params
@@ -180,12 +172,8 @@ def keyword_condition(kind: str, plan: TermPlan) -> tuple[str, list[str]]:
     if not plan.all_terms:
         return "", []
     expression = taxonomy.collate(taxonomy.SEARCHABLE_COLUMN)
-    parts: list[str] = []
-    params: list[str] = []
-    for term in plan.all_terms:
-        parts.append(f"({expression}) ILIKE %s ESCAPE E'\\\\'")
-        params.append(f"%{escape_like_term(term)}%")
-    return "(" + " OR ".join(parts) + ")", params
+    predicate = f"strpos({expression}, lower({taxonomy.collate('%s')})) > 0"
+    return "(" + " OR ".join(predicate for _ in plan.all_terms) + ")", list(plan.all_terms)
 
 
 def amount_condition(

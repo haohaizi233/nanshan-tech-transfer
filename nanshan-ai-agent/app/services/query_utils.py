@@ -1,3 +1,7 @@
+import re
+from itertools import zip_longest
+
+
 MAX_SEARCH_TERMS = 8
 MAX_SEARCH_TERM_LENGTH = 80
 
@@ -21,12 +25,11 @@ def _split_chinese_term(term: str) -> list[str]:
     result = [term]  # 原词始终保留
     remaining = term
     # 优先匹配已知词组（最长优先）
-    for word in sorted(_COMMON_WORDS, key=len, reverse=True):
+    for word in sorted(_COMMON_WORDS, key=lambda word: (-len(word), word)):
         if word in remaining and word != term:
             result.append(word)
             remaining = remaining.replace(word, " ", 1)
     # 剩余部分：>2字的用2-gram
-    import re
     for part in re.findall(r'[\u4e00-\u9fff]+', remaining):
         if len(part) > 2:
             for i in range(len(part) - 1):
@@ -37,23 +40,34 @@ def _split_chinese_term(term: str) -> list[str]:
 
 
 def normalize_search_terms(terms: list[str]) -> list[str]:
-    normalized = []
+    """Preserve explicit keywords before allocating any budget to derived tokens."""
+    normalized: dict[str, str] = {}
     for term in terms[:MAX_SEARCH_TERMS * 2]:
         if not isinstance(term, str):
             continue
         value = term.strip()[:MAX_SEARCH_TERM_LENGTH]
         if not value:
             continue
-        # 长中文词拆分成子词，提高召回
-        sub_terms = _split_chinese_term(value)
-        for sub in sub_terms:
-            if sub not in normalized:
-                normalized.append(sub)
-                if len(normalized) >= MAX_SEARCH_TERMS:
-                    break
-        if len(normalized) >= MAX_SEARCH_TERMS:
+        normalized.setdefault(value.casefold(), value)
+        if len(normalized) == MAX_SEARCH_TERMS:
             break
-    return normalized
+    return list(normalized.values())
+
+
+def recall_fragments(terms: list[str], excluded: set[str], limit: int) -> tuple[str, ...]:
+    if limit <= 0:
+        return ()
+    fragments: list[str] = []
+    seen = excluded.copy()
+    for group in zip_longest(*(_split_chinese_term(term)[1:] for term in terms if len(term) >= 4)):
+        for fragment in group:
+            if not fragment or fragment.casefold() in seen:
+                continue
+            seen.add(fragment.casefold())
+            fragments.append(fragment)
+            if len(fragments) == limit:
+                return tuple(fragments)
+    return tuple(fragments)
 
 
 def escape_like_term(value: str) -> str:

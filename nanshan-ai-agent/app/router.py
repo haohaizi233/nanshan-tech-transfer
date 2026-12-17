@@ -130,6 +130,9 @@ keywords:
 只提取用户真正想搜索的技术、产品、行业或应用场景。
 分别提取有区分度的应用对象和技术目标。保留术语原意，避免把整段问句当作一个词，
 也不要把「智能」「系统」「检测」等宽泛修饰词单独列作关键词。
+口语里的请求动作和前置套话不属于关键词。并列的技术方向各写为独立关键词，
+例如「找给工厂设备做预测性维护的需求」→ ["预测性维护"]，
+「找能识别电梯困人和门锁异常的需求」→ ["电梯", "困人", "门锁"]。
 例如「在技术需求里找储能电池健康度评估和热失控预警」
 → ["储能电池", "健康度评估", "热失控预警"]。
 
@@ -456,6 +459,32 @@ _DOMAIN_ONLY = re.compile(
 _TRAILING_NOISE = re.compile(
     r"(?:有哪些|有没有|吗|呢|看看|一下|[?？。！!，,.\s])+$"
 )
+_CONVERSATIONAL_TOPIC = re.compile(
+    r"^(?:能(?:识别|解决|用于|实现|监测|控制|支持|处理)|可以|能够|给|为|用于|做|支持|既)"
+    r"|或者?|以及|并且|同时|和|与"
+)
+_EXPLICIT_ALL_TOPICS = re.compile(r"同时(?:满足|具备|支持|覆盖|包含)|都(?:要|必须|需要)|缺一不可|既.{1,100}又")
+_EXPLICIT_ANY_TOPIC = re.compile(r"任(?:意)?一(?:个|项|种)?(?:即可|就行|就可以|方向都可以)|任选(?:一|其一)|二选一")
+_OR_SEPARATOR = re.compile(r"\s*(?:或(?:者)?|/|／|\bor\b)\s*", re.IGNORECASE)
+
+
+def _keyword_match_mode(text: str, keywords: list[str]) -> str | None:
+    if len(keywords) < 2:
+        return None
+    # Only infer a flat OR when the whole list is explicitly connected by OR.
+    # An alternative inside one clause must not broaden the rest of the query.
+    folded = text.casefold()
+    parts = sorted((folded.find(term), len(term)) for term in dict.fromkeys(word.casefold() for word in keywords))
+    if len(parts) > 1 and parts[0][0] >= 0 and all(
+        _OR_SEPARATOR.fullmatch(folded[left + length:right])
+        for (left, length), (right, _) in zip(parts, parts[1:])
+    ):
+        return "any"
+    if _EXPLICIT_ALL_TOPICS.search(text):
+        return "all"
+    if _EXPLICIT_ANY_TOPIC.search(text):
+        return "any"
+    return None
 
 
 def apply_condition_guards(route: RouteResult, message: str, inherited: bool = False) -> RouteResult:
@@ -473,6 +502,8 @@ def apply_condition_guards(route: RouteResult, message: str, inherited: bool = F
     values = route.model_dump()
     preferences = list(values.get("preferences") or [])
     text = message or ""
+    if not inherited:
+        values["keyword_match"] = _keyword_match_mode(text, route.keywords)
 
     def add_preference(code: str) -> None:
         if code not in preferences:
@@ -619,7 +650,7 @@ def _extract_simple_topic(cleaned: str, suffix: str) -> str:
         rf"([\u4e00-\u9fa5A-Za-z0-9]{{2,12}}?)(?:方面|领域|相关)?的?{suffix}",
         cleaned,
     )
-    if not match:
+    if not match or _CONVERSATIONAL_TOPIC.search(match.group(1)):
         return ""
     return _normalize_query_keyword(match.group(1))
 

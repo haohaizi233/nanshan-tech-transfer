@@ -34,6 +34,7 @@ class RouteResult(BaseModel):
     intent: IntentType
 
     keywords: list[str] = []
+    keyword_match: Literal["any", "all"] | None = None
 
     # 机构
     organization: str | None = None

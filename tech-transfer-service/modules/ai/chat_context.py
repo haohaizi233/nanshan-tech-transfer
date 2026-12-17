@@ -15,6 +15,7 @@ class QueryPlan(BaseModel):
     target_id: int | None = Field(None, ge=1)
     target_name: str | None = Field(None, max_length=80)
     keywords: list[str] = Field(default_factory=list, max_length=20)
+    keyword_match: Literal["any", "all"] | None = None
     organization: str | None = None
     region: str | None = None
     min_price_wan: float | None = Field(None, ge=0)

@@ -257,7 +257,13 @@ def _empty_result_message(route, facts: dict | None) -> str:
                     f"尚无达到「{maturity_label(route.min_maturity)}」的记录"
                 )
 
-    body = f"暂未找到同时满足「{keywords}」{detail}的{name}"
+    match_mode = getattr(route, "keyword_match", None)
+    if match_mode == "all":
+        body = f"暂未找到同时符合「{keywords}」{detail}的{name}"
+    elif match_mode == "any":
+        body = f"暂未找到符合「{keywords}」中任一方向{detail}的{name}"
+    else:
+        body = f"暂未找到与「{keywords}」相关{detail}的{name}"
     if reasons:
         body += "。原因：" + "；".join(reasons)
     else:

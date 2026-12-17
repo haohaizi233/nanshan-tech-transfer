@@ -392,8 +392,8 @@ EXPANDED_TERM_MULTIPLIER = 1
 
 # 单次查询最多使用的同义词扩展数（控制 ILIKE 谓词数量，避免拖垮 SQL）。
 MAX_EXPANDED_TERMS = 4
-# 用户原词上限。
-MAX_LITERAL_TERMS = 4
+# 宽召回使用的拆词片段上限。
+MAX_FRAGMENT_TERMS = 4
 
 
 def fields_for(kind: str) -> SearchFields:
@@ -409,6 +409,7 @@ def combined_expression(kind: str) -> str:
 # 物化后的检索列名：CTE 里把拼接好的可检索文本算一次，
 # 后续的相关度表达式与关键词条件都直接引用它。
 SEARCHABLE_COLUMN = "_searchable"
+SEARCHABLE_TITLE_COLUMN = "_searchable_title"
 
 
 # 检索比较用的显式排序规则。
@@ -454,17 +455,18 @@ def searchable_cte(kind: str, table: str, projection: str, base_where: str = "")
     2. ``base_where`` 必须把**非关键词**的过滤条件（状态、归属、价格、成熟度…）
        下推到 CTE 内部。先过滤再拼接，实测 P50 从 48ms 降到 9ms——
        否则 CTE 仍要对全表每一行做字符串拼接；
-    3. 物化列必须带 ``COLLATE "C"``——生产库是 GBK collation，
-       ILIKE 在 locale 感知比较下慢 3.5 倍。
+    3. 物化列使用 ``COLLATE "C"`` 做一次大小写归一，后续使用字面子串比较。
     """
     fields = fields_for(kind)
     body = fields.body_sql
     where_sql = f"\n    WHERE {base_where}" if base_where else ""
+    title = collate(f"coalesce({fields.title_sql}, '')")
     searchable = collate(f"coalesce({fields.title_sql}, '') || ' ' || {body}")
     return (
         f"WITH base AS MATERIALIZED (\n"
         f"    SELECT {projection},\n"
-        f"           {searchable} AS {SEARCHABLE_COLUMN}\n"
+        f"           lower({title}) AS {SEARCHABLE_TITLE_COLUMN},\n"
+        f"           lower({searchable}) AS {SEARCHABLE_COLUMN}\n"
         f"    FROM {table}{where_sql}\n"
         f")"
     )

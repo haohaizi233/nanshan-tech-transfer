@@ -54,12 +54,12 @@ from app.services.achievement_service import (
     search_achievements,
 )
 from app.services.amount_parser import find_amount_bounds
-from app.services.demand_relevance import build_demand_relevance
 from app.services.demand_service import (
     search_demands,
 )
 from app.services.diagnostics import facts_for
 from app.services.retrieval import StrategyConfig
+from app.services.topic_relevance import build_topic_relevance
 
 
 @asynccontextmanager
@@ -605,7 +605,7 @@ def _respond(route, request, records, facts=None):
     msg = sanitize_text_for_llm(result_message(request.message, cards, route, facts))
     return ChatResponse(
         success=True, intent=route.intent, message=msg,
-        data=cards, queryPlan=route.model_dump(),
+        data=cards, queryPlan=route.model_dump(exclude={"keyword_match"} if route.keyword_match is None else None),
     )
 
 
@@ -877,8 +877,14 @@ def _process_ai_chat(request: ChatRequest):
         else:
             top_n = explicit_limit if explicit_limit is not None else route.limit
         relevance = (
-            build_demand_relevance(route.keywords, StrategyConfig.from_snapshot(snap), request.taxonomyTerms)
-            if route.intent == "search_demand" else None
+            build_topic_relevance(
+                route.keywords,
+                StrategyConfig.from_snapshot(snap),
+                request.taxonomyTerms,
+                kind="demand" if route.intent == "search_demand" else "achievement",
+                mode=route.keyword_match,
+            )
+            if route.intent == "search_demand" or route.keyword_match is not None else None
         )
         candidates = [
             item for item in _search(route, request)
