@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminPageHeading from '../../components/layout/AdminPageHeading.vue'
 import { api, getSessionGeneration } from '../../api/client'
@@ -30,12 +30,12 @@ import {
 } from '../../api/knowledgeGraph'
 import { adaptSubgraphToG6, mergeSubgraphs } from '../../utils/knowledge-graph/graphAdapter'
 import { getRelationLabel } from '../../utils/knowledge-graph/graphConstants'
+import { useGraphFullscreen } from '../../composables/knowledge-graph/useGraphFullscreen'
 
 const activeTab = ref('explore')
 const router = useRouter()
 const rightTab = ref('detail')
 const sideCollapsed = ref(false)
-const isFullscreen = ref(false)
 
 const entityType = ref('achievement')
 const entityId = ref('')
@@ -46,6 +46,7 @@ const relationFilter = ref('')
 const layoutType = ref('force')
 
 const loading = ref(false)
+const searchLoading = ref(false)
 const detailLoading = ref(false)
 const pathLoading = ref(false)
 const errorMsg = ref('')
@@ -140,6 +141,7 @@ async function runEntitySearch() {
   searchAbort = new AbortController()
   const seq = ++searchSeq
   const startSessionGen = getSessionGeneration()
+  searchLoading.value = true
   try {
     const res = await searchKgEntities(
       {
@@ -155,6 +157,8 @@ async function runEntitySearch() {
     if (err?.name !== 'AbortError' && !kgDisposed && seq === searchSeq) {
       errorMsg.value = err?.message || '实体搜索失败'
     }
+  } finally {
+    if (seq === searchSeq) searchLoading.value = false
   }
 }
 
@@ -168,6 +172,14 @@ function handleSearchKeywordUpdate(val) {
 }
 
 async function pickEntity(item) {
+  // 选中即作废在途搜索与防抖计时：晚到的搜索响应不得再填充下拉（浮层保持关闭）
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
+  if (searchAbort) searchAbort.abort()
+  searchSeq += 1
+  searchLoading.value = false
   searchResults.value = []
   entityType.value = item.entityType
   entityId.value = String(item.entityId)
@@ -545,18 +557,20 @@ function resetCanvas() {
   canvasRef.value?.fitView()
 }
 
-function toggleFullscreen() {
-  const el = workspaceRef.value
-  if (!el) return
-  if (!document.fullscreenElement) {
-    el.requestFullscreen?.().then(() => {
-      isFullscreen.value = true
-    }).catch(() => {})
-  } else {
-    document.exitFullscreen?.().then(() => {
-      isFullscreen.value = false
-    }).catch(() => {})
-  }
+// 统一原生全屏状态管理：isFullscreen 只表示真实浏览器全屏状态，
+// Esc 退出 / 浏览器强制退出均通过 fullscreenchange 同步。
+const fullscreen = useGraphFullscreen(workspaceRef, {
+  onChange(active) {
+    canvasRef.value?.noteResizeReason(active ? 'fullscreen-enter' : 'fullscreen-exit')
+  },
+})
+const isFullscreen = fullscreen.isFullscreen
+const fullscreenError = fullscreen.error
+
+async function toggleFullscreen() {
+  // 先登记尺寸变化原因，让 ResizeObserver 按「全屏进入/退出」策略处理相机
+  canvasRef.value?.noteResizeReason(isFullscreen.value ? 'fullscreen-exit' : 'fullscreen-enter')
+  await fullscreen.toggle()
 }
 
 let edgesStatus = 'idle' // 'idle' | 'loading' | 'ready' | 'failed'
@@ -576,8 +590,18 @@ watch(activeTab, (tab) => {
   }
 })
 
+// 侧栏收起 / 展开时保持观察中心，利用新增空间，不重置视口
+watch(sideCollapsed, (collapsed) => {
+  canvasRef.value?.noteResizeReason(collapsed ? 'panel-collapse' : 'panel-expand')
+})
+
 onMounted(async () => {
   await Promise.all([loadStats(), bootstrapInitialEntity()])
+})
+
+// KeepAlive 停用 / 离开页面：退出工作台全屏并清理监听
+onDeactivated(() => {
+  fullscreen.deactivate()
 })
 
 onBeforeUnmount(() => {
@@ -622,6 +646,7 @@ onBeforeUnmount(() => {
       本次同步：新增/更新边 {{ buildStats.upsertedEdges }} 条，机构别名 {{ buildStats.upsertedAliases }} 条，清理失效边 {{ buildStats.cleanedEdges }} 条
     </p>
     <p v-if="errorMsg" class="kg-banner error">{{ errorMsg }}</p>
+    <p v-if="fullscreenError" class="kg-banner error">{{ fullscreenError }}</p>
     <p v-if="noticeMsg" class="kg-banner success">{{ noticeMsg }}</p>
 
     <!-- 第三层：图谱探索主工作区（75% 画布 + 25% 侧栏） -->
@@ -631,6 +656,7 @@ onBeforeUnmount(() => {
           :entity-type="entityType"
           :search-keyword="searchKeyword"
           :search-results="searchResults"
+          :search-loading="searchLoading"
           :hops="hops"
           :relation-filter="relationFilter"
           :relation-options="relationOptions"
@@ -645,6 +671,7 @@ onBeforeUnmount(() => {
           @pick-entity="pickEntity"
           @switch-layout="layoutType = $event"
           @reset="resetCanvas"
+          @fit-view="canvasRef?.fitView()"
           @toggle-fullscreen="toggleFullscreen"
         />
 
@@ -657,6 +684,7 @@ onBeforeUnmount(() => {
           :has-error="Boolean(errorMsg && !subgraph)"
           :error-msg="errorMsg"
           :layout-type="layoutType"
+          :is-fullscreen="isFullscreen"
           @node-click="handleNodeClick"
           @node-dbl-click="handleNodeDblClick"
           @edge-click="handleEdgeClick"
@@ -857,35 +885,73 @@ onBeforeUnmount(() => {
   color: #047857;
 }
 
+/* ============ 工作台高度布局体系 ============
+   普通模式：高度由工作台外层统一决定，主图谱区域与右侧详情区域等高；
+   全屏模式：根容器覆盖整个全屏区域，高度不再使用 330px/220px 固定扣减。 */
 .kg-workspace {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 14px;
-  align-items: stretch;
+  grid-template-columns: minmax(0, 1fr) 344px;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  height: clamp(560px, calc(100vh - 300px), 880px);
 }
 
 .kg-workspace.collapsed {
   grid-template-columns: minmax(0, 1fr);
 }
 
+.kg-workspace:fullscreen {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  margin: 0;
+  background: #eef3f9;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.kg-workspace:fullscreen::backdrop {
+  background: #eef3f9;
+}
+
 .kg-main-card {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
   overflow: hidden;
   border: 1px solid var(--admin-border);
+}
+
+.kg-workspace:fullscreen .kg-main-card {
+  height: 100%;
+  min-height: 0;
 }
 
 .kg-side-card {
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 220px);
+  height: 100%;
+  max-height: none;
+  min-height: 0;
   overflow: hidden;
   border: 1px solid var(--admin-border);
 }
 
+.kg-workspace:fullscreen .kg-side-card {
+  height: 100%;
+  max-height: none;
+  min-height: 0;
+}
+
 .kg-side-head {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
   padding: 10px 12px;
@@ -906,6 +972,7 @@ onBeforeUnmount(() => {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .kg-side-tabs button.active {
@@ -928,9 +995,12 @@ onBeforeUnmount(() => {
   background: #eef5ff;
 }
 
+/* 侧栏内容独立滚动：Tab 头部常驻可见 */
 .kg-side-scroll {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 14px;
 }
 
@@ -946,9 +1016,19 @@ onBeforeUnmount(() => {
 @media (max-width: 1180px) {
   .kg-workspace {
     grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .kg-main-card {
+    height: clamp(480px, calc(100vh - 300px), 760px);
   }
   .kg-side-card {
-    max-height: none;
+    max-height: 520px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kg-side-tabs button {
+    transition: none;
   }
 }
 </style>

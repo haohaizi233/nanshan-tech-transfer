@@ -1,7 +1,8 @@
-import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation } from 'd3-force'
+import { forceCenter, forceCollide, forceLink, forceManyBody, forceRadial, forceSimulation } from 'd3-force'
 import {
   LAYOUT_PROTOCOL_VERSION,
   LAYOUT_STATUS,
+  computeHopMap,
   decodePositionsFromFloat32,
   stripReactiveGraphForWorker,
 } from './graphLayoutProtocol.js'
@@ -10,6 +11,7 @@ let nextTaskId = 1
 
 /**
  * Bounded time-sliced main-thread fallback (<= 10ms per slice) when Web Worker is unavailable.
+ * 与 Worker 实现保持一致：跳数分环确定性初始位置 + 弱径向约束（§6.3）。
  */
 export async function runTimeSlicedForceFallback(
   { nodes = [], edges = [], centerId = null, layoutOptions = {}, maxIterations = 90, width = 800, height = 600 },
@@ -18,28 +20,49 @@ export async function runTimeSlicedForceFallback(
   const start = performance.now()
   const cx = width / 2
   const cy = height / 2
-  const count = Math.max(1, nodes.length)
-  const simNodes = nodes.map((n, idx) => {
+  const hops = computeHopMap(nodes, edges, centerId)
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5))
+  const perHopIndex = new Map()
+  const simNodes = nodes.map((n) => {
+    const id = String(n.id)
     if (Number.isFinite(n.x) && Number.isFinite(n.y)) {
-      return { id: n.id, size: n.size || 38, x: n.x, y: n.y }
+      return { id, size: n.size || 38, x: n.x, y: n.y }
     }
-    if (centerId && n.id === centerId) {
-      return { id: n.id, size: n.size || 38, x: cx, y: cy, fx: cx, fy: cy }
+    if (centerId && id === String(centerId)) {
+      return { id, size: n.size || 38, x: cx, y: cy, fx: cx, fy: cy, hop: 0 }
     }
-    const angle = (idx / count) * Math.PI * 2
-    const radius = Math.min(width, height) * 0.28 * Math.sqrt((idx + 1) / count)
-    return { id: n.id, size: n.size || 38, x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius }
+    const hop = hops.get(id) ?? 1
+    const idx = perHopIndex.get(hop) || 0
+    perHopIndex.set(hop, idx + 1)
+    const angle = idx * goldenAngle + hop * 0.9
+    const radius = Math.min(width, height) * 0.16 + hop * Math.min(width, height) * 0.13
+    return { id, size: n.size || 38, x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius, hop }
   })
   const simEdges = edges.map((e) => ({ source: e.source, target: e.target }))
 
   const sim = forceSimulation(simNodes)
     .force('link', forceLink(simEdges).id((d) => d.id).distance(layoutOptions.linkDistance || 135).strength(layoutOptions.linkStrength ?? 0.7))
     .force('charge', forceManyBody().strength(layoutOptions.manyBodyStrength ?? -240))
-    .force('center', forceCenter(cx, cy))
+
+  if (!centerId) {
+    sim.force('center', forceCenter(cx, cy))
+  }
 
   if (layoutOptions.useCollide !== false) {
     sim.force('collide', forceCollide().radius((d) => (d.size || 38) / 2 + 18).strength(0.85))
   }
+
+  const hopConstraint = layoutOptions.hopConstraint
+  if (hopConstraint && hopConstraint.enabled !== false && centerId) {
+    const baseRadius = hopConstraint.baseRadius ?? Math.min(width, height) * 0.16
+    const hopSpacing = hopConstraint.hopSpacing ?? Math.min(width, height) * 0.13
+    const strength = hopConstraint.strength ?? 0.055
+    sim.force(
+      'radial',
+      forceRadial((d) => baseRadius + (hops.get(String(d.id)) ?? 1) * hopSpacing, cx, cy).strength(strength),
+    )
+  }
+
   if (layoutOptions.alphaDecay) sim.alphaDecay(layoutOptions.alphaDecay)
   if (layoutOptions.alphaMin) sim.alphaMin(layoutOptions.alphaMin)
   if (layoutOptions.velocityDecay) sim.velocityDecay(layoutOptions.velocityDecay)

@@ -7,9 +7,17 @@ import {
   computeInteractionStateDelta,
   createSerialRenderScheduler,
 } from '../../utils/knowledge-graph/graphRenderScheduler'
-import { LAYOUT_PROTOCOL_VERSION, LAYOUT_STATUS, computeGraphSignature } from './graphLayoutProtocol'
+import { isUsableSize, resolveLodLevel, shouldShowNodeLabel } from '../../utils/knowledge-graph/graphViewportMath'
+import {
+  LAYOUT_PROTOCOL_VERSION,
+  LAYOUT_STATUS,
+  LAYOUT_WORLD_HEIGHT,
+  LAYOUT_WORLD_WIDTH,
+  computeGraphSignature,
+} from './graphLayoutProtocol'
 import { buildPositionCacheKey, getCachedPositions, setCachedPositions } from './graphPositionCache'
 import { useGraphLayoutWorker } from './useGraphLayoutWorker'
+import { useGraphViewport } from './useGraphViewport'
 
 export { computeInteractionStateDelta, createSerialRenderScheduler }
 
@@ -69,15 +77,20 @@ function buildLayoutConfig(layoutType, centerId, { tier = 'S', largeGraph = fals
   return cfg
 }
 
-export function useGraphRenderer(containerRef, callbacks = {}) {
+export function useGraphRenderer(containerRef, callbacks = {}, extraOptions = {}) {
+  const { minimapContainerRef = null } = extraOptions
   let graph = null
   let resizeObserver = null
   let lastCenterId = null
-  let lastLodCompact = null
+  let lastLodLevel = null
   let lodRafId = 0
   let resizeRafId = 0
   let disposed = false
   let requestedInteraction = {}
+  let pendingResizeReason = 'container-resize'
+  let lastSize = { width: 0, height: 0 }
+  let userInteractionCleanups = []
+  let hoverNodeId = null
   let lastInteractionState = {
     selectedNodeId: null,
     selectedEdgeId: null,
@@ -87,9 +100,19 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
   }
   const currentLayout = ref('force')
   const isReady = ref(false)
+  const zoomLevel = ref(1)
   const layoutWorker = useGraphLayoutWorker()
 
-  async function applyZoomLod({ force = false } = {}) {
+  const viewport = useGraphViewport({
+    getGraph: () => graph,
+    getContainer: () => containerRef.value,
+    getGraphData: () => graph?.getData?.() || { nodes: [], edges: [] },
+    onCameraChange: ({ zoom }) => {
+      zoomLevel.value = zoom
+    },
+  })
+
+  function applyZoomLod({ force = false } = {}) {
     const g = graph
     if (!g || !isReady.value || g.destroyed || disposed) return
     try {
@@ -97,28 +120,113 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
       const nodes = data.nodes || []
       const edges = data.edges || []
       const zoom = typeof g.getZoom === 'function' ? Number(g.getZoom() || 1) : 1
-      const compact = (zoom < 0.65 && nodes.length > 30) || nodes.length > 220
-      if (!force && compact === lastLodCompact) return
-      lastLodCompact = compact
+      zoomLevel.value = zoom
+      const level = resolveLodLevel({ zoom, nodeCount: nodes.length, prevLevel: lastLodLevel ?? 1 })
+      if (!force && level === lastLodLevel) return
+      lastLodLevel = level
+      const highlightNodeSet = lastInteractionState.highlightNodeSet
+      const highlightEdgeSet = lastInteractionState.highlightEdgeSet
       const nextNodes = nodes.map((n) => ({
         id: n.id,
         style: {
-          labelOpacity: compact && n.id !== lastCenterId ? 0 : 1,
+          labelOpacity: shouldShowNodeLabel(n, {
+            lodLevel: level,
+            hoverNodeId,
+            selectedNodeId: lastInteractionState.selectedNodeId,
+            highlightNodeIds: highlightNodeSet,
+          })
+            ? 1
+            : 0,
         },
       }))
-      const nextEdges = edges.map((e) => ({
-        id: e.id,
-        style: {
-          labelOpacity: compact ? 0 : 0.92,
-        },
-      }))
+      const nextEdges = edges.map((e) => {
+        // LOD 0 隐藏普通边标签；LOD 1 仅显示选中关系与路径 / 证据关系；LOD 2 显示更多关系名
+        const isKeyEdge = highlightEdgeSet.has(e.id) || lastInteractionState.selectedEdgeId === e.id
+        const show = isKeyEdge || level >= 2
+        return { id: e.id, style: { labelOpacity: show ? 0.92 : 0 } }
+      })
       if (nextNodes.length || nextEdges.length) {
         g.updateData?.({ nodes: nextNodes, edges: nextEdges })
-        await g.draw?.()
+        void g.draw?.()
       }
     } catch {
       // LOD 仅属视觉优化，销毁竞态下静默跳过
     }
+  }
+
+  /** 仅刷新指定节点 / 边的标签可见性（hover / 选中变化时局部更新，不全量重建） */
+  function updateLabelVisibilityFor(nodeIds = [], edgeIds = []) {
+    const g = graph
+    if (!g || !isReady.value || g.destroyed || disposed) return
+    try {
+      const data = g.getData?.() || {}
+      const level = lastLodLevel ?? 1
+      const nextNodes = []
+      for (const id of nodeIds) {
+        if (!id) continue
+        const n = (data.nodes || []).find((item) => item.id === id)
+        if (!n) continue
+        nextNodes.push({
+          id,
+          style: {
+            labelOpacity: shouldShowNodeLabel(n, {
+              lodLevel: level,
+              hoverNodeId,
+              selectedNodeId: lastInteractionState.selectedNodeId,
+              highlightNodeIds: lastInteractionState.highlightNodeSet,
+            })
+              ? 1
+              : 0,
+          },
+        })
+      }
+      const nextEdges = []
+      for (const id of edgeIds) {
+        if (!id) continue
+        const isKeyEdge = lastInteractionState.highlightEdgeSet.has(id) || lastInteractionState.selectedEdgeId === id
+        nextEdges.push({ id, style: { labelOpacity: isKeyEdge || level >= 2 ? 0.92 : 0 } })
+      }
+      if (nextNodes.length || nextEdges.length) {
+        g.updateData?.({ nodes: nextNodes, edges: nextEdges })
+        void g.draw?.()
+      }
+    } catch {
+      // 局部标签更新失败不影响主流程
+    }
+  }
+
+  function bindUserInteractionTracking(el) {
+    const onWheel = () => viewport.markUserInteraction()
+    let pointerActive = false
+    let pointerMoved = false
+    let startX = 0
+    let startY = 0
+    const onPointerDown = (evt) => {
+      pointerActive = true
+      pointerMoved = false
+      startX = evt.clientX
+      startY = evt.clientY
+    }
+    const onPointerMove = (evt) => {
+      if (!pointerActive) return
+      if (Math.abs(evt.clientX - startX) > 3 || Math.abs(evt.clientY - startY) > 3) {
+        pointerMoved = true
+      }
+    }
+    const onPointerUp = () => {
+      if (pointerActive && pointerMoved) viewport.markUserInteraction()
+      pointerActive = false
+    }
+    el.addEventListener('wheel', onWheel, { passive: true })
+    el.addEventListener('pointerdown', onPointerDown, { passive: true })
+    el.addEventListener('pointermove', onPointerMove, { passive: true })
+    el.addEventListener('pointerup', onPointerUp, { passive: true })
+    userInteractionCleanups.push(() => {
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('pointerdown', onPointerDown)
+      el.removeEventListener('pointermove', onPointerMove)
+      el.removeEventListener('pointerup', onPointerUp)
+    })
   }
 
   function ensureGraph() {
@@ -129,12 +237,23 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
 
     const width = Math.max(320, el.clientWidth || 800)
     const height = Math.max(420, el.clientHeight || 620)
+    lastSize = { width: el.clientWidth || width, height: el.clientHeight || height }
+
+    const minimapContainer = minimapContainerRef?.value || null
+    const minimapOptions = {
+      type: 'minimap',
+      key: 'kg-minimap',
+      size: minimapContainer ? [156, 100] : [150, 96],
+      position: 'bottom-right',
+    }
+    // 外置 minimap 容器由工作台布局定位（真实画布右下角），
+    // 避免 G6 内置容器在创建时一次性计算 left/top 导致 resize 后漂移。
+    if (minimapContainer) minimapOptions.container = minimapContainer
 
     graph = new Graph({
       container: el,
       width,
       height,
-      autoFit: 'view',
       padding: [28, 28, 28, 28],
       animation: true,
       data: { nodes: [], edges: [] },
@@ -197,14 +316,7 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
           inactiveState: 'inactive',
         },
       ],
-      plugins: [
-        {
-          type: 'minimap',
-          key: 'kg-minimap',
-          size: [150, 96],
-          position: 'bottom-right',
-        },
-      ],
+      plugins: [minimapOptions],
     })
 
     registerGraphInstance(1)
@@ -229,6 +341,20 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
     graph.on('canvas:click', () => {
       if (callbacks.onCanvasClick) callbacks.onCanvasClick()
     })
+    graph.on('node:pointerenter', (evt) => {
+      const id = evt?.target?.id
+      if (!id) return
+      const prev = hoverNodeId
+      hoverNodeId = id
+      if (prev !== id) updateLabelVisibilityFor([prev, id])
+      if (callbacks.onNodeHover) callbacks.onNodeHover(id, evt)
+    })
+    graph.on('node:pointerleave', () => {
+      const prev = hoverNodeId
+      hoverNodeId = null
+      if (prev) updateLabelVisibilityFor([prev])
+      if (callbacks.onNodeHoverEnd) callbacks.onNodeHoverEnd()
+    })
     graph.on('aftertransform', () => {
       if (disposed || !isReady.value || (typeof document !== 'undefined' && document.hidden)) return
       if (lodRafId) return
@@ -242,6 +368,8 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
       })
     })
 
+    bindUserInteractionTracking(el)
+
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
         if (!graph || !containerRef.value || disposed || (typeof document !== 'undefined' && document.hidden)) return
@@ -253,15 +381,54 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
           if (!graph || !containerRef.value || disposed || graph.destroyed) return
           const w = containerRef.value.clientWidth
           const h = containerRef.value.clientHeight
-          if (w > 100 && h > 100) {
-            graph.setSize(w, h)
+          // 拒绝零宽高或隐藏容器
+          if (!isUsableSize(w, h)) return
+          // 同帧多次通知合并后比较与上次实际尺寸，未变化则忽略
+          if (w === lastSize.width && h === lastSize.height) return
+          const prevSize = lastSize
+          lastSize = { width: w, height: h }
+          const reason = pendingResizeReason
+          pendingResizeReason = 'container-resize'
+          try {
+            graph.resize(w, h)
+          } catch {
+            return
           }
+          syncMinimapSize()
+          // 尺寸稳定后按原因决定相机行为（保持中心 / 重新 Fit）
+          void viewport.handleResize(prevSize, lastSize, reason).then(() => {
+            if (!disposed && isReady.value) applyZoomLod({ force: true })
+          })
         })
       })
       resizeObserver.observe(el)
     }
 
     return graph
+  }
+
+  /** 全屏 / 普通模式切换后按模式更新小地图尺寸（不销毁重建 Graph 实例） */
+  function syncMinimapSize() {
+    if (!graph || graph.destroyed) return
+    try {
+      const minimap = graph.getPluginInstance?.('kg-minimap')
+      if (!minimap || typeof minimap.update !== 'function') return
+      const isFull = typeof document !== 'undefined' && Boolean(document.fullscreenElement)
+      minimap.update({ size: isFull ? [180, 116] : [156, 100] })
+    } catch {
+      // 小地图不可用时不阻塞主图谱
+    }
+  }
+
+  /**
+   * 供外部（工作台）通知下一次尺寸变化的原因：
+   * 'fullscreen-enter' | 'fullscreen-exit' | 'panel-collapse' | 'panel-expand' | 'manual-fit' | 'container-resize'
+   */
+  function noteResizeReason(reason) {
+    if (reason) pendingResizeReason = reason
+    if (reason === 'fullscreen-enter' || reason === 'fullscreen-exit') {
+      if (reason === 'fullscreen-enter') viewport.save()
+    }
   }
 
   const scheduler = createSerialRenderScheduler(async (task, isStale) => {
@@ -275,7 +442,7 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
         const edges = task.data?.edges || []
         const tier = resolveGraphTier(nodes.length, edges.length)
         lastCenterId = task.centerId
-        lastLodCompact = null
+        lastLodLevel = null
         lastInteractionState = {
           selectedNodeId: null,
           selectedEdgeId: null,
@@ -313,14 +480,36 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
                 initialPositions.set(String(en.id), { x, y })
               }
             }
-            const el = containerRef.value
-            const w = Math.max(320, el?.clientWidth || 800)
-            const h = Math.max(420, el?.clientHeight || 620)
             const tierWorkerOpts = {
-              S: { alphaDecay: 0.1, alphaMin: 0.025, velocityDecay: 0.45, manyBodyStrength: -300, useCollide: true, maxIterations: 140 },
-              M: { alphaDecay: 0.18, alphaMin: 0.05, velocityDecay: 0.55, manyBodyStrength: -220, useCollide: true, maxIterations: 100 },
-              L: { alphaDecay: 0.32, alphaMin: 0.12, velocityDecay: 0.65, manyBodyStrength: -160, useCollide: false, maxIterations: 65 },
+              S: { alphaDecay: 0.1, alphaMin: 0.025, velocityDecay: 0.45, manyBodyStrength: -300, useCollide: true, maxIterations: 140, hopConstraint: { enabled: true, strength: 0.055 } },
+              M: { alphaDecay: 0.18, alphaMin: 0.05, velocityDecay: 0.55, manyBodyStrength: -220, useCollide: true, maxIterations: 100, hopConstraint: { enabled: true, strength: 0.04 } },
+              L: { alphaDecay: 0.32, alphaMin: 0.12, velocityDecay: 0.65, manyBodyStrength: -160, useCollide: false, maxIterations: 65, hopConstraint: { enabled: false } },
             }[tier]
+            // 增量展开稳定：已有节点优先复用当前坐标；新节点在已定位邻居附近确定性撒点（§6.5）
+            const positionedIds = new Set(initialPositions.keys())
+            const seeded = new Set()
+            for (const e of edges) {
+              const s = String(e?.source ?? '')
+              const t = String(e?.target ?? '')
+              for (const [a, b] of [[s, t], [t, s]]) {
+                if (!a || !b) continue
+                const hasA = positionedIds.has(a) || nodes.some((n) => String(n.id) === a && Number.isFinite(n?.style?.x))
+                const nodeB = nodes.find((n) => String(n.id) === b)
+                const bHasOwn = Number.isFinite(nodeB?.style?.x) && Number.isFinite(nodeB?.style?.y)
+                if (!hasA || bHasOwn || seeded.has(b)) continue
+                const anchor = initialPositions.get(a)
+                if (!anchor) continue
+                let hash = 0
+                for (let i = 0; i < b.length; i += 1) hash = (hash * 31 + b.charCodeAt(i)) >>> 0
+                const angle = (hash % 360) * (Math.PI / 180)
+                initialPositions.set(b, {
+                  x: anchor.x + Math.cos(angle) * 46,
+                  y: anchor.y + Math.sin(angle) * 46,
+                })
+                seeded.add(b)
+              }
+            }
+            // 世界坐标布局：与视口尺寸解耦，缓存位置不因窗口变化失效（§6.2）
             const layoutRes = await layoutWorker.computeLayout({
               nodes,
               edges,
@@ -330,8 +519,8 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
               initialPositions,
               maxIterations: tierWorkerOpts.maxIterations,
               deadlineMs: 2500,
-              width: w,
-              height: h,
+              width: LAYOUT_WORLD_WIDTH,
+              height: LAYOUT_WORLD_HEIGHT,
             })
             if (disposed || g.destroyed || graph !== g || isStale() || layoutRes.status === LAYOUT_STATUS.CANCELLED) {
               return
@@ -371,7 +560,11 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
         const tAfterRender = performance.now()
         recordGraphRender()
         isReady.value = true
-        await applyZoomLod({ force: tier !== 'S' })
+        // 数据首次渲染完成后由视口管理器统一 Fit（禁止 G6 autoFit 与手动 Fit 无序并行）
+        await viewport.fitView({ reason: 'data-loaded', force: true })
+        if (disposed || g.destroyed || graph !== g || isStale()) return
+        applyZoomLod({ force: tier !== 'S' })
+        syncMinimapSize()
         const tEnd = performance.now()
         if (typeof window !== 'undefined' && window.__NANSHAN_PERF__) {
           window.__NANSHAN_KG_LAST_STAGE__ = {
@@ -395,10 +588,11 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
         g.setLayout(buildLayoutConfig(task.layoutType, task.centerId, { tier }))
         await g.layout()
         if (disposed || g.destroyed || graph !== g || isStale()) return
-        await g.fitView()
-        if (disposed || g.destroyed || graph !== g || isStale()) return
         isReady.value = true
-        await applyZoomLod()
+        // 布局算法切换完成后重新适配（事件表：切换布局算法 → 布局完成后重新适配）
+        await viewport.fitView({ reason: 'layout-changed', force: true })
+        if (disposed || g.destroyed || graph !== g || isStale()) return
+        applyZoomLod({ force: true })
       }
       if (!isStale()) await applyInteractionState(requestedInteraction)
     } catch (err) {
@@ -435,6 +629,17 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
       lastInteractionState = nextState
       if (changedCount === 0) return
       await g.setElementState?.(updates, false)
+      // 选中 / 高亮变化影响标签优先级：仅更新变化元素的标签
+      const changedNodeIds = []
+      const changedEdgeIds = []
+      for (const id of Object.keys(updates)) {
+        if (allEdgeIds.includes(id)) changedEdgeIds.push(id)
+        else changedNodeIds.push(id)
+      }
+      updateLabelVisibilityFor(
+        [selectedNodeId, lastCenterId, ...changedNodeIds].filter(Boolean),
+        [selectedEdgeId, ...changedEdgeIds].filter(Boolean),
+      )
     } catch {
       // 交互态增量更新失败时不影响画布主流程
     }
@@ -451,20 +656,20 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
   }
 
   function zoomIn() {
-    graph?.zoomBy?.(1.2)
+    void viewport.zoomBy(1.2)
   }
 
   function zoomOut() {
-    graph?.zoomBy?.(0.83)
+    void viewport.zoomBy(0.83)
   }
 
   function fitView() {
-    graph?.fitView?.()
+    viewport.clearUserInteraction()
+    return viewport.fitView({ reason: 'manual-fit', force: true })
   }
 
   function focusNode(nodeId) {
-    if (!graph || !nodeId) return
-    graph.focusElement?.(nodeId, true)
+    return viewport.focusNode(nodeId)
   }
 
   function destroy() {
@@ -479,8 +684,17 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
       resizeRafId = 0
       registerGraphRaf(-1)
     }
+    for (const cleanup of userInteractionCleanups) {
+      try {
+        cleanup()
+      } catch {
+        // ignore
+      }
+    }
+    userInteractionCleanups = []
     scheduler.dispose()
     layoutWorker.dispose()
+    viewport.dispose()
     if (resizeObserver) {
       resizeObserver.disconnect()
       resizeObserver = null
@@ -493,7 +707,7 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
       hasHighlight: false,
     }
     lastCenterId = null
-    lastLodCompact = null
+    lastLodLevel = null
     if (graph) {
       try {
         graph.stopLayout?.()
@@ -531,6 +745,7 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
   return {
     currentLayout,
     isReady,
+    zoomLevel,
     setData,
     applyInteractionState,
     switchLayout,
@@ -538,6 +753,8 @@ export function useGraphRenderer(containerRef, callbacks = {}) {
     zoomOut,
     fitView,
     focusNode,
+    noteResizeReason,
+    syncMinimapSize,
     destroy,
   }
 }

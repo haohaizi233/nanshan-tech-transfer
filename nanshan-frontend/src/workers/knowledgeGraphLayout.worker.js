@@ -1,27 +1,43 @@
-import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation } from 'd3-force'
-import { LAYOUT_PROTOCOL_VERSION, LAYOUT_STATUS } from '../composables/knowledge-graph/graphLayoutProtocol.js'
+import { forceCenter, forceCollide, forceLink, forceManyBody, forceRadial, forceSimulation } from 'd3-force'
+import {
+  LAYOUT_PROTOCOL_VERSION,
+  LAYOUT_STATUS,
+  computeHopMap,
+} from '../composables/knowledge-graph/graphLayoutProtocol.js'
 
 const cancelledTasks = new Set()
 let latestGeneration = 0
 
-function initDeterministicPositions(nodes, centerId, width, height) {
+/**
+ * 确定性初始位置：
+ * - 已有坐标（增量展开 / 缓存）优先复用；
+ * - 中心节点固定在布局原点；
+ * - 其余节点按跳数分环 + 黄金角分布，保证同一图谱多次运行初始位置一致。
+ */
+function initDeterministicPositions(nodes, centerId, width, height, hops) {
   const cx = width / 2
   const cy = height / 2
-  const count = Math.max(1, nodes.length)
-  return nodes.map((n, idx) => {
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5))
+  const perHopIndex = new Map()
+  return nodes.map((n) => {
+    const id = String(n.id)
     if (Number.isFinite(n.x) && Number.isFinite(n.y)) {
-      return { id: n.id, size: n.size || 38, x: n.x, y: n.y }
+      return { id, size: n.size || 38, x: n.x, y: n.y, hop: hops.get(id) ?? 1 }
     }
-    if (centerId && n.id === centerId) {
-      return { id: n.id, size: n.size || 38, x: cx, y: cy, fx: cx, fy: cy }
+    if (centerId && id === String(centerId)) {
+      return { id, size: n.size || 38, x: cx, y: cy, fx: cx, fy: cy, hop: 0 }
     }
-    const angle = (idx / count) * Math.PI * 2
-    const radius = Math.min(width, height) * 0.28 * Math.sqrt((idx + 1) / count)
+    const hop = hops.get(id) ?? 1
+    const idx = perHopIndex.get(hop) || 0
+    perHopIndex.set(hop, idx + 1)
+    const angle = idx * goldenAngle + hop * 0.9
+    const radius = Math.min(width, height) * 0.16 + hop * Math.min(width, height) * 0.13
     return {
-      id: n.id,
+      id,
       size: n.size || 38,
       x: cx + Math.cos(angle) * radius,
       y: cy + Math.sin(angle) * radius,
+      hop,
     }
   })
 }
@@ -54,17 +70,35 @@ async function runCancellableForce(msg) {
     return
   }
 
-  const simNodes = initDeterministicPositions(nodes, centerId, width, height)
+  const hops = computeHopMap(nodes, edges, centerId)
+  const simNodes = initDeterministicPositions(nodes, centerId, width, height, hops)
   const simEdges = edges.map((e) => ({ source: e.source, target: e.target }))
 
   const sim = forceSimulation(simNodes)
     .force('link', forceLink(simEdges).id((d) => d.id).distance(layoutOptions.linkDistance || 135).strength(layoutOptions.linkStrength ?? 0.7))
     .force('charge', forceManyBody().strength(layoutOptions.manyBodyStrength ?? -240))
-    .force('center', forceCenter(width / 2, height / 2))
+
+  // 无探索中心时保留弱向心力，防止图谱漂移出世界坐标范围
+  if (!centerId) {
+    sim.force('center', forceCenter(width / 2, height / 2))
+  }
 
   if (layoutOptions.useCollide !== false) {
     sim.force('collide', forceCollide().radius((d) => (d.size || 38) / 2 + 18).strength(0.85))
   }
+
+  // 弱径向约束：拓扑层级（跳数）决定目标半径，柔性约束而非硬锁圆环（§6.3）
+  const hopConstraint = layoutOptions.hopConstraint
+  if (hopConstraint && hopConstraint.enabled !== false && centerId) {
+    const baseRadius = hopConstraint.baseRadius ?? Math.min(width, height) * 0.16
+    const hopSpacing = hopConstraint.hopSpacing ?? Math.min(width, height) * 0.13
+    const strength = hopConstraint.strength ?? 0.055
+    sim.force(
+      'radial',
+      forceRadial((d) => baseRadius + (hops.get(String(d.id)) ?? 1) * hopSpacing, width / 2, height / 2).strength(strength),
+    )
+  }
+
   if (layoutOptions.alphaDecay) sim.alphaDecay(layoutOptions.alphaDecay)
   if (layoutOptions.alphaMin) sim.alphaMin(layoutOptions.alphaMin)
   if (layoutOptions.velocityDecay) sim.velocityDecay(layoutOptions.velocityDecay)

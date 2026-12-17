@@ -1,4 +1,12 @@
-export const LAYOUT_PROTOCOL_VERSION = 1
+/**
+ * v2：布局结果改为与屏幕尺寸无关的世界坐标（见 LAYOUT_WORLD_*）。
+ * 版本变化会使旧的位置缓存键失效，避免不同坐标语义被错误复用。
+ */
+export const LAYOUT_PROTOCOL_VERSION = 2
+
+/** Worker 布局使用固定世界坐标参考尺寸，与具体视口解耦（§6.2 世界坐标与布局缓存） */
+export const LAYOUT_WORLD_WIDTH = 1000
+export const LAYOUT_WORLD_HEIGHT = 800
 
 export const LAYOUT_STATUS = {
   QUEUED: 'queued',
@@ -64,4 +72,44 @@ export function decodePositionsFromFloat32(nodes = [], float32) {
     }
   }
   return map
+}
+
+/**
+ * 以 centerId 为 0 跳的真实拓扑跳数（BFS），Worker 与主线程回退共用。
+ * 所有拓扑均来源于真实返回的节点与边。
+ */
+export function computeHopMap(nodes = [], edges = [], centerId = null) {
+  const hops = new Map()
+  if (!centerId) {
+    for (const n of nodes) hops.set(String(n.id), 1)
+    return hops
+  }
+  const adjacency = new Map()
+  for (const n of nodes) adjacency.set(String(n.id), [])
+  for (const e of edges) {
+    const s = String(e.source)
+    const t = String(e.target)
+    if (adjacency.has(s) && adjacency.has(t)) {
+      adjacency.get(s).push(t)
+      adjacency.get(t).push(s)
+    }
+  }
+  const root = String(centerId)
+  hops.set(root, 0)
+  const queue = [root]
+  while (queue.length) {
+    const cur = queue.shift()
+    const curHop = hops.get(cur)
+    for (const next of adjacency.get(cur) || []) {
+      if (!hops.has(next)) {
+        hops.set(next, curHop + 1)
+        queue.push(next)
+      }
+    }
+  }
+  for (const n of nodes) {
+    const id = String(n.id)
+    if (!hops.has(id)) hops.set(id, 3)
+  }
+  return hops
 }

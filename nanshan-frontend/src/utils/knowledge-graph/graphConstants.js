@@ -104,9 +104,9 @@ export const EDGE_SOURCE_META = {
 }
 
 export const LAYOUT_OPTIONS = [
-  { key: 'force', label: '力导向网络' },
-  { key: 'radial', label: '径向探索' },
-  { key: 'dagre', label: '业务链路' },
+  { key: 'force', label: '自由探索', aux: '力导向网络' },
+  { key: 'radial', label: '围绕中心', aux: '径向布局' },
+  { key: 'dagre', label: '层级关系', aux: '业务链路' },
 ]
 
 export function getEntityMeta(entityType) {

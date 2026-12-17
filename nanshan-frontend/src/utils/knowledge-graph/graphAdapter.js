@@ -5,27 +5,40 @@ function clamp(val, min, max) {
 }
 
 /**
- * Deterministic log-degree node diameter formula:
- * Prevents high-degree hub institutions from inflating across the canvas.
+ * 确定性节点尺寸体系（直径 px，§7.1 节点层级）：
+ * - 探索中心：48～64px
+ * - 重要一跳：30～42px（度数 / 重要度提升）
+ * - 普通一跳：24～32px
+ * - 二跳及更远：16～26px
+ * 防止高度数枢纽机构在画布上无限膨胀，也防止外围节点退化为不可读的小点。
  */
 export function computeNodeSize(node, { isFocus = false, isSelected = false } = {}) {
   const hop = Number(node.hop ?? 1)
   const degree = Math.max(0, Number(node.degree ?? 0))
   const importance = Math.max(0, Number(node.importance ?? 0))
-  const baseRadius = hop === 0 ? 28 : hop === 1 ? 19 : 14
-  const focusBonus = isFocus ? 8 : isSelected ? 4 : 0
-  const radius = clamp(
-    baseRadius + 4.2 * Math.log(1 + degree) + 6.0 * importance + focusBonus,
-    14,
-    46,
-  )
+  const focusBonus = isFocus ? 2 : isSelected ? 1.5 : 0
+  let radius
+  if (hop === 0) {
+    radius = clamp(26 + 3.0 * Math.log(1 + degree) + 3.0 * importance + focusBonus, 24, 32)
+  } else if (hop === 1) {
+    radius = clamp(13 + 3.2 * Math.log(1 + degree) + 5.0 * importance + focusBonus, 12, 21)
+  } else if (hop === 2) {
+    radius = clamp(9 + 2.6 * Math.log(1 + degree) + 4.0 * importance + focusBonus, 8, 13)
+  } else {
+    radius = clamp(8 + 2.2 * Math.log(1 + degree) + 3.0 * importance, 8, 12)
+  }
   return Math.round(radius * 2)
 }
 
+/**
+ * 按 Unicode 字符边界截断（不切开代理对 / 组合字符序列）。
+ */
 export function truncateLabel(text, maxLen = 14) {
   const s = String(text || '').trim()
   if (!s) return ''
-  return s.length > maxLen ? `${s.slice(0, maxLen - 1)}…` : s
+  const chars = Array.from(s)
+  if (chars.length <= maxLen) return s
+  return `${chars.slice(0, Math.max(1, maxLen - 1)).join('')}…`
 }
 
 /**
@@ -50,12 +63,17 @@ export function adaptSubgraphToG6(
   const rawEdges = Array.isArray(subgraph.edges) ? subgraph.edges : []
   const rootId = focusNodeId || subgraph.root || (subgraph.startNode ? `${subgraph.startNode.entityType}:${subgraph.startNode.entityId}` : null)
 
-  // Filter edges first if relationFilter is active
+  // Filter edges first if relationFilter is active.
+  // 悬空边（任一端点不在节点集合中）防御性丢弃：单条坏边不应让整个画布渲染失败。
+  const knownNodeIds = new Set(
+    rawNodes.map((n) => String(n.id || `${n.entityType}:${n.entityId}`)),
+  )
   const visibleRawEdges = rawEdges.filter((e) => {
     if (relationFilter && e.relationType !== relationFilter) return false
     const src = e.source || `${e.srcType}:${e.srcId}`
     const dst = e.target || `${e.dstType}:${e.dstId}`
     if (hiddenNodeIds.has(src) || hiddenNodeIds.has(dst)) return false
+    if (!knownNodeIds.has(src) || !knownNodeIds.has(dst)) return false
     return true
   })
 
@@ -149,13 +167,18 @@ export function adaptSubgraphToG6(
         shadowColor: isFocus || isSelected ? 'rgba(22, 119, 255, 0.35)' : 'rgba(15, 23, 42, 0.12)',
         shadowBlur: isFocus || isSelected ? 18 : 6,
         opacity: dimmed ? 0.35 : 1,
-        labelText: truncateLabel(n.label || nid, isFocus ? 18 : 13),
-        labelPlacement: isFocus ? 'center' : 'bottom',
-        labelFill: isFocus ? '#FFFFFF' : '#101D3B',
+        // 中心节点：内部仅显示图标，成果名称展示在节点外（超长名称合理截断，点击查看完整名称）
+        labelText: truncateLabel(n.label || nid, isFocus ? 16 : 13),
+        labelPlacement: 'bottom',
+        labelFill: isFocus ? '#0B3E93' : '#101D3B',
         labelFontSize: isFocus ? 12 : hop === 1 ? 11 : 10,
         labelFontWeight: isFocus ? 600 : 500,
-        labelOffsetY: isFocus ? 0 : 6,
-        iconText: isFocus ? '' : meta.iconGlyph,
+        labelOffsetY: 4,
+        labelBackground: true,
+        labelBackgroundFill: isFocus ? 'rgba(238, 245, 255, 0.95)' : 'rgba(255, 255, 255, 0.86)',
+        labelBackgroundPadding: [2, 6],
+        labelBackgroundRadius: 4,
+        iconText: meta.iconGlyph,
         iconFill: hop >= 2 ? meta.color : '#FFFFFF',
         iconFontSize: Math.round(size * 0.38),
       },
