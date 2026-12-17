@@ -6,6 +6,33 @@
   --admin-table-heading: #f1f6fe;
   --admin-primary: linear-gradient(145deg, #1594ff, #0868f5 55%, #0645e6);
   --admin-shadow: 0 10px 20px -12px #729ce17d, inset 0 1px 0 #fff;
+
+  /* 纯色语义 Token：文字 / 边框 / 图标 / 小面积底色必须用纯色，渐变只作装饰面 */
+  --admin-primary-solid: #0868f5;
+  --admin-primary-strong: #0645e6;
+  --admin-primary-soft: #e8f1ff;
+  --admin-surface-solid: #ffffff;
+  --admin-surface-muted: #f4f8ff;
+  --admin-success-solid: #166443;
+  --admin-success-soft: #e8f5ee;
+  --admin-warning-solid: #8a5a00;
+  --admin-warning-soft: #fdf3df;
+  --admin-danger-solid: #b3261e;
+  --admin-danger-soft: #fdecea;
+
+  /* 4px 间距体系 */
+  --admin-space-1: 4px;
+  --admin-space-2: 8px;
+  --admin-space-3: 12px;
+  --admin-space-4: 16px;
+  --admin-space-5: 20px;
+  --admin-space-6: 24px;
+
+  /* 局部过渡（120–220ms，只用于控件状态变化） */
+  --admin-motion-fast: 120ms;
+  --admin-motion-base: 180ms;
+  --admin-motion-slow: 220ms;
+  --admin-ease: cubic-bezier(0.2, 0, 0.2, 1);
 }
 
 .admin-layout .admin-content :is(
@@ -87,4 +114,61 @@
 .admin-layout :is(button, a, input, select, textarea):focus-visible {
   outline: 2px solid #3188ff;
   outline-offset: 2px;
+}
+
+/* 状态徽标：纯色语义（不依赖渐变），供 AI 管理 / 状态卡片复用 */
+.admin-layout .admin-content .status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--admin-space-1);
+  border-radius: 999px;
+  padding: 2px var(--admin-space-2);
+  font-size: 12px;
+  line-height: 18px;
+  border: 1px solid transparent;
+  transition: background-color var(--admin-motion-fast) var(--admin-ease),
+    color var(--admin-motion-fast) var(--admin-ease);
+}
+
+.admin-layout .admin-content .status-chip::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.admin-layout .admin-content .status-chip.is-success {
+  color: var(--admin-success-solid);
+  background: var(--admin-success-soft);
+  border-color: #c8e6d5;
+}
+
+.admin-layout .admin-content .status-chip.is-warning {
+  color: var(--admin-warning-solid);
+  background: var(--admin-warning-soft);
+  border-color: #f0dfb4;
+}
+
+.admin-layout .admin-content .status-chip.is-danger {
+  color: var(--admin-danger-solid);
+  background: var(--admin-danger-soft);
+  border-color: #f3cdc9;
+}
+
+.admin-layout .admin-content .status-chip.is-neutral {
+  color: var(--admin-muted);
+  background: var(--admin-surface-muted);
+  border-color: var(--admin-border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-layout *,
+  .admin-layout *::before,
+  .admin-layout *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
 }
