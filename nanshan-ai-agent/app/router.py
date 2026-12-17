@@ -128,6 +128,10 @@ out_of_scope
 
 keywords:
 只提取用户真正想搜索的技术、产品、行业或应用场景。
+分别提取有区分度的应用对象和技术目标。保留术语原意，避免把整段问句当作一个词，
+也不要把「智能」「系统」「检测」等宽泛修饰词单独列作关键词。
+例如「在技术需求里找储能电池健康度评估和热失控预警」
+→ ["储能电池", "健康度评估", "热失控预警"]。
 
 例如：
 
@@ -413,6 +417,16 @@ _ACHIEVEMENT_MARKERS = re.compile(
 _DEMAND_MARKERS = re.compile(
     r"技术需求|企业需求|企业难题|技术难题|(?:的)?需求",
 )
+_EVALUATION_COMPARE = re.compile(r"比较|对比|选哪|哪个好|哪一个|哪个更")
+_EVALUATION_ACTION = re.compile(
+    r"^(?:(?:你好|请问|能否|能不能|可以|请|麻烦|帮我|给我|我想|想要|发起|重新|再|做一下)[，、\s]*)*"
+    r"(?:AI\s*)?(?:成果\s*)?(?:评估|评价)",
+    re.IGNORECASE,
+)
+_EVALUATION_STATUS = re.compile(
+    r"^(?:请|帮我)?(?:查看|查询|查一下|看看).{0,80}(?:评估|评价)(?:报告|结果|进度|状态)"
+    r"|(?:评估|评价)(?:报告|结果|进度|状态)(?:出来了吗|怎么样|好了吗|如何|到哪了)[？?。！!\s]*$",
+)
 _GREETING_ONLY = re.compile(
     r"^(你好|您好|早上好|下午好|晚上好|谢谢|再见|在吗|嗨|hello|hi)[!！。.?？~～\s]*$",
     re.IGNORECASE,
@@ -629,6 +643,13 @@ def _extract_query_keywords(text: str, kind: str) -> list[str]:
     return [keyword] if keyword else []
 
 
+def is_evaluation_request(text: str) -> bool:
+    text = text.strip()
+    if _DEMAND_MARKERS.search(text) or _EVALUATION_COMPARE.search(text):
+        return False
+    return bool(_EVALUATION_ACTION.search(text) or _EVALUATION_STATUS.search(text))
+
+
 def try_heuristic_classify(user_message: str) -> RouteResult | None:
     """短句模板快速路由；复杂问法返回 None，交给 LLM。"""
     text = (user_message or "").strip()
@@ -642,10 +663,7 @@ def try_heuristic_classify(user_message: str) -> RouteResult | None:
             reason="寒暄问候",
         )
 
-    # 评估意图优先（"评估成果"/"评价XX"等）
-    _EVAL_RE = re.compile(r"评估|评价")
-    _COMPARE_RE = re.compile(r"比较|对比|选哪|哪个好|哪一个|哪个更")
-    if _EVAL_RE.search(text) and not _COMPARE_RE.search(text):
+    if is_evaluation_request(text):
         # 提取成果ID（数字）或名称
         _id_match = re.search(r"(?:评估|评价|成果)\s*(\d+)", text)
         _name_match = re.search(r"(?:评估|评价)\s*一下?\s*(.+)$", text)
@@ -764,6 +782,10 @@ def classify_intent(
             _logger.warning("[Router] LLM 不可用，使用规则兜底: %r", exc)
             return apply_condition_guards(fallback, user_message)
         raise
+    # 需求中可能包含「评估」「评价」等技术目标，模型不能据此触发成果评估工具。
+    if route.intent == "evaluate_achievement" and _DEMAND_MARKERS.search(user_message):
+        fallback = _fallback_classify(user_message)
+        route = RouteResult(intent="search_demand", keywords=route.keywords or (fallback.keywords if fallback else []))
     return apply_condition_guards(route, user_message)
 
 

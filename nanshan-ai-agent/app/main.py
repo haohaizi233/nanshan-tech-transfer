@@ -3,6 +3,7 @@ import logging
 import math
 import re
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from threading import BoundedSemaphore
@@ -36,7 +37,7 @@ from app.internal_stream import authorize_internal, prepare_stream
 from app.llm_client import LLMError, set_fallback_provider
 from app.privacy import sanitize_history_messages, sanitize_text_for_llm
 from app.reranker import rerank_results
-from app.router import apply_condition_guards, classify_intent
+from app.router import apply_condition_guards, classify_intent, is_evaluation_request as _is_evaluation_request
 from app.runtime_budget import reset_deadline, set_deadline
 from app.runtime_trace import (
     emit_stage,
@@ -53,10 +54,12 @@ from app.services.achievement_service import (
     search_achievements,
 )
 from app.services.amount_parser import find_amount_bounds
+from app.services.demand_relevance import build_demand_relevance
 from app.services.demand_service import (
     search_demands,
 )
 from app.services.diagnostics import facts_for
+from app.services.retrieval import StrategyConfig
 
 
 @asynccontextmanager
@@ -312,8 +315,6 @@ def _run_ai_chat(body: ChatRequest, request_id: str | None = None, deadline_at: 
 
 
 def _search(route, request, target_ids=None):
-    from app.services.retrieval import StrategyConfig
-
     strategy = StrategyConfig.from_snapshot(getattr(request, "strategySnapshot", None))
     taxonomy_overrides = getattr(request, "taxonomyTerms", None)
     common = {
@@ -572,7 +573,7 @@ def get_reference_records(kind, ids, user_id):
     return records
 
 
-def _final_records(results, request, route, reference=False):
+def _final_records(results, request, route, reference=False, relevance: Callable[[dict], bool] | None = None):
     if not results:
         return []
     kind = "achievement" if route.intent == "search_achievement" else "demand"
@@ -584,7 +585,7 @@ def _final_records(results, request, route, reference=False):
     records = []
     for item in results:
         latest = by_id.get(item["id"])
-        if latest is None or not record_matches(latest, route):
+        if latest is None or not record_matches(latest, route) or (relevance and not relevance(latest)):
             continue
         refreshed = dict(latest)
         for key in ("_advisor_evidence", "_advisor_insight"):
@@ -619,16 +620,9 @@ def _clarification(message):
 
 
 # ── evaluate_achievement：对话内发起/查询成果评估 ──────────────────
-# 评估意图提到「成果」但不含比较措辞（比较仍走两卡片对比流程）。
-_EVAL_MENTION = re.compile(r"评估|评价")
-_EVAL_COMPARE = re.compile(r"比较|对比|选哪|哪个好|哪一个|哪个更")
 # 「查看评估结果 / 报告出来了吗」→ 先查已有结果，不重复发起耗时评估。
 _EVAL_VIEW_ONLY = re.compile(r"查看|看看|查一下|出来了吗|好了吗|进度|状态|评估报告|评估结果")
 _EVAL_TRIGGER = re.compile(r"重新|发起|再评|评估一下|帮我评估|评估[一二三四五六七八九十\d]|评估$")
-
-
-def _is_evaluation_request(text):
-    return bool(_EVAL_MENTION.search(text)) and not _EVAL_COMPARE.search(text)
 
 
 def _wants_existing_result(text):
@@ -882,8 +876,15 @@ def _process_ai_chat(request: ChatRequest):
             top_n = max(1, min(requested_top, snap.maxTopK))
         else:
             top_n = explicit_limit if explicit_limit is not None else route.limit
-        candidates = _search(route, request)
-        candidates = [item for item in candidates[:cand_cap] if _visible(item, request.exclude_owner_user_id) and record_matches(item, route)]
+        relevance = (
+            build_demand_relevance(route.keywords, StrategyConfig.from_snapshot(snap), request.taxonomyTerms)
+            if route.intent == "search_demand" else None
+        )
+        candidates = [
+            item for item in _search(route, request)
+            if _visible(item, request.exclude_owner_user_id) and record_matches(item, route)
+            and (relevance is None or relevance(item))
+        ][:cand_cap]
         trace_count("candidate_count", len(candidates))
         soft_cap = None
         if "prefer_low_price" in route.preferences:
@@ -914,7 +915,7 @@ def _process_ai_chat(request: ChatRequest):
             selected.append(original)
             selected_ids.add(identifier)
         trace_count("selected_count", len(selected))
-        selected = _final_records(selected, request, route)
+        selected = _final_records(selected, request, route, relevance=relevance)
     except Exception as exc:
         from app.reranker import RerankFailClosedError
 
