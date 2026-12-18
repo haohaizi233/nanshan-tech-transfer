@@ -90,7 +90,16 @@ provide('aiManagement', {
     <div v-if="loadError" class="ai-feedback ai-feedback--error" role="alert">
       {{ loadError }} <button class="aim-btn aim-btn--secondary aim-btn--sm" @click="config.refresh()">重试</button>
     </div>
-    <div v-else-if="!loaded" class="ai-card" role="status" aria-label="正在加载配置">
+    <!-- 页面级操作反馈：成功/失败非阻塞展示，不推动页面布局 -->
+    <div v-if="actions.error.value" class="ai-feedback ai-feedback--error" role="alert">
+      {{ actions.error.value }}
+      <button class="aim-btn aim-btn--secondary aim-btn--sm" @click="actions.clear()">关闭</button>
+    </div>
+    <div v-else-if="actions.message.value" class="ai-feedback ai-feedback--info" role="status">
+      {{ actions.message.value }}
+      <button class="aim-btn aim-btn--ghost aim-btn--sm" @click="actions.clear()">关闭</button>
+    </div>
+    <div v-if="!loaded && !loadError" class="ai-card" role="status" aria-label="正在加载配置">
       <div class="ai-skeleton" style="height: 24px; width: 30%; margin-bottom: 12px" />
       <div class="ai-skeleton" style="height: 16px; width: 60%; margin-bottom: 8px" />
       <div class="ai-skeleton" style="height: 40px; width: 100%" />

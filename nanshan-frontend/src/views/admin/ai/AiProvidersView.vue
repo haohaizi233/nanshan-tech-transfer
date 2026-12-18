@@ -112,6 +112,10 @@ onBeforeUnmount(() => credentials.dispose())
     <section class="ai-card">
       <div class="ai-card__head">
         <div><h2 class="ai-card__title">访问密钥</h2><p class="ai-card__hint">仅显示安全尾号，不显示完整密钥。</p></div>
+        <select v-if="providers.length" aria-label="选择服务添加密钥" :value="''" @change="openCredential($event.target.value, null); $event.target.value = ''">
+          <option disabled value="">添加密钥到服务…</option>
+          <option v-for="provider in providers" :key="provider.id" :value="provider.id">{{ provider.name }}</option>
+        </select>
       </div>
       <div class="ai-table-wrap">
         <table class="ai-table">

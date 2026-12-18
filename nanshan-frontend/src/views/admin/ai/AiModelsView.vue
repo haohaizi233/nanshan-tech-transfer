@@ -88,6 +88,7 @@ function discoverModels(providerId, credentialId) {
 
 // 支持直接访问 / 书签：?create=1 / ?edit=<id>
 watch(() => [route.query.create, route.query.edit], ([create, edit]) => {
+  if (!canModelManage.value) return // 无权限时禁止通过 URL 打开编辑 Drawer
   if (create === '1' && !drawerOpen.value) openCreate()
   else if (typeof edit === 'string' && edit && !drawerOpen.value) {
     const model = registry.models.value.find((m) => m.id === edit)
@@ -100,10 +101,6 @@ onBeforeUnmount(() => health.dispose())
 </script>
 
 <template>
-  <section v-if="!canModelManage" class="ai-feedback ai-feedback--restricted" role="status">
-    当前账号无权管理模型配置。可查看列表，但无法新增或编辑。
-  </section>
-  <template v-else>
     <section class="ai-card">
       <div class="ai-card__head">
         <div><h2 class="ai-card__title">运行概览</h2><p class="ai-card__hint">指标来自真实配置与实时采集；未采集不计入运行正常。</p></div>
@@ -121,6 +118,7 @@ onBeforeUnmount(() => health.dispose())
     </section>
 
     <section class="ai-card">
+      <div v-if="!canModelManage" class="ai-feedback ai-feedback--restricted" style="margin-bottom: 8px" role="status">当前账号无权管理模型配置，以下为只读列表。</div>
       <div class="ai-toolbar">
         <div class="ai-card__head" style="margin: 0"><h2 class="ai-card__title">模型列表</h2></div>
         <div class="ai-toolbar__group">
@@ -135,7 +133,7 @@ onBeforeUnmount(() => health.dispose())
             <option value="uncollected">未采集</option>
             <option value="attention">需关注</option>
           </select>
-          <button class="aim-btn aim-btn--primary" @click="openCreate">添加模型</button>
+          <button v-if="canModelManage" class="aim-btn aim-btn--primary" @click="openCreate">添加模型</button>
         </div>
       </div>
       <div class="ai-table-wrap">
@@ -155,7 +153,7 @@ onBeforeUnmount(() => health.dispose())
               <td class="ai-table__num">{{ model.credential_ids.length }} 把</td>
               <td>
                 <div class="ai-table__ops">
-                  <button class="aim-btn aim-btn--ghost aim-btn--sm" @click="openEdit(model)">编辑</button>
+                  <button v-if="canModelManage" class="aim-btn aim-btn--ghost aim-btn--sm" @click="openEdit(model)">编辑</button>
                   <button v-if="canModelTest && model.kind === 'generation'" class="aim-btn aim-btn--ghost aim-btn--sm"
                     :disabled="actions.isBusy(`model:probe:${model.id}`)" :aria-busy="actions.isBusy(`model:probe:${model.id}`)"
                     @click="actions.runKey(`model:probe:${model.id}`, async () => { const r = await registry.probeModel(model); if (r) { await config.refresh(); actions.notify(r.ok ? '模型检测通过' : '模型检测未通过') } })">
@@ -182,5 +180,4 @@ onBeforeUnmount(() => health.dispose())
       @save="saveModel"
       @cancel="closeDrawer"
     />
-  </template>
 </template>

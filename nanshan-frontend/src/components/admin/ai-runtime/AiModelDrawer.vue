@@ -106,3 +106,17 @@ function onSave(value) {
     </section>
   </div>
 </template>
+
+<style scoped>
+/* 向导自带的操作区固定在 Drawer 滚动容器底部，避免长表单滚动时操作按钮消失 */
+.ai-drawer__body :deep(.ai-wizard__footer) {
+  position: sticky;
+  bottom: -20px;
+  z-index: 2;
+  margin: 16px -20px -20px;
+  padding: 12px 20px;
+  background: var(--aim-surface, #fff);
+  border-top: 1px solid var(--aim-line, #e5eaf0);
+  box-shadow: 0 -4px 12px rgba(15, 23, 42, .04);
+}
+</style>
