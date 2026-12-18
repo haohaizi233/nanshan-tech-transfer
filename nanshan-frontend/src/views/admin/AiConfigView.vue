@@ -8,8 +8,8 @@ const tabs = [
   { key: 'strategy', label: '推荐策略', to: '/admin/ai/strategy' },
   { key: 'lab', label: '推荐实验室', to: '/admin/ai/lab' },
   { key: 'feedback', label: '反馈与纠错', to: '/admin/ai/feedback' },
-  { key: 'models', label: '模型管理', to: '/admin/ai/models' },
-  { key: 'service-policy', label: '服务策略', to: '/admin/ai/service-policy' },
+  { key: 'models', label: '模型管理', to: '/admin/ai/manage/models' },
+  { key: 'service-policy', label: '服务策略', to: '/admin/ai/manage/policies' },
   { key: 'runtime', label: '运行监控', to: '/admin/ai/runtime' }
 ]
 </script>

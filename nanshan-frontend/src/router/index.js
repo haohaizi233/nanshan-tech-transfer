@@ -246,15 +246,13 @@ const routes = [
           {
             path: 'models',
             name: 'ai-models',
-            component: () => import('../views/admin/ai/AiModelGovernance.vue'),
-            props: { mode: 'models' },
+            redirect: { name: 'ai-manage-models' },
             meta: { parent: 'AI 服务管理', title: '模型管理' }
           },
           {
             path: 'service-policy',
             name: 'ai-service-policy',
-            component: () => import('../views/admin/ai/AiModelGovernance.vue'),
-            props: { mode: 'policy' },
+            redirect: { name: 'ai-manage-policies' },
             meta: { parent: 'AI 服务管理', title: '服务策略' }
           },
           {
@@ -262,6 +260,37 @@ const routes = [
             name: 'ai-runtime',
             component: () => import('../views/admin/ai/AiRuntimeMonitor.vue'),
             meta: { parent: 'AI 服务管理', title: '运行监控' }
+          },
+          {
+            path: 'manage',
+            component: () => import('../views/admin/ai/AiManagementLayout.vue'),
+            meta: { parent: 'AI 服务管理', title: 'AI 服务管理' },
+            children: [
+              {
+                path: 'models',
+                name: 'ai-manage-models',
+                component: () => import('../views/admin/ai/AiModelsView.vue'),
+                meta: { parent: 'AI 服务管理', title: '模型管理' }
+              },
+              {
+                path: 'providers',
+                name: 'ai-manage-providers',
+                component: () => import('../views/admin/ai/AiProvidersView.vue'),
+                meta: { parent: 'AI 服务管理', title: '服务与密钥' }
+              },
+              {
+                path: 'policies',
+                name: 'ai-manage-policies',
+                component: () => import('../views/admin/ai/AiPoliciesView.vue'),
+                meta: { parent: 'AI 服务管理', title: '业务策略' }
+              },
+              {
+                path: 'releases',
+                name: 'ai-manage-releases',
+                component: () => import('../views/admin/ai/AiReleasesView.vue'),
+                meta: { parent: 'AI 服务管理', title: '发布记录' }
+              }
+            ]
           }
         ]
       },
