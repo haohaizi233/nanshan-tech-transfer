@@ -412,6 +412,7 @@ ADMIN_ROUTE_PERMISSIONS: dict[tuple[str, str], PermissionRule] = {
     ),
     ("GET", f"{P}/admin/ai/runtime/instances"): _r("ai.health.read", "ai_runtime", DataPolicy.PLATFORM_ONLY),
     ("GET", f"{P}/admin/ai/runtime/health"): _r("ai.health.read", "ai_runtime", DataPolicy.PLATFORM_ONLY),
+    ("GET", f"{P}/admin/ai/runtime/health/realtime"): _r("ai.health.read", "ai_runtime", DataPolicy.PLATFORM_ONLY),
     ("GET", f"{P}/admin/ai/runtime/events"): _r("ai.health.read", "ai_runtime", DataPolicy.PLATFORM_ONLY),
     ("GET", f"{P}/admin/ai/runtime/usage"): _r("ai.usage.read", "ai_runtime", DataPolicy.PLATFORM_ONLY),
     # ── P7 Transfer Ops ───────────────────────────────────────
