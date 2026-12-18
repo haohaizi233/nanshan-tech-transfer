@@ -1,0 +1,91 @@
+[
+  {
+    "viewport": "1920x1080",
+    "overflowX": false,
+    "scrollWidth": 1905,
+    "clientWidth": 1920,
+    "tabCount": 4,
+    "tabsVisible": true,
+    "addBtnVisible": true,
+    "tableOverflow": false,
+    "drawer": {
+      "withinViewport": true,
+      "width": 620
+    }
+  },
+  {
+    "viewport": "1600x900",
+    "overflowX": false,
+    "scrollWidth": 1585,
+    "clientWidth": 1600,
+    "tabCount": 4,
+    "tabsVisible": true,
+    "addBtnVisible": true,
+    "tableOverflow": false,
+    "drawer": {
+      "withinViewport": true,
+      "width": 620
+    }
+  },
+  {
+    "viewport": "1440x900",
+    "overflowX": false,
+    "scrollWidth": 1425,
+    "clientWidth": 1440,
+    "tabCount": 4,
+    "tabsVisible": true,
+    "addBtnVisible": true,
+    "tableOverflow": false,
+    "drawer": {
+      "withinViewport": true,
+      "width": 620
+    }
+  },
+  {
+    "viewport": "1366x768",
+    "overflowX": false,
+    "scrollWidth": 1351,
+    "clientWidth": 1366,
+    "tabCount": 4,
+    "tabsVisible": true,
+    "addBtnVisible": true,
+    "tableOverflow": false,
+    "drawer": {
+      "withinViewport": true,
+      "width": 620
+    }
+  },
+  {
+    "viewport": "1280x800",
+    "overflowX": false,
+    "scrollWidth": 1265,
+    "clientWidth": 1280,
+    "tabCount": 4,
+    "tabsVisible": true,
+    "addBtnVisible": true,
+    "tableOverflow": false,
+    "drawer": {
+      "withinViewport": true,
+      "width": 620
+    }
+  },
+  {
+    "viewport": "1024x768",
+    "overflowX": false,
+    "scrollWidth": 1024,
+    "clientWidth": 1024,
+    "tabCount": 4,
+    "tabsVisible": true,
+    "addBtnVisible": true,
+    "tableOverflow": false,
+    "drawer": {
+      "withinViewport": true,
+      "width": 620
+    }
+  },
+  {
+    "viewport": "1440x900@125%",
+    "overflowX": false,
+    "note": "CSS zoom 1.25 模拟浏览器缩放"
+  }
+]

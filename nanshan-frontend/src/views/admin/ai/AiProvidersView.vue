@@ -43,7 +43,7 @@ function openCredential(providerId, previousId = null) {
 function closeCredential() { credOpen.value = false; credTarget.value = null }
 function saveCredential(secret) {
   const target = credTarget.value
-  return actions.run(async () => {
+  return actions.runKey(`credential:save:${target.providerId}`, async () => {
     if (await credentials.createCredential({ ...target, secret })) {
       await credentials.load()
       closeCredential()

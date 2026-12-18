@@ -156,9 +156,10 @@ onBeforeUnmount(() => health.dispose())
               <td>
                 <div class="ai-table__ops">
                   <button class="aim-btn aim-btn--ghost aim-btn--sm" @click="openEdit(model)">编辑</button>
-                  <button v-if="canModelTest && model.kind === 'generation'" class="aim-btn aim-btn--ghost aim-btn--sm" :disabled="actions.busy.value"
-                    @click="actions.run(async () => { const r = await registry.probeModel(model); if (r) { await config.refresh(); actions.notify(r.ok ? '模型检测通过' : '模型检测未通过') } })">
-                    检测
+                  <button v-if="canModelTest && model.kind === 'generation'" class="aim-btn aim-btn--ghost aim-btn--sm"
+                    :disabled="actions.isBusy(`model:probe:${model.id}`)" :aria-busy="actions.isBusy(`model:probe:${model.id}`)"
+                    @click="actions.runKey(`model:probe:${model.id}`, async () => { const r = await registry.probeModel(model); if (r) { await config.refresh(); actions.notify(r.ok ? '模型检测通过' : '模型检测未通过') } })">
+                    {{ actions.isBusy(`model:probe:${model.id}`) ? '检测中…' : '检测' }}
                   </button>
                 </div>
               </td>
