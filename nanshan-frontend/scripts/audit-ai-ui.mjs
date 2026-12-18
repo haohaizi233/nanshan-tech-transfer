@@ -117,6 +117,13 @@ try {
   interaction.credentialLabels = await page.locator('.ai-table__num').allTextContents()
   interaction.secretLeak = await page.evaluate(() => document.body.innerText.includes('isolated-browser-fixture-key'))
   await page.screenshot({ path: `${OUT}/after-batch-c-providers-1920.png`, fullPage: true })
+  // Batch D: policies tab
+  await page.getByRole('link', { name: '业务策略' }).click()
+  await page.waitForTimeout(500)
+  interaction.policiesTitle = await page.locator('.ai-card__title').first().textContent()
+  interaction.chainNodes = await page.locator('.routing-chain__node').count()
+  interaction.chainNote = await page.locator('.ai-card__hint').filter({ hasText: '调用链表示' }).count()
+  await page.screenshot({ path: `${OUT}/after-batch-d-policies-1920.png`, fullPage: true })
   console.log('INTERACTION ' + JSON.stringify(interaction))
   await page.screenshot({ path: `${OUT}/before-models-1920.png`, fullPage: true })
   writeFileSync(`${OUT}/computed-style.json`, JSON.stringify(report, null, 2))
