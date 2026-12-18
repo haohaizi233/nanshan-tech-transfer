@@ -91,6 +91,26 @@ try {
       h2Texts: [...document.querySelectorAll('.admin-content h2')].map((el) => el.textContent?.trim()),
     }
   })
+  // Batch B interaction checks
+  const interaction = {}
+  interaction.rowsBefore = await page.locator('.ai-table tbody tr').count()
+  await page.getByRole('searchbox', { name: '搜索模型' }).fill('deepseek')
+  await page.waitForTimeout(200)
+  interaction.rowsAfterSearch = await page.locator('.ai-table tbody tr').count()
+  await page.getByRole('searchbox', { name: '搜索模型' }).fill('')
+  interaction.drawerBefore = await page.locator('.ai-drawer').count()
+  await page.getByRole('button', { name: '添加模型' }).click()
+  await page.waitForTimeout(300)
+  interaction.drawerAfter = await page.locator('.ai-drawer').count()
+  interaction.drawerTitle = await page.locator('.ai-drawer__head h2').textContent().catch(() => '')
+  interaction.nativeButtonStyle = await page.locator('.ai-drawer button').first().evaluate(el => {
+    const s = getComputedStyle(el); return { appearance: s.appearance, borderStyle: s.borderTopStyle, bg: s.backgroundImage }
+  }).catch(() => null)
+  await page.screenshot({ path: `${OUT}/after-batch-b-drawer-1920.png`, fullPage: true })
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+  interaction.drawerAfterEsc = await page.locator('.ai-drawer').count()
+  console.log('INTERACTION ' + JSON.stringify(interaction))
   await page.screenshot({ path: `${OUT}/before-models-1920.png`, fullPage: true })
   writeFileSync(`${OUT}/computed-style.json`, JSON.stringify(report, null, 2))
   console.log(JSON.stringify({ chipCount: report.chipCount, buttonCount: report.buttonCount, bodyOverflowX: report.bodyOverflowX, h2Texts: report.h2Texts, sampleButton: report.buttons[0], sampleChip: report.chips[0] }, null, 2))
