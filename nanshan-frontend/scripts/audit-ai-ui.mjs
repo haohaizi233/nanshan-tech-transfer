@@ -110,6 +110,13 @@ try {
   await page.keyboard.press('Escape')
   await page.waitForTimeout(200)
   interaction.drawerAfterEsc = await page.locator('.ai-drawer').count()
+  // Batch C: providers tab
+  await page.getByRole('link', { name: '服务与密钥' }).click()
+  await page.waitForTimeout(600)
+  interaction.providersH2 = await page.locator('.ai-card__title').allTextContents()
+  interaction.credentialLabels = await page.locator('.ai-table__num').allTextContents()
+  interaction.secretLeak = await page.evaluate(() => document.body.innerText.includes('isolated-browser-fixture-key'))
+  await page.screenshot({ path: `${OUT}/after-batch-c-providers-1920.png`, fullPage: true })
   console.log('INTERACTION ' + JSON.stringify(interaction))
   await page.screenshot({ path: `${OUT}/before-models-1920.png`, fullPage: true })
   writeFileSync(`${OUT}/computed-style.json`, JSON.stringify(report, null, 2))
